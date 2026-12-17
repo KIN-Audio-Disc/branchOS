@@ -1,0 +1,16 @@
+name: gates
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  family-root-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, build and test both engines from the family root
+        run: |
+          cmake --preset host-debug
+          cmake --build --preset host-debug
+          ctest --preset host-tests --output-on-failure --no-tests=error

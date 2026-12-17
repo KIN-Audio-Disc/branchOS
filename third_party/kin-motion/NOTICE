@@ -1,0 +1,7 @@
+kin-motion original code is licensed under the GNU Affero General Public
+License v3.0 (see LICENSE). This family contains the nautilus engine, migrated
+from kin-engines at commit 34a44cdd.
+
+Third-party and vendored components, if any, keep the licenses shipped with
+them. AGPL-3.0 applies to this repository's original code and does not replace
+any third-party terms.

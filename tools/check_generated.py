@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify (or rewrite) every artefact this repository derives from its pins.
 
-The pinned kin-engines tree (`third_party/kin-engines`, commit recorded in
+The pinned kin-graphics tree (`third_party/kin-graphics`, commit recorded in
 `third_party/PINS.json`) OWNS the KDP wire op table. This repository consumes
 that table in three places and, before this gate existed, kept hand-made copies
 of all three; they went stale against the pin without anything noticing. Each is
@@ -78,7 +78,7 @@ import power_report  # the power schema is generated locally, not from a pin
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PINS_PATH = REPO_ROOT / "third_party" / "PINS.json"
-PIN_NAME = "kin-engines"
+PIN_NAME = "kin-graphics"
 
 # KDP v0.0.1 makes `kdp/ops` the authority. The gyrfalcon copies are a
 # byte-identical mirror at the pinned commit, but reading the mirror would make
@@ -231,7 +231,7 @@ FIELD_BYTES = {"u8": 1, "i16": 2, "u16": 2, "u32": 4, "i32": 4}
 
 
 def pin_identity():
-    """(commit, vendoredAt) for kin-engines, straight from the pin manifest."""
+    """(commit, vendoredAt) for kin-graphics, straight from the pin manifest."""
     try:
         recorded = json.loads(PINS_PATH.read_text(encoding="utf-8"))["pins"][PIN_NAME]
     except (OSError, KeyError, ValueError) as error:
@@ -242,7 +242,7 @@ def pin_identity():
 
 
 def pin_text(relative):
-    """Read one file out of the vendored kin-engines tree."""
+    """Read one file out of the vendored kin-graphics tree."""
     _, vendored = pin_identity()
     path = REPO_ROOT / vendored / relative
     try:
@@ -1533,7 +1533,7 @@ def derive_ops_inc():
         "/* GENERATED from tools/check_generated.py - do not edit by hand.",
         " *",
         " * Provenance: the wire op surface below is derived from the vendored",
-        f" * kin-engines tree {vendored}/, pinned commit",
+        f" * kin-graphics tree {vendored}/, pinned commit",
         f" * {commit} (third_party/PINS.json), and from nothing",
         " * else. The two pinned inputs are",
         " *",
@@ -1619,7 +1619,7 @@ def derive_ops_inc():
 LOCAL_BEGIN = (
     "/* >>> LOCAL ADDITIONS - hand-written source:"
     " platform/wasm/player_api.local.inc.\n"
-    " * Everything above this marker is the pinned kin-engines ops_abi.h verbatim. */"
+    " * Everything above this marker is the pinned kin-graphics ops_abi.h verbatim. */"
 )
 LOCAL_END = "/* <<< END LOCAL ADDITIONS */"
 
@@ -1640,7 +1640,7 @@ def derive_player_api():
         "/* GENERATED from tools/check_generated.py - do not edit by hand.",
         " *",
         " * Provenance: everything outside the LOCAL ADDITIONS markers is the pinned",
-        f" * kin-engines guest ABI header {OPS_ABI},",
+        f" * kin-graphics guest ABI header {OPS_ABI},",
         f" * copied verbatim from {vendored}/ at commit",
         f" * {commit} (third_party/PINS.json).",
         " *",
@@ -1684,7 +1684,7 @@ def derive_vector(path):
         "# GENERATED from tools/check_generated.py - do not edit by hand.",
         "#",
         f"# Provenance: {vendored}/{relative},",
-        "# copied verbatim from kin-engines at commit",
+        "# copied verbatim from kin-graphics at commit",
         f"# {commit} (third_party/PINS.json). {wire_bytes} wire bytes:",
         "# the 6-byte frame header plus the op stream, END_FRAME's CRC-16 included.",
         "#",

@@ -14,7 +14,11 @@
 # normalise them: a CRLF-bearing file rewritten to LF on checkout would change
 # its blob sha and fail the gate in a way that looks like tampering.
 third_party/leafos/** -text
-third_party/kin-engines/** -text
+third_party/kin-graphics/** -text
+third_party/kin-audio/** -text
+third_party/kin-motion/** -text
+third_party/kin-wireless/** -text
+third_party/kin-system/** -text
 third_party/wamr/** -text
 
 *.a binary

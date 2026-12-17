@@ -13,7 +13,7 @@ compile_commands.json
 
 # ...except the KDP wire vectors. Those are committed DATA, not toolchain output:
 # `tests/vectors/kdp_v8_core.hex` is the cross-repo conformance fixture copied
-# from kin-engines, and tests/test_kdp_encoder.c cannot run without it. The
+# from the pinned kin-graphics tree, and tests/test_kdp_encoder.c cannot run without it. The
 # broad *.hex rule above is for flash images and linker maps; a fixture that
 # silently vanished from a fresh clone would fail only in CI.
 !tests/vectors/*.hex
@@ -100,12 +100,18 @@ desktop/build/
 # The pinned vendored libraries (docs/PINS.md) are byte-verified against
 # third_party/PINS.json, so their content must be tracked exactly as committed
 # upstream. The broad *.bin / *.wasm / *.hex rules above would silently drop
-# pinned inputs -- leafos's core wasm and fixture, kin-engines' KDP wire vectors
-# and a golden tile, and WAMR's malformed-module wasm corpus -- and the next
-# re-vendor would then fail check-pins with a "missing file" nobody could
-# explain.
+# pinned inputs -- leafos's core wasm and fixture, the family repos' KDP wire
+# vectors and golden tiles, and WAMR's malformed-module wasm corpus -- and the
+# next re-vendor would then fail check-pins with a "missing file" nobody could
+# explain. Each family repo is vendored under its own third_party/kin-<family>/
+# directory; third_party/kin-engines/ holds only compatibility symlinks into
+# those trees, so it needs no un-ignore rule of its own.
 !/third_party/leafos/**
-!/third_party/kin-engines/**
+!/third_party/kin-graphics/**
+!/third_party/kin-audio/**
+!/third_party/kin-motion/**
+!/third_party/kin-wireless/**
+!/third_party/kin-system/**
 !/third_party/wamr/**
 
 # The pinned creative guest module is template-owned INPUT (not a `make sketch`

@@ -1,0 +1,11 @@
+kin-wireless — original code is licensed under the GNU Affero General Public
+License v3.0 (see LICENSE).
+
+This repository holds the minible and miniuwb engines, migrated from
+kin-engines at commit 34a44cdd51ae10f39dd3c4fbb1e5a448641e6a25. The split is
+recorded in KIN-AGENTS/docs/ADR/0003-family-repos.md.
+
+Third-party and vendored components, if any, keep their own terms: a
+component's licence travels with that component and is not replaced by
+AGPL-3.0. Each engine's README and abi.json describe its own generated
+artefacts and provenance.

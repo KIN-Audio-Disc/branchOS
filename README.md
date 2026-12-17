@@ -71,7 +71,7 @@ The starter sketch lives at `sketches/starter/sketch.c`. The full walkthrough is
   (SysTick, 30 Hz), library/USB housekeeping (STimer compare0, 4 Hz) and USB completions
   (IRQ 95). There is no C scheduler and no fallback scheduler image; [RTIC
   ADR](docs/RTIC_ADR.md) is the authority.
-- The KDP wire is pinned from kin-engines at `KDP_VERSION`, currently **8**. Gyrfalcon
+- The KDP wire is pinned from `kin-graphics` at `KDP_VERSION`, currently **8**. Gyrfalcon
   is an opt-in software-rasteriser rollback behind `AP510_RENDERER_GYRFALCON` (default
   OFF); NemaGFX is the live panel path. branchOS owns the RGB565 panel sink, not colour
   policy.
@@ -82,7 +82,8 @@ The starter sketch lives at `sketches/starter/sketch.c`. The full walkthrough is
   algorithm and verifies its SHA-256 and layout.
 - Tool versions come from `config/tool-versions.json`. Vendored pins are recorded in
   `third_party/PINS.json` and rendered into [PINS](docs/PINS.md): leafOS tag `v0.40.1`
-  (commit `1e5a97f`), kin-engines commit `efdffd0`, WAMR tag `WAMR-2.4.6`. The generated
+  (commit `1e5a97f`), the five family commits (`155f6c4`, `07d9759`, `e40812d`,
+  `62efc91`, `64f39f5`) and WAMR tag `WAMR-2.4.6`. The generated
   pin values have one writer — `python3 tools/check_pins.py --write-doc` / `--write` —
   and a stale value fails `make check-pins`.
 

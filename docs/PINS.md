@@ -1,8 +1,9 @@
 # Vendored library pins
 
-The template is the device platform: it *consumes* three libraries. All are
-vendored copies under `third_party/` at a pinned commit, verified byte-for-byte
-by `tools/check_pins.py` (the `check-pins` leg of `make ci`).
+The template is the device platform: it *consumes* seven pinned libraries —
+leafOS, the five public `kin-*` family repositories, and WAMR. All are vendored
+copies under `third_party/` at a pinned commit, verified byte-for-byte by
+`tools/check_pins.py` (the `check-pins` leg of `make ci`).
 
 The release table, the tracked-size line and the values inside the marked
 `PIN:` spans are generated from `third_party/PINS.json` and the pin identity in
@@ -15,36 +16,36 @@ file. The prose around them is hand-written and stays.
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.40.1`, commit `1e5a97f58f4d40ac027d235bebd25696bebf2d2f` | 303 | `579893628d6e37f68ed9fce3a4ed279d482fa3ff60ad9c244d89f380d4460eaf` |
-| `third_party/kin-engines/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `efdffd090a16e591ed1f97a84a5fc9d50c343eac` | 608 | `3966d759c1c47ce681f48114faa389c651f593547273bc315d2a45f0652a6c71` |
+| `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `155f6c4d08fe10abdc2dda0f8bdb34d9adfec596` | 168 | `2e7d369b34cc7aca03477b9f388652a48b3f1dc76b83527a5cdf41602f50a51a` |
+| `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `07d97594b893c81bc35db4f8d2d5b4b255752496` | 324 | `d216c5f027e7808846ed6f0a741d534dac711226f11c2080013f83e8c0bc730a` |
+| `third_party/kin-motion/` | `https://github.com/KIN-Audio-Disc/kin-motion.git` | untagged commit `e40812db6f265e3796aec06b6061c92cd14fb0c8` | 52 | `a4d54dfde7391179e74ddde0eae8a207cb7f515beb28adea53d34d0cb663daa4` |
+| `third_party/kin-wireless/` | `https://github.com/KIN-Audio-Disc/kin-wireless.git` | untagged commit `62efc91e25ae5960a73245ea1ffdc9da2bd35266` | 71 | `66bc60c66651fa76a1fc56f1ca43af016c541cc2ed5e3dcdd4648aa8349f66fc` |
+| `third_party/kin-system/` | `https://github.com/KIN-Audio-Disc/kin-system.git` | untagged commit `64f39f5c1d794c04772029e3ab39258a1e3fcb12` | 14 | `91a67b94de2925f5d1ce95bcc70dd8631269fd7379cb327f25ecfe0154591805` |
 | `third_party/wamr/` | `https://github.com/wasm-micro-runtime/wasm-micro-runtime` | tag `WAMR-2.4.6`, commit `0fa421193212b3fb45c7f59ec53662cc2851fcc7` | 1895 | `b7440866ff1cd08284f24df68f85380d3dfcd69ffe1693688cbd0a31a06439f0` |
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 37,779,776 bytes (36.03 MiB) — leafos 4,956,558, kin-engines 12,330,215, wamr 20,493,003.
+Tracked size: 37,982,860 bytes (36.22 MiB) — leafos 4,956,558, kin-graphics 2,446,146, kin-audio 9,318,598, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
 RTIC foundation: `rust/rtic/Cargo.lock` sha256 `31f95336b947b6f9457daae47f52d6148e2f4605d790d9fe9da05c648aaba5b4` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
-The vendored `kin-engines` tree came from the old monorepo, which had no single
-successor: its source cell now names `kin-graphics` because this pin's authority
-is the KDP/gyrfalcon display core (`site/docs/ADR/0003-family-repos.md`). The
-pinned commit is still the old monorepo commit, not a `kin-graphics` tag; moving
-it is an owner-authorised release cascade, not a document edit.
+The retired monorepo has been replaced by five public family repositories,
+each pinned at the commit in the generated table above:
+`kin-graphics` (`gyrfalcon`, `kdp`, `morpho`, `sepia`, `shared`), `kin-audio`
+(`noctilio`, `pica`, `weaver`, `catalog`, `luscinia`), `kin-motion` (`nautilus`),
+`kin-wireless` (`minible`, `miniuwb`) and `kin-system` (`arachnid`). Their trees
+are vendored from tarballs fetched with
+`gh api /repos/KIN-Audio-Disc/<family>/tarball/<sha>` (strip the one top-level
+component), never as clones: a clone would bring a `.git` into the pinned tree.
+`third_party/kin-engines/` remains only as a compatibility directory of
+tracked symlinks into those five trees, so every existing CMake, host-test and
+leafOS path keeps resolving; it is not a pin and holds no vendored bytes.
 
-`kin-engines` has thirteen engine directories (`gyrfalcon`,
-`nautilus`, `noctilio`, `morpho`, `weaver`, `sepia`, `luscinia`,
-`pica`, `arachnid`, `catalog`, the protocol engine `kdp`, `minible` and
-`miniuwb`); `kestrel` was
-retired upstream and only some are
-reachable from leafos, but the whole *tracked* tree is well under the point
-where a subset would be worth the divergence, so all of it is vendored: what
-leafos's own `.gitmodules` pins is the whole repository, and a subset would
-mean a manifest that no longer answers "is this the commit?".
-
-The pinned commit is untagged; `kdp-v0.0.1` is an older annotated tag, not the
-pin. The source tree's `docs/KDP_V0.0.1_ADR.md` records the historical wire
-walks. `kdp/ops/ops.json` is the op-table authority and `gyrfalcon/ops/*` is a
-byte-identical compatibility mirror, which `tools/check_generated.py` reads
-from `kdp/ops/`.
+All five pins are untagged commit pins; `kdp-v0.0.1` is an older annotated tag,
+not a pin. `kin-graphics`'s `docs/KDP_V0.0.1_ADR.md` records the historical
+wire walks. `kdp/ops/ops.json` is the op-table authority and `gyrfalcon/ops/*`
+is a byte-identical compatibility mirror, which `tools/check_generated.py`
+reads from `kdp/ops/`.
 
 The leafOS pin is the LOCAL untagged branch head
 <!-- PIN:leafos.commit.short -->`1e5a97f`<!-- /PIN --> (28 commits past `v0.38.1`).
@@ -58,15 +59,17 @@ that exact local commit by leafOS's `scripts/build-creative-guest.mjs` and
 `leafos` at the pinned commit records `kin-engines` as a submodule at
 `third_party/kin-engines` pinned to
 `489f0b89c2a0c14a3a7cc995b3616fe3ca7d5318` (read from `git ls-tree HEAD
-third_party/kin-engines` in the source tree). That gitlink is leafOS's own
-local pin; this template deliberately vendors the separate untagged authority
-<!-- PIN:kin-engines.commit -->`efdffd090a16e591ed1f97a84a5fc9d50c343eac`<!-- /PIN -->
-with the arachnid wrap and pica bounds fixes plus the `minible` and
-`miniuwb` host-neutral engines. `leafos` also records
+third_party/kin-engines` in the source tree). Its vendored `.gitmodules` still
+names that retired monorepo URL: it is frozen historical vendored bytes, and
+changing it would mean re-vendoring leafOS and regenerating its manifest, so it
+is deliberately left untouched. That gitlink is leafOS's own local pin; this
+template deliberately vendors the five public family pins instead, headed by
+<!-- PIN:kin-graphics.commit -->`155f6c4d08fe10abdc2dda0f8bdb34d9adfec596`<!-- /PIN -->
+for the KDP/gyrfalcon authority. `leafos` also records
 `external/references/p5js` at
 `da6bd6157c98b8b110f1000b9e119948cf81ca35`. Neither gitlink is materialised
 inside the vendored leafos tree (that would duplicate 10 MiB);
-`check_pins.py` skips gitlinks, and the two trees sit side by side instead.
+`check_pins.py` skips gitlinks, and the trees sit side by side instead.
 
 <!-- PIN:wamr.tag -->`WAMR-2.4.6`<!-- /PIN --> is the tag on the pinned upstream
 commit. Its tree is vendored with
@@ -119,28 +122,45 @@ content-only: file modes (the executable bit) are not part of the manifest. A
 symlink is hashed as its git blob (the target path bytes), never followed.
 The tracked-size line sums the git blob lengths of those same verified bytes.
 
-`--write` is the only mode that touches git: it reads `git ls-tree -r <commit>`
-from each source repository (default `/Volumes/KIN/FIRMWARE/<name>`, override with
-`--source leafos=/path`), writes the manifest from what that commit contains —
-not from whatever the working tree holds — regenerates the doc's generated
-fields from that manifest, then verifies everything before exiting. `--write-doc`
-does the doc half offline; `--selftest` mutates only a scratch copy of the doc.
+`--write` is the only mode that touches git: for the git-sourced pins (leafos,
+wamr) it reads `git ls-tree -r <commit>` from the source repository (default
+`/Volumes/KIN/FIRMWARE/<name>`, override with `--source leafos=/path`), writing
+the manifest from what that commit contains — not from whatever the working
+tree holds. The five tarball-sourced family pins have no `.git`, so their
+manifest is read from the vendored tree itself; use
+`--only kin-graphics --only kin-audio --only kin-motion --only kin-wireless
+--only kin-system` to re-manifest just those trees and carry the other pins
+through unchanged. Either way it regenerates the doc's generated fields from
+the manifest, then verifies everything before exiting. `--write-doc` does the
+doc half offline; `--selftest` mutates only a scratch copy of the doc.
 
 ## How to update a pin
 
 1. In the source repository, land the change and note the new commit.
 2. Edit the commit (and tag, if any) in the `PINS` table of
    `tools/check_pins.py`.
-3. Re-vendor the tree, tracked files only, in the vendored directory:
+3. Re-vendor the tree, tracked files only, in the vendored directory. For a
+   git-sourced pin:
 
        rm -rf third_party/leafos
        mkdir -p third_party/leafos
        git -C /Volumes/KIN/FIRMWARE/leafOS archive <commit> | tar -x -C third_party/leafos
 
+   For a family pin, download the tarball at the pinned SHA and strip its
+   single top-level component (no `.git` is fetched):
+
+       rm -rf third_party/kin-graphics
+       mkdir -p third_party/kin-graphics
+       gh api /repos/KIN-Audio-Disc/kin-graphics/tarball/<sha> \
+           | tar -xz --strip-components=1 -C third_party/kin-graphics
+
 4. Regenerate the manifest and the generated doc fields, and take the tree with
    them in one commit:
 
        python3 tools/check_pins.py --write
+
+   Add `--only <family>` flags when only family pins moved, so leafOS and WAMR
+   are carried through byte-for-byte.
 
 5. Commit `third_party/<name>/`, `third_party/PINS.json`,
    `docs/PINS.md` and `tools/check_pins.py` together — they are one pin, and a
@@ -149,12 +169,14 @@ does the doc half offline; `--selftest` mutates only a scratch copy of the doc.
 
 ## The one hard rule
 
-**Never edit a file under `third_party/leafos/`, `third_party/kin-engines/` or
-`third_party/wamr/`.** A local patch is invisible upstream, breaks the pin, and
-is lost the next time the tree is re-vendored. Change it upstream, then
-re-vendor and update the pin. If a patch really must exist before upstream can take it,
-put it in `patches/` as a reviewable diff against the pin — never in the
-vendored bytes.
+**Never edit a file under `third_party/leafos/`, the five
+`third_party/kin-<family>/` trees or `third_party/wamr/`.** A local patch is
+invisible upstream, breaks the pin, and is lost the next time the tree is
+re-vendored. `third_party/kin-engines/` is only compatibility symlinks: do not
+retarget or add files there to work around an upstream change. Change it
+upstream, then re-vendor and update the pin. If a patch really must exist
+before upstream can take it, put it in `patches/` as a reviewable diff against
+the pin — never in the vendored bytes.
 
 Stray editor or OS droppings (`__pycache__/`, `.DS_Store`) inside a vendored
 tree are *extra files* and fail the check: delete them, do not exempt them.

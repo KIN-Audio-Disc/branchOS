@@ -1,9 +1,9 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: everything outside the LOCAL ADDITIONS markers is the pinned
- * kin-engines guest ABI header kdp/ops/generated/ops_abi.h,
- * copied verbatim from third_party/kin-engines/ at commit
- * efdffd090a16e591ed1f97a84a5fc9d50c343eac (third_party/PINS.json).
+ * kin-graphics guest ABI header kdp/ops/generated/ops_abi.h,
+ * copied verbatim from third_party/kin-graphics/ at commit
+ * 155f6c4d08fe10abdc2dda0f8bdb34d9adfec596 (third_party/PINS.json).
  *
  * The hand-written block inside the markers comes from
  * platform/wasm/player_api.local.inc: this template's additions to the
@@ -89,7 +89,7 @@ PLAYER_IMPORT("player", "log_i32")
 void player_log_i32(int32_t value);
 
 /* >>> LOCAL ADDITIONS - hand-written source: platform/wasm/player_api.local.inc.
- * Everything above this marker is the pinned kin-engines ops_abi.h verbatim. */
+ * Everything above this marker is the pinned kin-graphics ops_abi.h verbatim. */
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
  * THIS FILE IS NOT A HEADER AND IS NOT #INCLUDED BY ANYTHING.

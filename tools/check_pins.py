@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Verify the vendored library trees under third_party/ against their pins.
 
-The template consumes `leafos` (the deterministic OS core) and `kin-engines`
-(the colour rasteriser and the KDP wire op table) as vendored copies at pinned
-commits, not as git submodules: `nsx.lock` already records url + commit +
-vendored_at + content_hash per module, so a vendored copy with a recorded commit
-and a hash is the dialect this repository speaks. See docs/PINS.md.
+The template consumes `leafos` (the deterministic OS core), the five
+`kin-*` family repositories (graphics, audio, motion, wireless, system) and
+`wamr` as vendored copies at pinned commits, not as git submodules: `nsx.lock`
+already records url + commit + vendored_at + content_hash per module, so a
+vendored copy with a recorded commit and a hash is the dialect this repository
+speaks. See docs/PINS.md.
 
 The pin identity (commit, tag, repository) lives in PINS below; the recorded
 bytes live in third_party/<name>/. third_party/PINS.json is the generated
@@ -20,13 +21,17 @@ not a second authority and a hand-edit of one fails the gate.
   python3 tools/check_pins.py --write-doc  # regenerate the doc from the manifest
   python3 tools/check_pins.py --selftest   # one-byte doc drift must fail
 
-`--write` is the only mode that touches git: it reads `git ls-tree -r <commit>`
-from each source repository (default: the sibling of this checkout, i.e.
-<workspace>/FIRMWARE/<name>, override with
+`--write` is the only mode that touches git: for the git-sourced pins (leafos,
+wamr) it reads `git ls-tree -r <commit>` from the source repository (default:
+the sibling of this checkout, i.e. <workspace>/FIRMWARE/<name>, override with
 --source <name>=<path>) so the manifest is what the commit contains, not what
-the working tree happens to hold. Verification reads neither git nor network: it
-recomputes each vendored file's git blob sha and compares against PINS.json,
-then re-renders the generated fields in docs/PINS.md and compares them too.
+the working tree happens to hold. The five family pins are vendored from
+`gh api /repos/KIN-Audio-Disc/<family>/tarball/<sha>` archives, which have no
+.git directory, so their manifests are read from the vendored trees themselves
+(`--only <family>` keeps the git-sourced pins untouched). Verification reads
+neither git nor network: it recomputes each vendored file's git blob sha and
+compares against PINS.json, then re-renders the generated fields in
+docs/PINS.md and compares them too.
 """
 
 import argparse
@@ -59,7 +64,7 @@ INLINE_MARKER_RE = re.compile(r"<!-- PIN:([A-Za-z0-9.-]+) -->.*?<!-- /PIN -->", 
 # are available for future prose, but deleting one of these markers is drift.
 DOC_INLINE_KEYS = (
     "leafos.commit.short",
-    "kin-engines.commit",
+    "kin-graphics.commit",
     "wamr.tag",
     "wamr.tag.version",
 )
@@ -138,13 +143,16 @@ def cargo_lock_problems(recorded):
 class Pin:
     """One vendored library: where it came from and where it lands."""
 
-    def __init__(self, name, repo, commit, tag, vendored, tag_note=None):
+    def __init__(self, name, repo, commit, tag, vendored, tag_note=None, from_tarball=False):
         self.name = name
         self.repo = repo
         self.commit = commit
         self.tag = tag
         self.tag_note = tag_note
         self.vendored = vendored
+        # Tarball-vendored family repos have no .git for `git ls-tree`; their
+        # manifest authority is the extracted vendored tree itself.
+        self.from_tarball = from_tarball
 
     @property
     def root(self):
@@ -193,23 +201,44 @@ PINS = [
         ),
     ),
     Pin(
-        name="kin-engines",
-        # The old monorepo has no single successor: kin-graphics owns the
-        # KDP/gyrfalcon core this pin describes (site/docs/ADR/0003-family-repos.md).
-        # The commit below is still the old monorepo commit; moving it needs owner tags.
+        name="kin-graphics",
         repo="https://github.com/KIN-Audio-Disc/kin-graphics.git",
-        commit="efdffd090a16e591ed1f97a84a5fc9d50c343eac",
+        commit="155f6c4d08fe10abdc2dda0f8bdb34d9adfec596",
         tag=None,
-        vendored="third_party/kin-engines",
-        tag_note=(
-            "Untagged v8 wire authority on main (gyrfalcon 0.13.0): transform "
-            "now applies to text, composing BAM16 angles and scaling Q16 "
-            "anchors with the em. The 16-byte MSDF text row, the 12-byte "
-            "text_shadow state op and the native gradients stay; the "
-            "generated mirrors agree with ops.json. At ebda18dd arachnid "
-            "slot reservations reject stale publication after u32 wrap and "
-            "pica bounds use subtraction form; both ship regression tests."
-        ),
+        vendored="third_party/kin-graphics",
+        from_tarball=True,
+    ),
+    Pin(
+        name="kin-audio",
+        repo="https://github.com/KIN-Audio-Disc/kin-audio.git",
+        commit="07d97594b893c81bc35db4f8d2d5b4b255752496",
+        tag=None,
+        vendored="third_party/kin-audio",
+        from_tarball=True,
+    ),
+    Pin(
+        name="kin-motion",
+        repo="https://github.com/KIN-Audio-Disc/kin-motion.git",
+        commit="e40812db6f265e3796aec06b6061c92cd14fb0c8",
+        tag=None,
+        vendored="third_party/kin-motion",
+        from_tarball=True,
+    ),
+    Pin(
+        name="kin-wireless",
+        repo="https://github.com/KIN-Audio-Disc/kin-wireless.git",
+        commit="62efc91e25ae5960a73245ea1ffdc9da2bd35266",
+        tag=None,
+        vendored="third_party/kin-wireless",
+        from_tarball=True,
+    ),
+    Pin(
+        name="kin-system",
+        repo="https://github.com/KIN-Audio-Disc/kin-system.git",
+        commit="64f39f5c1d794c04772029e3ab39258a1e3fcb12",
+        tag=None,
+        vendored="third_party/kin-system",
+        from_tarball=True,
     ),
     Pin(
         name="wamr",
@@ -417,9 +446,9 @@ def vendored_files(pin):
 def git_manifest(source, pin):
     """[(path, sha)] from `git ls-tree -r <commit>`, submodule gitlinks skipped.
 
-    A gitlink has no bytes in this repository to vendor: leafos records
-    kin-engines as a submodule at the same commit vendored here, and the tree
-    we vendor alongside it is that content.
+    A gitlink has no bytes in this repository to vendor: leafos records the
+    old monorepo as a submodule at the commit its frozen .gitmodules names,
+    and this template now vendors the five successor family trees alongside it.
     """
     result = subprocess.run(
         ["git", "-C", str(source), "ls-tree", "-r", pin.commit],
@@ -660,8 +689,10 @@ def write(sources, only=()):
     `only` limits regeneration to the named pins. Every other recorded pin is
     carried through untouched, because re-pinning ONE library should not need a
     checkout of the other: a release job that ingests leafos is not obliged to
-    have kin-engines on disk, and it must not silently rewrite a pin it never
-    looked at.
+    have the family repos on disk, and it must not silently rewrite a pin it
+    never looked at. Git-sourced pins read `git ls-tree` from their source;
+    tarball-sourced pins read their vendored trees (a GitHub tarball has no
+    .git to query).
     """
     full_record = load_recorded() or {}
     recorded = full_record.get("pins") or {}
@@ -674,6 +705,15 @@ def write(sources, only=()):
                     f"recorded pin for it to carry through"
                 )
             pins[pin.name] = recorded[pin.name]
+            continue
+        if pin.from_tarball:
+            files = vendored_files(pin)
+            entries = [(path, files[path]) for path in sorted(files)]
+            pins[pin.name] = pin.record([manifest_line(sha, path) for path, sha in entries])
+            print(
+                f"wrote {pin.name}: {len(entries)} files from {pin.vendored} "
+                f"(tarball pin at {pin.commit[:12]})"
+            )
             continue
         source = sources.get(pin.name, pin.default_source())
         if not (source / ".git").exists():

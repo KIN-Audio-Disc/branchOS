@@ -1,0 +1,9 @@
+kin-system
+==========
+
+Original code in this repository is licensed under the GNU Affero General
+Public License, version 3.0 (AGPL-3.0). See LICENSE for the full text.
+
+Third-party and vendored components, if any, keep their own licence terms and
+are not relicensed by this notice. This tree, as migrated from kin-engines at
+commit 34a44cdd, contains no vendored third-party source.

@@ -1,0 +1,17 @@
+name: family root gate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  root-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, build and test every family engine
+        run: |
+          cmake --preset host-debug
+          cmake --build --preset host-debug
+          ctest --preset host-tests --output-on-failure --no-tests=error
