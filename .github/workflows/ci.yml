@@ -51,9 +51,13 @@ jobs:
           # A cache keyed only on src/ restored a pre-v7 host-test binary while
           # the v7 test source was checked out, which failed CI by name. The
           # version prefix also stops the old prefix being restored here.
-          key: firmware-v4-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', 'rust/**', '.cargo/config.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
+          # v5: the build trees were cached under the old ap510dl-template
+          # checkout path; restoring them here leaves CMakeCache.txt pointing at
+          # a source directory that no longer exists. A new prefix forces a
+          # cold configure after the repository rename.
+          key: firmware-v5-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', 'rust/**', '.cargo/config.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
           restore-keys: |
-            firmware-v4-${{ runner.os }}-
+            firmware-v5-${{ runner.os }}-
 
       - name: Install host build tools
         run: |
