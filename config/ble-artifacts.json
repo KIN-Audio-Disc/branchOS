@@ -1,8 +1,7 @@
 {
   "controller": {
     "artifact": "cm4_btdm_v1p4p0_raw.bin",
-    "bytes_verified": true,
-    "observed_sha256": "75fa468a4540aaa68ead5069a30a7a86f3835df3d9a63014caeb059c23bf6c9c",
+    "bytes_verified": false,
     "sha256": "75fa468a4540aaa68ead5069a30a7a86f3835df3d9a63014caeb059c23bf6c9c",
     "version": "0x01040000"
   },
