@@ -101,6 +101,63 @@ set_source_files_properties(
 # of the three paths, so bit equality is the parity contract.
 target_compile_options(test_dsp_parity PRIVATE -ffp-contract=off)
 target_link_libraries(test_dsp_parity PRIVATE m)
+# CMSIS meter seam: the same facade TU and meter TU are built twice — once
+# with the pinned CMSIS-DSP dot/scale sources (MVE on Cortex-M55), once with
+# the explicit scalar fallback (DSP_ENGINE_METER_FORCE_SCALAR). Both run the
+# same test against an independent scalar reference in tests/test_dsp_meter.c.
+add_executable(test_dsp_meter_cmsis
+    "${PROJECT_ROOT}/src/dsp_engine.c"
+    "${PROJECT_ROOT}/src/dsp_meter.c"
+    "${PROJECT_ROOT}/tests/test_dsp_meter.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_dot_prod_f32.c"
+)
+target_include_directories(test_dsp_meter_cmsis PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Include"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/PrivateInclude"
+    "${PROJECT_ROOT}/vendor/ambiq-sdk-5.2.0/CMSIS/ARM/Include"
+)
+target_compile_definitions(test_dsp_meter_cmsis PRIVATE BRANCHOS_DSP_BACKEND_CMSIS=1)
+# Vendored CMSIS bytes stay untouched: its private header lacks a final newline.
+set_source_files_properties(
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_dot_prod_f32.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
+)
+target_link_libraries(test_dsp_meter_cmsis PRIVATE m)
+add_executable(test_dsp_meter_scalar
+    "${PROJECT_ROOT}/src/dsp_engine.c"
+    "${PROJECT_ROOT}/src/dsp_meter.c"
+    "${PROJECT_ROOT}/tests/test_dsp_meter.c"
+)
+target_include_directories(test_dsp_meter_scalar PRIVATE "${PROJECT_ROOT}/src")
+# With no image backend selected, the facade's scalar fallback supplies gain
+# too; the image's cmsis/noctilio choice is made by BRANCHOS_DSP_BACKEND.
+target_compile_definitions(test_dsp_meter_scalar PRIVATE DSP_ENGINE_METER_FORCE_SCALAR=1)
+target_link_libraries(test_dsp_meter_scalar PRIVATE m)
+# Gain -> meter sequence with literal golden values, using the same facade
+# TUs and pinned CMSIS sources as the image source list.
+add_executable(test_dsp_meter_gain
+    "${PROJECT_ROOT}/src/dsp_engine.c"
+    "${PROJECT_ROOT}/src/dsp_meter.c"
+    "${PROJECT_ROOT}/tests/test_dsp_meter_gain.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_dot_prod_f32.c"
+)
+target_include_directories(test_dsp_meter_gain PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Include"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/PrivateInclude"
+    "${PROJECT_ROOT}/vendor/ambiq-sdk-5.2.0/CMSIS/ARM/Include"
+)
+target_compile_definitions(test_dsp_meter_gain PRIVATE BRANCHOS_DSP_BACKEND_CMSIS=1)
+set_source_files_properties(
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c"
+    "${PROJECT_ROOT}/modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_dot_prod_f32.c"
+    PROPERTIES COMPILE_OPTIONS "-Wno-newline-eof"
+)
+target_link_libraries(test_dsp_meter_gain PRIVATE m)
 # RTT transport + debug console (docs/DEBUG_TOOLING.md): NO_BLOCK_SKIP /
 # NO_BLOCK_TRIM up-ring semantics, wrap-around WrOff/RdOff,
 # SEGGER_RTT_Read down-channel consumption, and rtt_console_poll command
@@ -565,6 +622,9 @@ add_executable(test_audio_player
     # audio_player.c now reaches gain through the facade, so the same
     # facade TU (CMSIS backend, as in the image default) must link here.
     "${PROJECT_ROOT}/src/dsp_engine.c"
+    # The device call site feeds this TU; scalar fallback keeps the host
+    # path free of CMSIS sources while the image uses the pinned primitives.
+    "${PROJECT_ROOT}/src/dsp_meter.c"
     "${PROJECT_ROOT}/tests/test_audio_player.c"
 )
 target_include_directories(test_audio_player PRIVATE
@@ -576,6 +636,7 @@ target_compile_definitions(test_audio_player PRIVATE
     AP510_AUDIO_PLAYER_IMAGE=1
     AP510_AUDIO_PLAYER_HOST_DUAL=1
     BRANCHOS_DSP_BACKEND_CMSIS=1
+    DSP_ENGINE_METER_FORCE_SCALAR=1
 )
 target_link_libraries(test_audio_player PRIVATE m host_littlefs)
 
@@ -1013,6 +1074,9 @@ kin_host_test(wasm_abi test_wasm_abi core)
 kin_host_test(cmsis_nn_result test_cmsis_nn_result core)
 kin_host_test(cmsis_dsp_smoke test_cmsis_dsp_smoke audio)
 kin_host_test(dsp-gain-parity test_dsp_parity audio)
+kin_host_test(dsp_meter_cmsis test_dsp_meter_cmsis audio)
+kin_host_test(dsp_meter_scalar test_dsp_meter_scalar audio)
+kin_host_test(dsp_meter_gain test_dsp_meter_gain audio)
 kin_host_test(rtt_ring test_rtt_ring core)
 kin_host_test(rtt_unblock test_rtt_unblock core)
 kin_host_test(bond_store_format test_bond_store_format core)
@@ -1190,8 +1254,8 @@ message(STATUS
 # CI provisions the full tree, so the creative-guest row and the vendored
 # miniBLE/miniUWB rows are present. A missing gitignored module must fail the
 # configure above, not quietly drop a row from this count.
-if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 64)
+if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 67)
     message(FATAL_ERROR
-        "CI host suite expected 64 ctest rows, found ${_kin_test_count}; "
+        "CI host suite expected 67 ctest rows, found ${_kin_test_count}; "
         "a conditional test was dropped")
 endif()

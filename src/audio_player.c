@@ -61,6 +61,10 @@ static uint32_t s_decoded_frames;
 
 static int16_t s_s16[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 static float32_t s_f32[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
+/* Meter is observational: it reads the post-gain f32 block and never writes
+ * s_f32, s_out or the codec FIFO. State is fixed-size and caller-owned by
+ * this TU; the facade getters are exposed through audio_player_meter_readout. */
+static dsp_engine_meter_t s_meter;
 
 /* Codec backend — opaque pointer cast to aic3204_backend_t in the output path. */
 static const void *s_codec;
@@ -350,6 +354,18 @@ void audio_player_init(void) {
     s_position_ms = 0;
     s_decoded_frames = 0;
     s_codec = NULL;
+    dsp_engine_meter_reset(&s_meter);
+}
+
+void audio_player_meter_readout(audio_player_meter_readout_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    out->rms_dbfs = dsp_engine_meter_rms_dbfs(&s_meter);
+    out->peak_l = dsp_engine_meter_peak_l(&s_meter);
+    out->peak_r = dsp_engine_meter_peak_r(&s_meter);
+    out->correlation = dsp_engine_meter_correlation(&s_meter);
+    out->frames = s_meter.frames;
 }
 
 void audio_player_bind_codec(const void *backend) {
@@ -557,6 +573,11 @@ void audio_player_task(void) {
     /* The engine facade owns the gain primitive; the backend is a build-time
      * choice. It takes FRAMES, not samples: s_f32 is interleaved stereo. */
     dsp_engine_gain_stereo_f32(s_f32, (uint32_t)out_frames, gain);
+
+    /* The very block that feeds the mix/conversion path is observed here,
+     * after gain. Pushing cannot alter output bytes: meter_push reads only.
+     * A bounded buffer is 256 frames, exactly DSP_ENGINE_METER_MAX_FRAMES. */
+    (void)dsp_engine_meter_push(&s_meter, s_f32, (uint32_t)out_frames);
 
     /* F32 → int16 saturate, then push to codec FIFO. */
     for (uint32_t i = 0; i < out_samples; i++) {

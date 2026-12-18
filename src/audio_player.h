@@ -21,6 +21,18 @@ typedef struct {
     uint8_t channels;
 } audio_player_info_t;
 
+/* Observational readback of the meter fed by the decode/gain path. A future
+ * UI or diagnostic can read these without touching the audio buffers. */
+typedef struct {
+    float rms_dbfs;
+    float peak_l;
+    float peak_r;
+    float correlation;
+    uint32_t frames;
+} audio_player_meter_readout_t;
+
+void audio_player_meter_readout(audio_player_meter_readout_t *out);
+
 /* This TU is the single owner of the audio_player_* API in the one image:
  * src/cdc_firmware_adapter.c calls these entry points and defines none of
  * them. The decode loop `audio_player_task()` is bounded to

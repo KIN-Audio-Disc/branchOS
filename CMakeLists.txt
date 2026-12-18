@@ -672,9 +672,16 @@ target_sources(branchos PRIVATE
 
 # Phase 2: exactly one gain backend behind the facade. Both branches compile
 # the facade itself; only the chosen backend's kernel source enters the image.
+# The meter TUs and the CMSIS dot product are backend-independent: the meter
+# observes the same post-gain block and uses the pinned in-repo CMSIS dot
+# source on device (no vendored byte edit, no spectrogram/codec dependency).
 # These sources and include paths are added after the branchos target exists;
 # no image ABI symbol list and no vendored source is changed here.
-target_sources(branchos PRIVATE src/dsp_engine.c)
+target_sources(branchos PRIVATE
+    src/dsp_engine.c
+    src/dsp_meter.c
+    modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_dot_prod_f32.c
+)
 if(BRANCHOS_DSP_BACKEND STREQUAL "cmsis")
     target_sources(branchos PRIVATE
         modules/ns-cmsis-dsp/Source/BasicMathFunctions/arm_scale_f32.c

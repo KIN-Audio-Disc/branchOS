@@ -28,6 +28,7 @@
  */
 
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +37,7 @@
 #include "asset_store.h"
 #include "audio_player.h"
 #include "audio_service.h"
+#include "dsp_engine.h"
 #include "ff.h"
 
 #define DR_MP3_NO_STDIO
@@ -663,12 +665,52 @@ static void test_image_asset_playback(void) {
 }
 #endif /* AP510_AUDIO_PLAYER_HOST_DUAL */
 
+/* The device call site is observational: the same decode/gain block that
+ * reaches the codec must also advance the meter, and init must reset it. */
+static void test_meter_observation(void) {
+    audio_player_meter_readout_t r;
+    set_file(s_mono_mp3, sizeof(s_mono_mp3));
+    reset_mock();
+    audio_player_init();
+    audio_player_bind_codec(&s_backend);
+    assert(audio_player_load("mono.mp3"));
+    assert(audio_player_play());
+    audio_player_set_volume(-1536);
+
+    audio_player_meter_readout(&r);
+    assert(r.frames == 0u);
+    assert(r.rms_dbfs == DSP_ENGINE_METER_SILENCE_DBFS);
+    assert(r.peak_l == 0.0f && r.peak_r == 0.0f);
+    assert(r.correlation == 0.0f);
+
+    audio_player_task();
+    audio_player_meter_readout(&r);
+    assert(isfinite(r.rms_dbfs) && isfinite(r.correlation));
+    assert(r.frames == AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(r.rms_dbfs > DSP_ENGINE_METER_SILENCE_DBFS);
+    assert(r.peak_l > 0.0f || r.peak_r > 0.0f);
+    assert(r.correlation >= -1.0f && r.correlation <= 1.0f);
+
+    audio_player_task();
+    audio_player_meter_readout(&r);
+    assert(r.frames == 2u * AUDIO_PLAYER_BUFFER_FRAMES);
+    assert(isfinite(r.rms_dbfs) && r.rms_dbfs > DSP_ENGINE_METER_SILENCE_DBFS);
+
+    audio_player_init();
+    audio_player_meter_readout(&r);
+    assert(r.frames == 0u);
+    assert(r.rms_dbfs == DSP_ENGINE_METER_SILENCE_DBFS);
+    assert(r.peak_l == 0.0f && r.peak_r == 0.0f);
+    assert(r.correlation == 0.0f);
+}
+
 int main(void) {
     test_prepare_stereo_pure();
     test_mono_upmix_end_to_end();
     test_stereo_passthrough_end_to_end();
     test_mono_upmix_volume_ramp();
     test_one_handoff_is_one_bounded_decode();
+    test_meter_observation();
 #if defined(AP510_AUDIO_PLAYER_HOST_DUAL)
     test_image_asset_playback();
 #endif
