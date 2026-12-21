@@ -1134,7 +1134,19 @@ kin_host_test(audio_eq_wiring test_audio_eq_wiring audio)
 kin_host_test(i2s_ring test_i2s_ring audio)
 kin_host_test(catalog_mount test_catalog_mount core)
 kin_host_test(storage_lfs test_storage_lfs core)
-kin_host_test(storage_powercut test_storage_powercut core)
+# The exhaustive power-cut sweep is split by GEOMETRY, not by sample: one
+# binary, two CTest rows, each sweeping every program and every erase of its
+# own geometry. The two rows use disjoint build-dir summary files; the
+# storage_powercut_union row below proves the partition is complete.
+add_test(NAME storage_powercut_p256
+    COMMAND test_storage_powercut 0
+        --summary-file=${CMAKE_CURRENT_BINARY_DIR}/storage_powercut-p256.summary)
+set_tests_properties(storage_powercut_p256 PROPERTIES LABELS core)
+add_test(NAME storage_powercut_p4k
+    COMMAND test_storage_powercut 1
+        --summary-file=${CMAKE_CURRENT_BINARY_DIR}/storage_powercut-p4k.summary)
+set_tests_properties(storage_powercut_p4k PROPERTIES LABELS core)
+set_property(GLOBAL APPEND PROPERTY AP510_REGISTERED_TEST_EXES test_storage_powercut)
 kin_host_test(storage_nand_geometry test_storage_nand_geometry core)
 kin_host_test(storage_emmc test_storage_emmc core)
 kin_host_test(asset_store test_asset_store core)
@@ -1145,6 +1157,20 @@ kin_host_test(port_contract test_port_contract core)
 kin_host_test(power_probe_stub test_power_probe_stub core)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+# Fast union proof: re-derives the complete cut-point set from the binary's
+# --counts mode and checks the two rows' emitted summaries against it. DEPENDS
+# makes CTest wait for BOTH sweep rows; it does not re-run either sweep.
+add_test(NAME storage_powercut_union
+    COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_ROOT}/tests/host/check_powercut_partition.py"
+        "$<TARGET_FILE:test_storage_powercut>"
+        "${CMAKE_CURRENT_BINARY_DIR}/storage_powercut-p256.summary"
+        "${CMAKE_CURRENT_BINARY_DIR}/storage_powercut-p4k.summary")
+set_tests_properties(storage_powercut_union PROPERTIES
+    LABELS core
+    DEPENDS "storage_powercut_p256;storage_powercut_p4k")
+
 add_test(NAME power_report
     COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${PROJECT_ROOT}/tests" -p "test_power_report.py" -v)
 set_tests_properties(power_report PROPERTIES LABELS core WORKING_DIRECTORY "${PROJECT_ROOT}")
@@ -1254,8 +1280,8 @@ message(STATUS
 # CI provisions the full tree, so the creative-guest row and the vendored
 # miniBLE/miniUWB rows are present. A missing gitignored module must fail the
 # configure above, not quietly drop a row from this count.
-if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 67)
+if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 69)
     message(FATAL_ERROR
-        "CI host suite expected 67 ctest rows, found ${_kin_test_count}; "
+        "CI host suite expected 69 ctest rows, found ${_kin_test_count}; "
         "a conditional test was dropped")
 endif()

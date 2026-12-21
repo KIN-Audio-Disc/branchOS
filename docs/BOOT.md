@@ -315,7 +315,10 @@ The test prints the geometry the binding derived, the two refusals, the
 no-op-erase round trip, the four boot outcomes (including the real 1.05 MiB pack
 from `tests/host/fixtures/catalog.seed.pack`) and the power-cut sweep's op count
 and result. It runs in ~0.2 s; the 96-record, both-geometry sweep in
-`tests/host/test_storage_powercut.c` is the 13 s one and is unchanged. The audio
+`tests/host/test_storage_powercut.c` is now split into two CTest rows by
+geometry (`storage_powercut_p256`, `storage_powercut_p4k`), each sweeping every
+cut point of its own geometry, with `storage_powercut_union` verifying the
+partition. `BURST_RECORDS` and `MAX_OPS` are unchanged. The audio
 side has its own test and its own tool run:
 
 ```

@@ -311,7 +311,7 @@ configure-release:
 build compile: build-debug
 
 build-debug: configure-debug
-	cmake --build --preset gcc-debug $(JOB_ARGS)
+	MAKEFLAGS= cmake --build --preset gcc-debug $(JOB_ARGS)
 
 DESKTOP_BUILD_DIR ?= build/desktop
 desktop/build/AppIcon.icns: desktop/make_icon.py
@@ -445,12 +445,15 @@ stack-usage: build
 
 test: test-c test-python
 
+# CTest's `MAKEFLAGS` jobserver handshake breaks GNU make 3.81's pipe
+# jobserver when `make ci` fans its legs out with -j. CTest still runs the same
+# rows with -j 4; it just does not borrow make's tokens.
 test-c: dev-tools
 	cmake -S tests/host -B $(HOST_BUILD_DIR) -G Ninja \
 		-DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON \
 		-DCMAKE_C_COMPILER=$(HOST_CC)
-	cmake --build $(HOST_BUILD_DIR)
-	ctest --test-dir $(HOST_BUILD_DIR) --output-on-failure -j 4
+	MAKEFLAGS= cmake --build $(HOST_BUILD_DIR)
+	MAKEFLAGS= ctest --test-dir $(HOST_BUILD_DIR) --output-on-failure -j 4
 
 # Compiler-parity host tests: CI builds the host suite with GCC while the
 # local default is Apple clang, and the two genuinely differ (__int128
@@ -542,22 +545,32 @@ hooks: dev-tools
 CI_SOFTWARE := check-pins check-ble-artifacts check-generated lock-check format-check python-lint test test-rust
 ci-software: $(CI_SOFTWARE)
 
+# The gate legs are independent readers except for the shared `dev-tools` and
+# `build` prerequisites, which a single recursive make resolves ONCE. No two
+# legs compile into the same build dir: test-c owns build/host-tests,
+# test-rust owns build/rtic, lock-check owns build/lock-check-*, and the
+# firmware build/symbols/size/stack-usage chain owns build/gcc-debug. Running
+# them in one -j graph is wall-clock win without a writer race.
+CI_JOBS ?= 4
+CI_LEGS := check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust build symbols size stack-usage
+
 # ci: the full local gate. Without ARM gcc it still runs the entire software
 # gate, then FAILS: a green `make ci` must never claim the firmware legs ran.
 # `make ci-software` is the explicitly software-only opt-out.
 ifeq ($(HAVE_TOOLCHAIN),1)
-ci: check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust build symbols size stack-usage
+ci:
+	+@$(MAKE) --no-print-directory -j$(CI_JOBS) $(CI_LEGS)
+# ci-full: an alias of `ci` for callers that used the old name. Same legs,
+# NO hardware: flash, hil-test and ble-hil-test are owner-only
+# (constraints.json#hardware.flash), never a local make gate.
+ci-full: ci
 else
 ci: ci-software
 	@echo "ci: FAIL: ARM toolchain not found — host CTest and Python passed, but build/symbols/size/stack-usage/static-analysis did NOT run" >&2
 	@echo "ci: use 'make ci-software' for a deliberately software-only gate, or install the pinned Arm GCC and rerun 'make ci'" >&2
 	@exit 1
-endif
-
-# ci-full: an alias of `ci` for callers that used the old name. It runs the
-# SAME software legs and NO hardware: flash, hil-test and ble-hil-test are
-# owner-only (constraints.json#hardware.flash), never a local make gate.
 ci-full: check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust build symbols size stack-usage
+endif
 
 # dev: fast iteration target — configure + build only, no gates, no checks.
 # Use during active development for instant feedback. Not a substitute for ci.

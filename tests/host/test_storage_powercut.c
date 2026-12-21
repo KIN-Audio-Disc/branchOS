@@ -35,6 +35,7 @@
  */
 #include "storage_lfs.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,6 +53,15 @@ static const geometry_t g_geometries[] = {
     {"256 B pages / 4 KiB blocks", 64u, 4096u, 256u, 4096u},
     {"4 KiB pages / 128 KiB blocks", 16u, 131072u, 4096u, 131072u},
 };
+
+#define GEOMETRY_COUNT ((uint32_t)(sizeof(g_geometries) / sizeof(g_geometries[0])))
+
+/* One binary, one geometry per CTest row. No argument means the original full
+ * sweep (both geometries in one process); `--list` and `--counts` are the
+ * cheap partition proof the union row uses. `--summary-file=PATH` records the
+ * machine-readable counts of a row so the union row can prove that the two
+ * rows together swept every cut point of the old full test. */
+static const char *g_summary_file;
 
 #define MAX_DEVICE_BYTES (16u * 131072u)
 #define MAX_BLOCKS ((uint32_t)128)
@@ -234,6 +244,22 @@ static void fail_status(int got, int want, const char *what) {
     }
 }
 
+/* Every row prints its counts; CTest rows also append them to a per-row file
+ * so the fast union row can check the partition without repeating the sweep. */
+static void emit_summary(const char *line) {
+    printf("%s\n", line);
+    if (g_summary_file != NULL) {
+        FILE *f = fopen(g_summary_file, "a");
+        if (f == NULL) {
+            g_failures++;
+            printf("powercut: FAIL cannot write summary file %s\n", g_summary_file);
+            return;
+        }
+        fprintf(f, "%s\n", line);
+        fclose(f);
+    }
+}
+
 /* ---- the burst ----
  *
  * Record i has a length and content derived from i alone, so "record i is
@@ -290,6 +316,35 @@ static uint32_t run_burst(kin_lfs_t *fs, int *first_error) {
     return BURST_RECORDS;
 }
 
+/* The cost of one clean burst, measured the same way in the sweep's pass 0 and
+ * in `--counts`. This is the exhaustive set of cut points the sweep must cover:
+ * every program and every erase, in order, not a sample. */
+typedef struct burst_cost {
+    uint32_t ops;
+    uint32_t writes;
+    uint32_t erases;
+    uint32_t prog_refused;
+} burst_cost_t;
+
+/* `fs` is the caller's stable object: src/storage_lfs.c keeps a single-owner
+ * pointer, so a temporary here would dangle and the next format would be
+ * refused as BUSY. */
+static void measure_burst(const geometry_t *g, uint8_t *mem, kin_lfs_t *fs, burst_cost_t *out,
+                          int *err) {
+    ram_disk_t d;
+    ram_init(&d, mem, g);
+    provision(&d, fs, "pass 0: format");
+    d.ops = 0;
+    d.writes = 0;
+    d.erases = 0;
+    check(run_burst(fs, err) == BURST_RECORDS, "pass 0: the clean burst commits");
+    fail_status(*err, KIN_LFS_OK, "pass 0: no error in a clean burst");
+    out->ops = d.ops;
+    out->writes = d.writes;
+    out->erases = d.erases;
+    out->prog_refused = d.prog_refused;
+}
+
 /* One geometry, swept end to end: count the ops of a clean burst, then fail the
  * Nth mutation for every N and check the three properties after each cut. */
 static void sweep_geometry(const geometry_t *g, uint8_t *mem) {
@@ -318,22 +373,19 @@ static void sweep_geometry(const geometry_t *g, uint8_t *mem) {
            (unsigned)g->erase_bytes);
 
     /* ---- pass 0: how many mutation operations does a clean burst cost? ---- */
-    ram_init(&d, mem, g);
-    provision(&d, &fs, "pass 0: format");
-    d.ops = 0;
-    d.writes = 0;
-    d.erases = 0;
-    check(run_burst(&fs, &err) == BURST_RECORDS, "pass 0: the clean burst commits");
-    fail_status(err, KIN_LFS_OK, "pass 0: no error in a clean burst");
-    ops_clean = d.ops;
-    prog_refused_before = d.prog_refused;
-    printf("powercut: %s: clean burst of %u records costs %u mutation ops "
-           "(%u programs, %u erases)\n",
-           g->name, (unsigned)BURST_RECORDS, (unsigned)ops_clean, (unsigned)d.writes,
-           (unsigned)d.erases);
-    check(ops_clean > 0u, "the burst touches the device");
-    check(ops_clean <= MAX_OPS, "the burst fits the op-kind table");
-    check(d.erases > 0u, "the burst contains at least one erase to cut");
+    {
+        burst_cost_t cost;
+        measure_burst(g, mem, &fs, &cost, &err);
+        ops_clean = cost.ops;
+        prog_refused_before = cost.prog_refused;
+        printf("powercut: %s: clean burst of %u records costs %u mutation ops "
+               "(%u programs, %u erases)\n",
+               g->name, (unsigned)BURST_RECORDS, (unsigned)ops_clean, (unsigned)cost.writes,
+               (unsigned)cost.erases);
+        check(ops_clean > 0u, "the burst touches the device");
+        check(ops_clean <= MAX_OPS, "the burst fits the op-kind table");
+        check(cost.erases > 0u, "the burst contains at least one erase to cut");
+    }
 
     /* Every op index in the sweep must land on a real program or erase. */
     for (n = 0; n < ops_clean && n < MAX_OPS; n++) {
@@ -523,28 +575,123 @@ static void sweep_geometry(const geometry_t *g, uint8_t *mem) {
                             "keeps the file size at the last good commit");
     printf("powercut: %s: %ld checks, %d failures\n", g->name, g_checks - checks_before,
            g_failures - failures_before);
+    {
+        char line[512];
+        snprintf(line, sizeof(line),
+                 "powercut: SUMMARY geometry=%u swept=%u ops=%u programs=%u erases=%u "
+                 "checks=%ld failures=%d burst=%u max_ops=%u",
+                 (unsigned)(g - g_geometries), (unsigned)swept, (unsigned)ops_clean,
+                 (unsigned)cuts_in_write, (unsigned)cuts_in_erase, g_checks - checks_before,
+                 g_failures - failures_before, (unsigned)BURST_RECORDS, (unsigned)MAX_OPS);
+        emit_summary(line);
+    }
 }
 
-int main(void) {
-    uint8_t *mem = (uint8_t *)malloc(MAX_DEVICE_BYTES);
+int main(int argc, char **argv) {
+    uint8_t *mem;
     uint32_t i;
+    uint32_t selected = UINT32_MAX; /* no argument: the original full sweep */
+    int list = 0;
+    int counts = 0;
 
+    for (int a = 1; a < argc; a++) {
+        const char *arg = argv[a];
+        if (strncmp(arg, "--summary-file=", 15) == 0) {
+            g_summary_file = arg + 15;
+            if (*g_summary_file == '\0') {
+                printf("powercut: FAIL empty summary file path\n");
+                return 2;
+            }
+        } else if (strcmp(arg, "--list") == 0) {
+            list = 1;
+        } else if (strcmp(arg, "--counts") == 0) {
+            counts = 1;
+        } else if (arg[0] >= '0' && arg[0] <= '9') {
+            char *end = NULL;
+            unsigned long v = strtoul(arg, &end, 10);
+            if (*end != '\0' || v >= GEOMETRY_COUNT || selected != UINT32_MAX) {
+                printf("powercut: FAIL bad geometry index '%s' (want 0..%u, once)\n", arg,
+                       (unsigned)(GEOMETRY_COUNT - 1u));
+                return 2;
+            }
+            selected = (uint32_t)v;
+        } else {
+            printf("powercut: FAIL unknown argument '%s'\n", arg);
+            return 2;
+        }
+    }
+    if ((list && (counts || selected != UINT32_MAX || g_summary_file != NULL)) ||
+        (counts && (selected != UINT32_MAX || g_summary_file != NULL))) {
+        printf("powercut: FAIL --list, --counts, a geometry index and "
+               "--summary-file are mutually exclusive\n");
+        return 2;
+    }
+
+    if (list) {
+        for (i = 0; i < GEOMETRY_COUNT; i++) {
+            const geometry_t *g = &g_geometries[i];
+            printf("powercut: GEOMETRY index=%u name=\"%s\" blocks=%u block_bytes=%u "
+                   "page_bytes=%u erase_bytes=%u\n",
+                   (unsigned)i, g->name, (unsigned)g->blocks, (unsigned)g->block_bytes,
+                   (unsigned)g->page_bytes, (unsigned)g->erase_bytes);
+        }
+        return 0;
+    }
+
+    /* Each row must prove its own output: a stale summary from an earlier run
+     * is removed before any sweep can fail early. */
+    if (g_summary_file != NULL) {
+        remove(g_summary_file);
+    }
+    catalog_fill();
+    mem = (uint8_t *)malloc(MAX_DEVICE_BYTES);
     if (mem == NULL) {
         printf("powercut: FAIL device allocation\n");
         return 1;
     }
-    catalog_fill();
 
-    printf("powercut: LFS_NO_MALLOC, cache_size derived from the device page, "
-           "KIN_LFS_MAX_PAGE_SIZE %u B, %u geometries\n",
-           (unsigned)KIN_LFS_MAX_PAGE_SIZE,
-           (unsigned)(sizeof(g_geometries) / sizeof(g_geometries[0])));
+    if (counts) {
+        /* The exhaustive cut-point count for EVERY geometry, measured by the
+         * same code path as each row's pass 0. Cheap: no cut replays. */
+        {
+            kin_lfs_t fs;
+            for (i = 0; i < GEOMETRY_COUNT; i++) {
+                burst_cost_t cost;
+                int err = 0;
+                measure_burst(&g_geometries[i], mem, &fs, &cost, &err);
+            printf("powercut: COUNTS geometry=%u ops=%u programs=%u erases=%u "
+                   "available=%u burst=%u max_ops=%u\n",
+                   (unsigned)i, (unsigned)cost.ops, (unsigned)cost.writes, (unsigned)cost.erases,
+                   (kin_lfs_cache_size_for(g_geometries[i].page_bytes) != 0u) ? 1u : 0u,
+                   (unsigned)BURST_RECORDS, (unsigned)MAX_OPS);
+            }
+        }
+        free(mem);
+        printf("powercut: %ld checks, %d failures (counts only, no sweep)\n", g_checks,
+               g_failures);
+        return (g_failures == 0) ? 0 : 1;
+    }
+
+    {
+        char selected_name[32];
+        if (selected == UINT32_MAX) {
+            snprintf(selected_name, sizeof(selected_name), "all");
+        } else {
+            snprintf(selected_name, sizeof(selected_name), "%u", (unsigned)selected);
+        }
+        printf("powercut: LFS_NO_MALLOC, cache_size derived from the device page, "
+               "KIN_LFS_MAX_PAGE_SIZE %u B, %u geometries, selected=%s\n",
+               (unsigned)KIN_LFS_MAX_PAGE_SIZE, (unsigned)GEOMETRY_COUNT, selected_name);
+    }
 
     /* Both geometries, each with its own op count, cut points and result. A
      * build that cannot serve a geometry says so instead of sweeping it
-     * vacuously. */
-    for (i = 0; i < (uint32_t)(sizeof(g_geometries) / sizeof(g_geometries[0])); i++) {
+     * vacuously. A row with an explicit index sweeps exactly that geometry. */
+    for (i = 0; i < GEOMETRY_COUNT; i++) {
         const geometry_t *g = &g_geometries[i];
+        if (selected != UINT32_MAX && i != selected) {
+            continue;
+        }
         if (kin_lfs_cache_size_for(g->page_bytes) == 0u) {
             printf("powercut: SKIP %s: this build serves pages up to %u B\n", g->name,
                    (unsigned)KIN_LFS_MAX_PAGE_SIZE);

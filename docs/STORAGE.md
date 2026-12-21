@@ -519,20 +519,24 @@ ctest --preset host-debug
 
 `storage_lfs` prints its static buffer cost, the catalog write cost and the host
 mount timing; `asset_store` prints the manifest geometry, the RAM the store adds
-and every refusal by name ([ASSETS](ASSETS.md) §7); `storage_powercut` prints
-both sweeps (op mix, cut points and
-result per geometry); `storage_nand_geometry` prints the derived `cache_size` and
-the work it did at 256 B and at 4 KiB pages; `storage_emmc` prints the geometry
+and every refusal by name ([ASSETS](ASSETS.md) §7); `storage_powercut_p256` and
+`storage_powercut_p4k` each print their geometry's sweep (op mix, cut points
+and result); `storage_powercut_union` proves the two rows cover every cut
+point of the original single-process sweep. The binary also accepts a geometry
+index (`0` or `1`), `--list` and `--counts`; no argument still runs both
+geometries in one process. `storage_nand_geometry` prints the derived
+`cache_size` and the work it did at 256 B and at 4 KiB pages; `storage_emmc` prints the geometry
 the binding derived from the medium, both refusals, the no-op-erase round trip,
 the boot outcomes (including the real 1.05 MiB pack) and the cut sweep on the
-no-op-erase medium. All five are ordinary CTest tests in
+no-op-erase medium. All are ordinary CTest tests in
 `tests/host/CMakeLists.txt`, so `make ci` runs them with the rest of the host
 suite.
 
-On this host the storage quartet costs about 13.8 s, essentially all of it the
-two power-cut sweeps in `storage_powercut` — 918 + 305 formats and replays. That
-is the price of sweeping *every* cut point at *both* geometries instead of
-sampling; if it ever needs to come down, reduce `BURST_RECORDS` in
+On this host the two power-cut rows cost about 19 s of `ctest -j 4` wall time
+(918 + 305 formats and replays, 33 s of CPU), essentially all of the storage
+quartet. Splitting by geometry lets `-j 4` overlap them; sweeping *every* cut
+point at *both* geometries is still the price, not sampling. If it ever needs
+to come down, reduce `BURST_RECORDS` in
 `tests/host/test_storage_powercut.c` (the sweep stays exhaustive over whatever
 burst it is given) rather than sampling the range or dropping a geometry.
 
