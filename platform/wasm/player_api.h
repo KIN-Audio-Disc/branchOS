@@ -104,12 +104,14 @@ void player_log_i32(int32_t value);
  *   python3 tools/check_generated.py --write   # re-splice
  *   python3 tools/check_generated.py           # CI: fails by name on drift
  *
- * The pinned ABI header publishes the import list ops/ops.json names -- clear,
- * fill_rect, log_i32, blit, resource_register -- and nothing else. The two
- * additions here are (a) the export macro and export documentation the touch
- * ring needs, which is a SKETCH-side surface the import list cannot express,
- * and (b) player_circle, which the pin's ABI list has never published while
- * this template's renderer registers it and its sketches call it.
+ * The pinned ABI header publishes the ops/ops.json import names -- clear,
+ * style, rect, resource_register, log_i32 -- and nothing else. The additions
+ * here are (a) the export macro and export documentation the touch ring needs,
+ * which is a SKETCH-side surface the import list cannot express, (b)
+ * player_circle, which the pin's ABI list has never published while this
+ * template's renderer registers it and its sketches call it, and (c)
+ * player_fill_rect, which the pin no longer publishes but both the device
+ * symbol table and the browser host still register.
  */
 
 /* Declare a sketch-side input handler: an export the sketch implements,
@@ -156,6 +158,22 @@ PLAYER_IMPORT("player", "circle")
 void player_circle(int32_t centre_x, int32_t centre_y, int32_t radius, uint32_t rgba);
 
 /*
+ * Filled rectangle, colour inline. The pin now names `rect` instead (a
+ * rounded rectangle with a radius and no rgba), so it no longer declares
+ * `fill_rect`; the import is nevertheless still live at BOTH ends:
+ * src/wasm_engine.c registers ("player"."fill_rect", "(iiiii)") and
+ * platform/web/host.js implements it. sketches/starter/sketch.c and
+ * platform/web/host.test.mjs call player_fill_rect, so this template must
+ * declare it for those callers to compile against the shared ABI header.
+ * `rect` is not a drop-in replacement (different signature, not registered
+ * by the device), so dropping this declaration would break the callers, not
+ * migrate them. If the pin republishes `fill_rect`, delete this block rather
+ * than keeping two declarations of the same import.
+ */
+PLAYER_IMPORT("player", "fill_rect")
+void player_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint32_t rgba);
+
+/*
  * text is deliberately NOT declared here. The engine registers it as
  * ("player"."text", "(iiiii*~)"), but that form leaks a raw guest offset
  * whose ownership and lifetime have no settled contract, so baking it into
@@ -163,9 +181,9 @@ void player_circle(int32_t centre_x, int32_t centre_y, int32_t radius, uint32_t 
  * display-list op for a connected viewer (KDP TEXT, docs/KDP.md); declare it
  * only once the wasm-level signature is decided.
  *
- * blit IS declared above, by the pinned header, with the exact signature the
- * engine registers ("(iiiiii)") — the two lines of the template agreed on the
- * import and disagreed only on whether to publish it, and the pin publishes it.
+ * blit is likewise not declared here: this pin's ABI header does not publish
+ * it, and no checked-in sketch calls it. The browser host still implements it
+ * for connected viewers (KDP BLIT); declare it here only if a sketch needs it.
  */
 /* <<< END LOCAL ADDITIONS */
 

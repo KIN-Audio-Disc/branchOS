@@ -4,9 +4,10 @@
  * ImageData blit lives in node-testable functions:
  *
  *   createPlayerImports(fb)  build the `player` import object over a
- *                             raster.js Framebuffer (the six symbols from
- *                             src/wasm_engine.c; same module name, same
- *                             signatures, same 0xRRGGBBAA colours).
+ *                             raster.js Framebuffer (the seven symbols this
+ *                             host implements from src/wasm_engine.c; same
+ *                             module name, same signatures, same 0xRRGGBBAA
+ *                             colours).
  *   instantiateSketch(bytes) fetch-free WebAssembly instantiate that
  *                             enforces the device lifecycle: `draw` is
  *                             mandatory, `setup` runs once when present.
@@ -39,11 +40,13 @@ export const TARGET_FPS = 30;
 
 let warnedText = false;
 let warnedBlit = false;
+let warnedResource = false;
 
-/** Reset the text/blit once-warnings (tests). */
+/** Reset the once-warnings (tests). */
 export function resetImportWarnings() {
     warnedText = false;
     warnedBlit = false;
+    warnedResource = false;
 }
 
 /*
@@ -53,8 +56,10 @@ export function resetImportWarnings() {
  * text/blit are display-list ops whose consumer is a connected viewer: per
  * docs/KDP.md they are mirrored to clients as TEXT/BLIT, and the panel
  * never rasterises them. That is the design, not a missing device feature.
- * In local sketch-executing mode there is no client resource set — glyphs
- * and images are their own projects — so they warn once and draw nothing.
+ * resource_register is the same shape: the device copies the LODs into
+ * firmware storage and streams them to a viewer (KDP RES_DECLARE/CHUNK/
+ * COMMIT); this host has no viewer and no client resource set, so it warns
+ * once and keeps nothing. glyphs and images are their own projects.
  */
 export function createPlayerImports(fb, hooks = {}) {
     const onLog = hooks.onLog ?? ((v) => console.log(`[WASM] ${v}`));
@@ -84,6 +89,15 @@ export function createPlayerImports(fb, hooks = {}) {
                     console.warn(
                         '[kin-host] blit() goes to a connected viewer (KDP BLIT); ' +
                             'no client image resources here, so it draws nothing locally.'
+                    );
+                }
+            },
+            resource_register() {
+                if (!warnedResource) {
+                    warnedResource = true;
+                    console.warn(
+                        '[kin-host] resource_register() has no connected viewer; ' +
+                            'LODs are neither streamed nor drawn locally.'
                     );
                 }
             },

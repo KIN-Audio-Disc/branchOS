@@ -552,7 +552,7 @@ ci-software: $(CI_SOFTWARE)
 # firmware build/symbols/size/stack-usage chain owns build/gcc-debug. Running
 # them in one -j graph is wall-clock win without a writer race.
 CI_JOBS ?= 4
-CI_LEGS := check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust build symbols size stack-usage
+CI_LEGS := check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust web-test build symbols size stack-usage
 
 # ci: the full local gate. Without ARM gcc it still runs the entire software
 # gate, then FAILS: a green `make ci` must never claim the firmware legs ran.
@@ -569,7 +569,7 @@ ci: ci-software
 	@echo "ci: FAIL: ARM toolchain not found — host CTest and Python passed, but build/symbols/size/stack-usage/static-analysis did NOT run" >&2
 	@echo "ci: use 'make ci-software' for a deliberately software-only gate, or install the pinned Arm GCC and rerun 'make ci'" >&2
 	@exit 1
-ci-full: check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust build symbols size stack-usage
+ci-full: check-versions check-dev-tools check-pins check-ble-artifacts check-generated lock-check lint test test-rust web-test build symbols size stack-usage
 endif
 
 # dev: fast iteration target — configure + build only, no gates, no checks.
@@ -603,6 +603,9 @@ distclean:
 # the existing starter rule above keeps precedence for its own path.
 #   make WASM_CC=/opt/homebrew/bin/wasm32-clang WASM=sketches/blank/sketch.wasm sketch
 #   make web-preview WEB_WASM=sketches/blank/sketch.wasm
+# web-test is a CI leg: pass the same WASM_CC the sketch rule uses. The test
+# file resolves WASI_SDK_PATH -> clang itself only when WASM_CC is unset, and
+# fails loudly (never skips) when the compiler cannot be found.
 # Point the host at an arbitrary sketch with ?wasm=/path/to/sketch.wasm.
 WEB_WASM ?= sketches/blank/sketch.wasm
 WEB_PORT ?= 8123
@@ -618,4 +621,4 @@ web-preview: $(WEB_WASM)
 	node platform/web/serve.mjs --port $(WEB_PORT) --wasm /$(WEB_WASM)
 
 web-test:
-	node --test platform/web/host.test.mjs
+	WASM_CC='$(WASM_CC)' node --test platform/web/host.test.mjs

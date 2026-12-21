@@ -64,7 +64,44 @@ import {
 import { isInsideRoot, resolveRequestPath, resolvesOutsideRoot } from './serve.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const WASM_CC = process.env.WASM_CC || '/opt/homebrew/bin/wasm32-clang';
+
+// Resolve the compiler exactly as the Makefile does (Makefile:30): WASM_CC
+// wins, else WASI_SDK_PATH/bin/clang, else the PATH's clang. There is no
+// baked-in machine-specific path and no fallback to a different compiler:
+// if that compiler is absent the whole test file fails at load, loudly,
+// rather than skipping or silently substituting another one.
+const WASI_SDK_PATH = (process.env.WASI_SDK_PATH || '').trim();
+const WASM_CC =
+    process.env.WASM_CC ||
+    (WASI_SDK_PATH ? path.join(WASI_SDK_PATH, 'bin', 'clang') : 'clang');
+
+function executable(spec) {
+    if (spec.includes('/')) {
+        try {
+            fs.accessSync(spec, fs.constants.X_OK);
+            return fs.statSync(spec).isFile();
+        } catch {
+            return false;
+        }
+    }
+    return (process.env.PATH || '').split(path.delimiter).some((dir) => {
+        const candidate = path.join(dir || '.', spec);
+        try {
+            fs.accessSync(candidate, fs.constants.X_OK);
+            return fs.statSync(candidate).isFile();
+        } catch {
+            return false;
+        }
+    });
+}
+
+if (!executable(WASM_CC)) {
+    throw new Error(
+        `wasm compiler not found: ${WASM_CC}; set WASM_CC or WASI_SDK_PATH ` +
+            'to a WASM-capable clang (no skip, no substitute)'
+    );
+}
+
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'kin-host-'));
 
 function cc(src, out) {
@@ -231,9 +268,15 @@ test('starter sketch builds and instantiates against the host imports', async ()
     );
     assert.ok(imported.includes('player.clear'));
     assert.ok(imported.includes('player.fill_rect'));
-    for (const name of imported) {
-        assert.match(name, /^player\.(clear|fill_rect|circle|text|blit|log_i32)$/);
-    }
+    // setup() registers the two LODs, so resource_register is an expected
+    // import too (both the device and the host implement it). Assert the
+    // exact set rather than allow-listing extra names: a new import must be
+    // a deliberate change to this expectation, not a silent pass.
+    assert.deepEqual(imported.slice().sort(), [
+        'player.clear',
+        'player.fill_rect',
+        'player.resource_register',
+    ]);
     const fb = new Framebuffer();
     const instance = await instantiateSketch(bytes, createPlayerImports(fb));
     instance.exports.draw(0);
