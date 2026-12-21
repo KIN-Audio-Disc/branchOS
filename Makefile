@@ -27,7 +27,10 @@ BLE_BUILD_DIR ?= $(BUILD_DIR)
 # over-subscription. Set to 1 for a strictly sequential, log-linear run.
 PREFLIGHT_JOBS ?= 4
 WASI_SDK_PATH ?=
-WASM_CC ?= $(if $(strip $(WASI_SDK_PATH)),$(WASI_SDK_PATH)/bin/clang,clang)
+# Prefer a wasm32-capable clang on PATH; a bare `clang` is not one on macOS.
+# This is discovery, not a new pin: host.test.mjs still fails loudly when the
+# resolved compiler cannot target wasm32.
+WASM_CC ?= $(if $(strip $(WASI_SDK_PATH)),$(WASI_SDK_PATH)/bin/clang,$(shell command -v wasm32-clang 2>/dev/null || command -v clang))
 WASM ?= sketches/starter/sketch.wasm
 AOT_MODEL ?= models/audio_cmd_int8.tflite
 AOT_GOLDEN ?= models/audio_cmd_golden.npz
