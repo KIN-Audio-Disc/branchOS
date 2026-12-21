@@ -450,7 +450,7 @@ test-c: dev-tools
 		-DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON \
 		-DCMAKE_C_COMPILER=$(HOST_CC)
 	cmake --build $(HOST_BUILD_DIR)
-	ctest --test-dir $(HOST_BUILD_DIR) --output-on-failure
+	ctest --test-dir $(HOST_BUILD_DIR) --output-on-failure -j 4
 
 # Compiler-parity host tests: CI builds the host suite with GCC while the
 # local default is Apple clang, and the two genuinely differ (__int128
@@ -471,7 +471,7 @@ test-c-gcc: dev-tools
 		-DCMAKE_C_COMPILER=$(HOST_CC_GCC) \
 		-DCMAKE_C_FLAGS=-Wno-pragmas
 	cmake --build $(GCC_HOST_BUILD_DIR)
-	ctest --test-dir $(GCC_HOST_BUILD_DIR) --output-on-failure
+	ctest --test-dir $(GCC_HOST_BUILD_DIR) --output-on-failure -j 4
 
 # Local pre-push gate: full lint (incl. clang-tidy) + tests + GCC parity.
 # `make ci` adds the build/size/size-ble legs; this is the fast honest gate.
@@ -505,7 +505,7 @@ coverage: dev-tools
 	cmake -S tests/host -B $(COVERAGE_BUILD_DIR) -G Ninja \
 		-DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=ON -DCMAKE_C_COMPILER=$(HOST_CC)
 	cmake --build $(COVERAGE_BUILD_DIR)
-	ctest --test-dir $(COVERAGE_BUILD_DIR) --output-on-failure
+	ctest --test-dir $(COVERAGE_BUILD_DIR) --output-on-failure -j 4
 	$(GCOVR) --root . --filter src --exclude-unreachable-branches \
 		--gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
 		--txt --xml $(COVERAGE_BUILD_DIR)/coverage.xml --fail-under-line 75
