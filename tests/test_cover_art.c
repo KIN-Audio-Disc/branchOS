@@ -2,16 +2,24 @@
 /*
  * Cover-art loader tests.
  *
- * The loader is a placeholder today (no JPEG decode), but the cache and
- * registration contract is real: fixed resource-id -> slot mapping, no-op
- * reloads, eviction, reset, and the on-device store entries.
+ * The cache and registration contract: fixed resource-id -> slot mapping,
+ * no-op reloads, eviction, reset, and the on-device store entries. The JPEG
+ * decode path runs through the owned lib-jpeg C ABI (ADR 0005) against a real
+ * baseline cover from the pinned kin-audio fixture tree, and a corrupt input
+ * falls back to the deterministic placeholder instead of refusing the slot.
  */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cover_art.h"
 #include "kdp_images.h"
+#include "lib_jpeg.h"
+
+#ifndef COVER_ART_JPEG_FIXTURE
+#error "COVER_ART_JPEG_FIXTURE must name the pinned baseline cover fixture"
+#endif
 
 static uint16_t pixel_at(const uint8_t *rgb565, uint32_t x, uint32_t y) {
     const uint32_t index = (y * COVER_ART_DIM + x) * 2U;
@@ -107,12 +115,89 @@ static void test_all_slots_load_independently(void) {
     }
 }
 
+static uint8_t *read_fixture(const char *path, size_t *size_out) {
+    FILE *file = fopen(path, "rb");
+    long length;
+    uint8_t *bytes;
+
+    assert(file != NULL);
+    assert(fseek(file, 0L, SEEK_END) == 0);
+    length = ftell(file);
+    assert(length > 100L);
+    assert(fseek(file, 0L, SEEK_SET) == 0);
+    bytes = malloc((size_t)length);
+    assert(bytes != NULL);
+    assert(fread(bytes, 1U, (size_t)length, file) == (size_t)length);
+    assert(fclose(file) == 0);
+    *size_out = (size_t)length;
+    return bytes;
+}
+
+static void test_decode_jpeg_through_owned_lib_jpeg(void) {
+    const kdp_image_t *image;
+    const cover_art_slot_t *slot;
+    lib_jpeg_info_t info;
+    size_t jpeg_size = 0U;
+    uint8_t *jpeg = read_fixture(COVER_ART_JPEG_FIXTURE, &jpeg_size);
+    uint32_t nonzero = 0U;
+    uint16_t decoded_centre;
+    uint8_t broken[64];
+
+    /* The fixture is a real 400x400 baseline JPEG from the pinned tree. */
+    assert(lib_jpeg_info(jpeg, jpeg_size, &info));
+    assert(info.width == 400U);
+    assert(info.height == 400U);
+    assert(info.components == 3U);
+
+    cover_art_reset();
+    assert(cover_art_decode_jpeg(7U, COVER_ART_RESOURCE_BASE + 2U, jpeg, jpeg_size));
+    slot = cover_art_lookup(COVER_ART_RESOURCE_BASE + 2U);
+    assert(slot != NULL && slot->in_use);
+    assert(slot->width == COVER_ART_DIM && slot->height == COVER_ART_DIM);
+
+    image = kdp_image_store_lookup(COVER_ART_RESOURCE_BASE + 2U);
+    assert(image != NULL);
+    assert(image->format == (uint8_t)KDP_RES_FMT_RGB565);
+    assert(image->byte_length == COVER_ART_DIM * COVER_ART_DIM * 2U);
+    for (uint32_t i = 0U; i < COVER_ART_DIM * COVER_ART_DIM; i++) {
+        if (pixel_at(image->data, i % COVER_ART_DIM, i / COVER_ART_DIM) != 0U) {
+            nonzero++;
+        }
+    }
+    assert(nonzero > (COVER_ART_DIM * COVER_ART_DIM * 3U) / 4U);
+    decoded_centre = pixel_at(image->data, COVER_ART_DIM / 2U, COVER_ART_DIM / 2U);
+
+    /* The same track in the same slot is a no-op (pixels stay put). */
+    assert(cover_art_decode_jpeg(7U, COVER_ART_RESOURCE_BASE + 2U, jpeg, jpeg_size));
+    image = kdp_image_store_lookup(COVER_ART_RESOURCE_BASE + 2U);
+    assert(image != NULL);
+    assert(pixel_at(image->data, COVER_ART_DIM / 2U, COVER_ART_DIM / 2U) == decoded_centre);
+
+    /* Corrupt bytes take the named fallback: the slot still exists and holds
+     * the deterministic placeholder rather than a partially decoded image. */
+    memset(broken, 0xA5, sizeof(broken));
+    assert(cover_art_decode_jpeg(8U, COVER_ART_RESOURCE_BASE + 2U, broken, sizeof(broken)));
+    slot = cover_art_lookup(COVER_ART_RESOURCE_BASE + 2U);
+    assert(slot != NULL && slot->in_use);
+    image = kdp_image_store_lookup(COVER_ART_RESOURCE_BASE + 2U);
+    assert(image != NULL);
+    assert(pixel_at(image->data, 32U, 32U) != 0U);
+
+    /* Out-of-range ids and empty input are still refused. */
+    assert(!cover_art_decode_jpeg(8U, COVER_ART_RESOURCE_BASE - 1U, jpeg, jpeg_size));
+    assert(!cover_art_decode_jpeg(8U, COVER_ART_RESOURCE_BASE + 2U, NULL, jpeg_size));
+    assert(!cover_art_decode_jpeg(8U, COVER_ART_RESOURCE_BASE + 2U, jpeg, 0U));
+
+    free(jpeg);
+}
+
 int main(void) {
     test_load_registers_everywhere();
     test_reload_is_a_noop_and_reload_new_track_changes_pixels();
     test_evict_removes_from_both_sides();
     test_out_of_range_ids_are_rejected();
     test_all_slots_load_independently();
+    test_decode_jpeg_through_owned_lib_jpeg();
     printf("cover_art: all tests passed\n");
     return 0;
 }

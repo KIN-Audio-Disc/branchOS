@@ -6,6 +6,9 @@ version = 4
 name = "ap510_rtic"
 version = "0.1.0"
 dependencies = [
+ "lib-id3",
+ "lib-jpeg",
+ "lib-mp3",
  "rtic",
 ]
 
@@ -93,6 +96,18 @@ dependencies = [
  "equivalent",
  "hashbrown",
 ]
+
+[[package]]
+name = "lib-id3"
+version = "0.1.0"
+
+[[package]]
+name = "lib-jpeg"
+version = "0.3.0"
+
+[[package]]
+name = "lib-mp3"
+version = "0.1.0"
 
 [[package]]
 name = "nb"

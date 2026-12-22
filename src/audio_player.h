@@ -55,7 +55,7 @@ typedef enum {
     AUDIO_PLAYER_ERR_NOENT,   /* the manifest names a file the image lacks */
     AUDIO_PLAYER_ERR_SIZE,    /* the file is not the size the manifest declared */
     AUDIO_PLAYER_ERR_INDEX,   /* the manifest itself is absent or not the pinned format */
-    AUDIO_PLAYER_ERR_READ     /* a stream or dr_mp3 read refused the bytes */
+    AUDIO_PLAYER_ERR_READ     /* a stream or lib-mp3 read refused the bytes */
 } audio_player_status_t;
 
 /* Named status of the last load() attempt, printed by that attempt too. */

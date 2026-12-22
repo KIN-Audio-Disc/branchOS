@@ -8,7 +8,7 @@
  *   - a mono MP3 is upmixed to stereo (L == R == mono sample) and the frame
  *     count passed to be->write() matches the sample layout;
  *   - a stereo MP3 passes through unchanged (bit-exact vs a reference decode
- *     of the same bytes through dr_mp3 directly);
+ *     of the same bytes through lib-mp3 directly);
  *   - the volume ramp preserves the L/R interleave.
  *
  * This catches the original mono bug: a mono MP3 wrote n mono samples into
@@ -22,9 +22,9 @@
  *   sources:  src/audio_player.c  tests/test_audio_player.c
  *   includes: tests/host/stubs   (stub arm_math/ff headers)
  *             src                (audio_player.h, audio_service.h)
- *             third_party/dr_libs (dr_mp3.h)
- *   dr_mp3's implementation comes from src/audio_player.c
- *   (DR_MP3_IMPLEMENTATION); this TU uses declarations only.
+ *             ../kin-lib/crates/lib-mp3/include (lib_mp3.h)
+ *   The decoder symbols resolve from the one kin-lib libkincapi.a archive
+ *   (ADR 0005); this TU calls the same lib_mp3_* C ABI the player does.
  */
 
 #include <assert.h>
@@ -40,15 +40,14 @@
 #include "dsp_engine.h"
 #include "ff.h"
 
-#define DR_MP3_NO_STDIO
-#include "dr_mp3.h"
+#include "lib_mp3.h"
 
 /* ── Embedded MP3 fixtures ────────────────────────────────────────────────
  * Generated with ffmpeg (deterministic, single-pass, fixed bitrate):
  *   mono:   aevalsrc=0.5*sin(2*PI*440*t), 48 kHz, 32 kbps, 0.12 s
  *   stereo: aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*880*t), 48 kHz,
  *           64 kbps, 0.12 s
- * Both are MPEG-1 Layer III with LAME/Xing headers; dr_mp3 decodes them to
+ * Both are MPEG-1 Layer III with LAME/Xing headers; lib-mp3 decodes them to
  * 5760 PCM frames at 48 kHz. The stereo fixture has distinct L/R content.
  */
 
@@ -285,26 +284,56 @@ void arm_scale_f32(const float32_t *pSrc, float32_t scale, float32_t *pDst, uint
 
 /* ── Helpers ────────────────────────────────────────────────────────────── */
 
-static void decode_reference(const uint8_t *mp3, size_t size, int16_t *out, size_t out_capacity,
-                             size_t *frames_out, unsigned int *channels_out) {
-    drmp3 m;
-    assert(drmp3_init_memory(&m, mp3, size, NULL));
-    *channels_out = (unsigned int)m.channels;
-    *frames_out = (size_t)drmp3_read_pcm_frames_s16(&m, AUDIO_PLAYER_BUFFER_FRAMES, out);
-    assert(*frames_out == AUDIO_PLAYER_BUFFER_FRAMES);
-    assert(*frames_out * (size_t)m.channels <= out_capacity);
-    drmp3_uninit(&m);
+/* lib-mp3 byte source over the in-memory fixture. */
+typedef struct {
+    const uint8_t *bytes;
+    size_t size;
+    size_t pos;
+} mem_source_t;
+
+static uint32_t mem_read(void *user, uint8_t *dst, uint32_t capacity) {
+    mem_source_t *source = (mem_source_t *)user;
+    const size_t available = source->size - source->pos;
+
+    if (available == 0u || capacity == 0u) {
+        return 0u;
+    }
+    if ((size_t)capacity > available) {
+        capacity = (uint32_t)available;
+    }
+    memcpy(dst, source->bytes + source->pos, capacity);
+    source->pos += (size_t)capacity;
+    return capacity;
 }
 
-static void run_one_buffer(const uint8_t *mp3, size_t size, const char *path) {
-    set_file(mp3, size);
-    reset_mock();
-    audio_player_init();
-    audio_player_bind_codec(&s_backend);
-    assert(audio_player_load(path));
-    assert(audio_player_play());
-    assert(audio_player_state() == AUDIO_PLAYER_PLAYING);
-    audio_player_task();
+/* Reference decode through the same owned lib-mp3 C ABI: skip `skip_frames`
+ * interleaved stereo frames, then read `want` of them into `out`. */
+static void decode_reference_frames(const uint8_t *mp3, size_t size, uint32_t skip,
+                                    lib_mp3_stereo_s16_t *out, uint32_t want,
+                                    unsigned int *channels_out) {
+    static lib_mp3_instance_t inst;
+    lib_mp3_info_t info;
+    mem_source_t source = {mp3, size, 0u};
+    lib_mp3_stereo_s16_t discard[AUDIO_PLAYER_BUFFER_FRAMES];
+    uint32_t skipped = 0u;
+    uint32_t decoded = 0u;
+
+    assert(lib_mp3_open(&inst, mem_read, &source, &info) == LIB_MP3_OK);
+    if (channels_out != NULL) {
+        *channels_out = (unsigned int)info.channels;
+    }
+    while (skipped < skip) {
+        uint32_t chunk = skip - skipped;
+        if (chunk > AUDIO_PLAYER_BUFFER_FRAMES) {
+            chunk = AUDIO_PLAYER_BUFFER_FRAMES;
+        }
+        assert(lib_mp3_read(&inst, discard, chunk, &decoded) == LIB_MP3_OK);
+        assert(decoded == chunk);
+        skipped += decoded;
+    }
+    assert(lib_mp3_read(&inst, out, want, &decoded) == LIB_MP3_OK);
+    assert(decoded == want);
+    lib_mp3_close(&inst);
 }
 
 /* ── Tests ──────────────────────────────────────────────────────────────── */
@@ -332,65 +361,97 @@ static void test_prepare_stereo_pure(void) {
     assert(out[0] == 100 && out[1] == 100);
 }
 
-/* End-to-end: mono MP3 → backend must receive interleaved stereo. */
-static void test_mono_upmix_end_to_end(void) {
-    run_one_buffer(s_mono_mp3, sizeof(s_mono_mp3), "mono.mp3");
+/* Compare the block currently captured by the mock backend against the
+ * lib-mp3 reference decode at the same frame offset. Returns the number of
+ * non-silent reference frames in the block. For a mono source the decoder
+ * upmixes in place, so L == R is asserted alongside the bit-exact match. */
+static size_t capture_matches_reference(const uint8_t *mp3, size_t size, uint32_t skip_frames,
+                                        unsigned int want_channels) {
+    lib_mp3_stereo_s16_t ref[AUDIO_PLAYER_BUFFER_FRAMES];
+    unsigned int channels = 0U;
+    size_t nonzero = 0U;
 
-    /* Reference decode of the same bytes, independent of the player. */
-    int16_t ref[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
-    size_t ref_frames;
-    unsigned int ref_channels;
-    decode_reference(s_mono_mp3, sizeof(s_mono_mp3), ref, sizeof(ref) / sizeof(ref[0]), &ref_frames,
-                     &ref_channels);
-    assert(ref_channels == 1);
-
-    /* One write, frame count == decoded frame count == buffer size. */
-    assert(s_mock.write_calls == 1);
-    assert(s_mock.capture_frames == AUDIO_PLAYER_BUFFER_FRAMES);
-
-    /* Real content flowed (fixture is not silence). */
-    int nonzero = 0;
-    for (size_t i = 0; i < s_mock.capture_frames * 2; i++)
-        if (s_mock.capture[i] != 0)
+    decode_reference_frames(mp3, size, skip_frames, ref, AUDIO_PLAYER_BUFFER_FRAMES, &channels);
+    assert(channels == want_channels);
+    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    for (size_t i = 0; i < AUDIO_PLAYER_BUFFER_FRAMES; i++) {
+        if (want_channels == 1U) {
+            assert(ref[i].left == ref[i].right);
+        }
+        assert(s_mock.capture[2 * i] == ref[i].left);
+        assert(s_mock.capture[2 * i + 1] == ref[i].right);
+        if (ref[i].left != 0 || ref[i].right != 0) {
             nonzero++;
-    assert(nonzero > 0);
-
-    /* Every stereo frame is L == R == the mono sample. This fails on the
-     * original buggy code, which sent n mono samples as n stereo frames:
-     * capture[2*i+1] was the next mono sample (or uninitialized stack). */
-    for (size_t i = 0; i < s_mock.capture_frames; i++) {
-        assert(s_mock.capture[2 * i] == ref[i]);
-        assert(s_mock.capture[2 * i + 1] == ref[i]);
+        }
     }
+    return nonzero;
+}
+
+/* End-to-end: mono MP3 → backend must receive interleaved stereo.
+ *
+ * lib-mp3 decodes the leading LAME/Info frame as a silent 1152-frame MPEG
+ * frame (it is a valid frame in the grammar; the old dr_mp3 skipped it), so
+ * the first four bounded blocks are silence. Every block is still compared
+ * bit-exact to the reference at its own offset, and the walk stops only once
+ * real content has been observed — the original mono bug (n mono samples
+ * reported as n stereo frames, giving L != R on the first real sample) still
+ * fails the L == R assertion. */
+static void test_mono_upmix_end_to_end(void) {
+    unsigned int blocks = 0U;
+    size_t nonzero = 0U;
+
+    set_file(s_mono_mp3, sizeof(s_mono_mp3));
+    reset_mock();
+    audio_player_init();
+    audio_player_bind_codec(&s_backend);
+    assert(audio_player_load("mono.mp3"));
+    assert(audio_player_play());
+
+    while (blocks < 8U && nonzero == 0U) {
+        audio_player_task();
+        blocks++;
+        assert(s_mock.write_calls == blocks);
+        nonzero = capture_matches_reference(s_mono_mp3, sizeof(s_mono_mp3),
+                                            (blocks - 1U) * AUDIO_PLAYER_BUFFER_FRAMES, 1U);
+    }
+    assert(blocks > 1U); /* the leading Info frame came through as silence */
+    assert(nonzero > 0U);
+    audio_player_stop();
 }
 
 /* End-to-end: stereo MP3 → backend receives the unchanged stereo frames. */
 static void test_stereo_passthrough_end_to_end(void) {
-    run_one_buffer(s_stereo_mp3, sizeof(s_stereo_mp3), "stereo.mp3");
+    unsigned int blocks = 0U;
+    size_t nonzero = 0U;
+    size_t lr_diff = 0U;
 
-    int16_t ref[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
-    size_t ref_frames;
-    unsigned int ref_channels;
-    decode_reference(s_stereo_mp3, sizeof(s_stereo_mp3), ref, sizeof(ref) / sizeof(ref[0]),
-                     &ref_frames, &ref_channels);
-    assert(ref_channels == 2);
+    set_file(s_stereo_mp3, sizeof(s_stereo_mp3));
+    reset_mock();
+    audio_player_init();
+    audio_player_bind_codec(&s_backend);
+    assert(audio_player_load("stereo.mp3"));
+    assert(audio_player_play());
 
-    assert(s_mock.write_calls == 1);
-    assert(s_mock.capture_frames == AUDIO_PLAYER_BUFFER_FRAMES);
-
+    while (blocks < 8U && nonzero == 0U) {
+        audio_player_task();
+        blocks++;
+        assert(s_mock.write_calls == blocks);
+        nonzero = capture_matches_reference(s_stereo_mp3, sizeof(s_stereo_mp3),
+                                            (blocks - 1U) * AUDIO_PLAYER_BUFFER_FRAMES, 2U);
+        for (size_t i = 0; i < AUDIO_PLAYER_BUFFER_FRAMES; i++) {
+            if (s_mock.capture[2 * i] != s_mock.capture[2 * i + 1]) {
+                lr_diff++;
+            }
+        }
+    }
+    assert(blocks > 1U);
+    assert(nonzero > 0U);
     /* Fixture sanity: L and R really differ, so passthrough order matters. */
-    int lr_diff = 0;
-    for (size_t i = 0; i < ref_frames; i++)
-        if (ref[2 * i] != ref[2 * i + 1])
-            lr_diff++;
-    assert(lr_diff > 0);
-
-    /* Bit-exact passthrough vs the reference decode. */
-    for (size_t i = 0; i < ref_frames * 2; i++)
-        assert(s_mock.capture[i] == ref[i]);
+    assert(lr_diff > 0U);
+    audio_player_stop();
 }
 
-/* Mono + volume ramp: interleave must survive the ramp. */
+/* Mono + volume ramp: interleave must survive the ramp across real content. */
 static void test_mono_upmix_volume_ramp(void) {
     set_file(s_mono_mp3, sizeof(s_mono_mp3));
     reset_mock();
@@ -399,12 +460,17 @@ static void test_mono_upmix_volume_ramp(void) {
     assert(audio_player_load("mono.mp3"));
     assert(audio_player_play());
     audio_player_set_volume(-1536); /* -6.0 dB Q8 → forces the ramp */
-    audio_player_task();
 
-    assert(s_mock.write_calls == 1);
-    assert(s_mock.capture_frames == AUDIO_PLAYER_BUFFER_FRAMES);
-    for (size_t i = 0; i < s_mock.capture_frames; i++)
-        assert(s_mock.capture[2 * i] == s_mock.capture[2 * i + 1]);
+    for (unsigned int block = 0U; block < 6U; block++) {
+        audio_player_task();
+        assert(s_mock.write_calls == (size_t)(block + 1U));
+        assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+        for (size_t i = 0; i < s_mock.capture_frames; i++) {
+            assert(s_mock.capture[2 * i] == s_mock.capture[2 * i + 1]);
+        }
+    }
+    assert(s_mock.write_calls == 6U);
+    audio_player_stop();
 }
 
 /* One native I2S hand-off == one bounded decode. The image calls this through
@@ -429,6 +495,49 @@ static void test_one_handoff_is_one_bounded_decode(void) {
     assert(s_mock.write_calls == 2U);
     assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
     assert(audio_player_position_ms() == 10U);
+    audio_player_stop();
+}
+
+/* lib-mp3 has no seek entry point: audio_player_seek() rewinds the source,
+ * reopens the decoder and decodes/discards to the target frame. At 48 kHz
+ * 30 ms is 1440 frames — inside real audio, past the silent leading Info
+ * frame — so one bounded buffer after the seek equals the reference decode
+ * starting at frame 1440 (not frame 0), with non-zero content. */
+static void test_seek_reopens_and_discards(void) {
+    lib_mp3_stereo_s16_t ref[AUDIO_PLAYER_BUFFER_FRAMES];
+    size_t nonzero = 0U;
+
+    set_file(s_stereo_mp3, sizeof(s_stereo_mp3));
+    reset_mock();
+    audio_player_init();
+    audio_player_bind_codec(&s_backend);
+    assert(audio_player_load("stereo.mp3"));
+    assert(audio_player_play());
+    audio_player_task();
+    assert(audio_player_position_ms() == 5U);
+    assert(s_mock.write_calls == 1U);
+
+    assert(audio_player_seek(30U));
+    assert(audio_player_position_ms() == 30U);
+    s_mock.write_calls = 0U;
+    s_mock.capture_frames = 0U;
+    audio_player_task();
+
+    assert(s_mock.write_calls == 1U);
+    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
+    /* 1440 discarded frames + 256 played = 1696 frames @ 48 kHz = 35 ms. */
+    assert(audio_player_position_ms() == 35U);
+
+    decode_reference_frames(s_stereo_mp3, sizeof(s_stereo_mp3), 1440U, ref,
+                            AUDIO_PLAYER_BUFFER_FRAMES, NULL);
+    for (size_t i = 0; i < AUDIO_PLAYER_BUFFER_FRAMES; i++) {
+        assert(s_mock.capture[2 * i] == ref[i].left);
+        assert(s_mock.capture[2 * i + 1] == ref[i].right);
+        if (ref[i].left != 0 || ref[i].right != 0) {
+            nonzero++;
+        }
+    }
+    assert(nonzero > 0U);
     audio_player_stop();
 }
 
@@ -591,9 +700,8 @@ static void test_image_asset_playback(void) {
     kin_lfs_t fs;
     kin_asset_store_t store;
     kin_blockdev_io_t io;
-    int16_t ref[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
-    size_t ref_frames;
-    unsigned int ref_channels;
+    size_t nonzero_frames;
+    unsigned int blocks;
 
     img_disk_init(&disk, mem);
     io = img_io(&disk);
@@ -606,19 +714,27 @@ static void test_image_asset_playback(void) {
     memset(short_asset, 0xA5, sizeof(short_asset));
     img_write_file(&fs, IMG_SHORT_PATH, short_asset, (uint32_t)sizeof(short_asset));
 
-    /* The real path: manifest id → reader → dr_mp3 → codec vtable. */
+    /* The real path: manifest id → reader → lib-mp3 → codec vtable. The
+     * leading Info frame is silent, so walk bounded blocks and require every
+     * one to be bit-exact against the reference at its own offset until real
+     * content has been observed through the littlefs asset path. */
     bind_image_store(&store, &fs, store_buffer);
     assert(audio_player_load(IMG_TRACK_PATH));
     status_is(AUDIO_PLAYER_OK, "image load");
     assert(audio_player_play());
-    audio_player_task();
-    assert(s_mock.write_calls == 1U);
-    assert(s_mock.capture_frames == (size_t)AUDIO_PLAYER_BUFFER_FRAMES);
-    assert(audio_player_position_ms() == 5U);
-    decode_reference(s_stereo_mp3, sizeof(s_stereo_mp3), ref, sizeof(ref) / sizeof(ref[0]),
-                     &ref_frames, &ref_channels);
-    assert(ref_channels == 2U && ref_frames == AUDIO_PLAYER_BUFFER_FRAMES);
-    assert(memcmp(s_mock.capture, ref, (size_t)ref_frames * 2u * sizeof(int16_t)) == 0);
+    nonzero_frames = 0U;
+    blocks = 0U;
+    while (blocks < 8U && nonzero_frames == 0U) {
+        audio_player_task();
+        blocks++;
+        assert(s_mock.write_calls == blocks);
+        nonzero_frames = capture_matches_reference(s_stereo_mp3, sizeof(s_stereo_mp3),
+                                                   (blocks - 1U) * AUDIO_PLAYER_BUFFER_FRAMES, 2U);
+    }
+    assert(blocks > 1U);
+    assert(nonzero_frames > 0U);
+    assert(audio_player_position_ms() ==
+           (uint32_t)((uint64_t)blocks * AUDIO_PLAYER_BUFFER_FRAMES * 1000U / 48000U));
 
     /* Every refusal is a named status printed by name. */
     bind_image_store(&store, &fs, store_buffer);
@@ -750,18 +866,24 @@ static void test_meter_observation(void) {
     assert(r.peak_l == 0.0f && r.peak_r == 0.0f);
     assert(r.correlation == 0.0f);
 
-    audio_player_task();
-    audio_player_meter_readout(&r);
-    assert(isfinite(r.rms_dbfs) && isfinite(r.correlation));
-    assert(r.frames == AUDIO_PLAYER_BUFFER_FRAMES);
+    /* Every hand-off pushes exactly one bounded block into the meter. The
+     * leading Info frame is silence in lib-mp3's grammar, so the meter reports
+     * silence for those blocks and real level once audio starts. */
+    unsigned int blocks = 0U;
+    while (blocks < 8U) {
+        audio_player_task();
+        blocks++;
+        audio_player_meter_readout(&r);
+        assert(r.frames == blocks * AUDIO_PLAYER_BUFFER_FRAMES);
+        assert(isfinite(r.rms_dbfs) && isfinite(r.correlation));
+        assert(r.correlation >= -1.0f && r.correlation <= 1.0f);
+        if (r.rms_dbfs > DSP_ENGINE_METER_SILENCE_DBFS) {
+            break;
+        }
+    }
+    assert(blocks > 1U);
     assert(r.rms_dbfs > DSP_ENGINE_METER_SILENCE_DBFS);
     assert(r.peak_l > 0.0f || r.peak_r > 0.0f);
-    assert(r.correlation >= -1.0f && r.correlation <= 1.0f);
-
-    audio_player_task();
-    audio_player_meter_readout(&r);
-    assert(r.frames == 2u * AUDIO_PLAYER_BUFFER_FRAMES);
-    assert(isfinite(r.rms_dbfs) && r.rms_dbfs > DSP_ENGINE_METER_SILENCE_DBFS);
 
     audio_player_init();
     audio_player_meter_readout(&r);
@@ -778,6 +900,7 @@ int main(void) {
     test_mono_upmix_volume_ramp();
     test_one_handoff_is_one_bounded_decode();
     test_meter_observation();
+    test_seek_reopens_and_discards();
 #if defined(AP510_AUDIO_PLAYER_HOST_DUAL)
     test_image_asset_playback();
     test_image_asset_extensions();

@@ -2,13 +2,19 @@
 /*
  * The parser reads through a callback precisely so it can be tested like this:
  * against tags built byte by byte in memory, with no filesystem and no device.
+ *
+ * This is the lib-id3 conformance suite through the owned C ABI
+ * (include/lib_id3.h, ADR 0005): `lib_id3_parse` + `lib_lib_id3_tags_t` over a
+ * reader callback. The vectors and refusals are the ones the deleted
+ * src/id3.c carried; every case now proves the Rust engine honours the same
+ * contract.
  */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "id3.h"
+#include "lib_id3.h"
 
 /* ---- in-memory reader --------------------------------------------------- */
 
@@ -126,10 +132,10 @@ static void put_text_frame(builder_t *b, uint8_t major, const char *id, uint8_t 
     put(b, text, text_length);
 }
 
-static id3_reader_t reader_for(memory_source_t *source, const builder_t *b) {
+static lib_id3_reader_t reader_for(memory_source_t *source, const builder_t *b) {
     source->bytes = b->bytes;
     source->size = b->size;
-    const id3_reader_t reader = {.read = memory_read, .context = source};
+    const lib_id3_reader_t reader = {.read = memory_read, .context = source};
     return reader;
 }
 
@@ -181,11 +187,11 @@ static void put_apic(builder_t *b, uint8_t major, uint8_t encoding, const uint8_
 static void test_no_tag_is_not_an_error(void) {
     const uint8_t raw[] = {0xFF, 0xFB, 0x90, 0x00, 0, 0, 0, 0, 0, 0, 0, 0};
     memory_source_t source = {raw, sizeof(raw)};
-    const id3_reader_t reader = {.read = memory_read, .context = &source};
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = {.read = memory_read, .context = &source};
+    lib_id3_tags_t tags;
 
     /* An MP3 with no tag is ordinary, so the fields must still be usable. */
-    assert(!id3_parse(&reader, sizeof(raw), &tags));
+    assert(!lib_id3_parse(&reader, sizeof(raw), &tags));
     assert(tags.title[0] == '\0');
     assert(tags.artist[0] == '\0');
     assert(tags.art_length == 0U);
@@ -202,10 +208,10 @@ static void test_v23_latin1_text(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "Collision Data") == 0);
     assert(strcmp(tags.artist, "Iglooghost") == 0);
     assert(strcmp(tags.album, "Lei Line Eon") == 0);
@@ -228,10 +234,10 @@ static void test_v24_syncsafe_frame_sizes(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "Mean2U") == 0);
     assert(strcmp(tags.artist, "MAEHEM") == 0);
 }
@@ -248,10 +254,10 @@ static void test_utf16_with_bom_both_endians(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "AB") == 0);
     assert(strcmp(tags.artist, "CD") == 0);
 }
@@ -267,10 +273,10 @@ static void test_utf16_non_ascii_becomes_utf8(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     /* U+00C6 encodes as C3 86 in UTF-8. */
     assert((uint8_t)tags.title[0] == 0xC3U);
     assert((uint8_t)tags.title[1] == 0x86U);
@@ -310,11 +316,11 @@ static void test_apic_is_located_not_copied(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
-    assert(tags.art_format == ID3_ART_JPEG);
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(tags.art_format == LIB_ID3_ART_JPEG);
     assert(tags.art_offset == image_start);
     assert(tags.art_length == sizeof(image));
     /* And the located bytes really are the image. */
@@ -336,10 +342,10 @@ static void test_malformed_tags_are_survivable(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     /* Frames before the bad one survive; the walk stops rather than running on. */
     assert(strcmp(tags.title, "Good") == 0);
     assert(tags.artist[0] == '\0');
@@ -356,11 +362,11 @@ static void test_long_text_is_truncated_safely(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
-    assert(strlen(tags.title) == (ID3_TEXT_BYTES - 1U));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(strlen(tags.title) == (LIB_ID3_TEXT_BYTES - 1U));
 }
 
 /* ---- encodings beyond the happy path ------------------------------------- */
@@ -377,10 +383,10 @@ static void test_utf16_declared_be_and_no_bom(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "XY") == 0);
     assert(strcmp(tags.artist, "ab") == 0);
 }
@@ -397,10 +403,10 @@ static void test_utf16_three_and_four_byte_codepoints(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     /* U+20AC is E2 82 AC; U+1F600 is F0 9F 98 80. */
     assert((uint8_t)tags.title[0] == 0xE2U);
     assert((uint8_t)tags.title[1] == 0x82U);
@@ -423,10 +429,10 @@ static void test_utf16_nul_terminated(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "AB") == 0);
 }
 
@@ -446,11 +452,11 @@ static void test_utf16_overlong_truncated(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
-    assert(strlen(tags.title) == (ID3_TEXT_BYTES - 1U));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(strlen(tags.title) == (LIB_ID3_TEXT_BYTES - 1U));
 }
 
 /* Latin-1 0x80-0xFF maps to two-byte UTF-8, and an embedded NUL ends it. */
@@ -463,10 +469,10 @@ static void test_latin1_high_bytes_and_nul(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     /* Two U+00E9, each C3 A9; the NUL and 'x' are dropped. */
     assert((uint8_t)tags.title[0] == 0xC3U);
     assert((uint8_t)tags.title[1] == 0xA9U);
@@ -506,10 +512,10 @@ static void test_utf8_truncation_boundaries(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strlen(tags.title) == 62U);
     assert(strlen(tags.artist) == 61U);
     assert(strlen(tags.album) == 62U);
@@ -525,10 +531,10 @@ static void test_utf8_leading_continuation(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert((uint8_t)tags.title[0] == 0x80U);
 }
 
@@ -542,10 +548,10 @@ static void test_empty_text_frame_dropped(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(tags.title[0] == '\0');
 }
 
@@ -558,10 +564,10 @@ static void test_numeric_frame_edges(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(tags.track_number == 0U);
     assert(tags.duration_ms == 3000U);
 }
@@ -575,10 +581,10 @@ static void test_tlen_duration_exceeds_16_bits(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(tags.duration_ms == 200000U);
 }
 
@@ -595,11 +601,11 @@ static void test_utf16_unpaired_surrogate_becomes_replacement(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
     /* U+FFFD is 0xEF 0xBF 0xBD in UTF-8. */
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "\xEF\xBF\xBD"
                               "A") == 0);
     assert(strcmp(tags.artist, "B\xEF\xBF\xBD") == 0);
@@ -619,10 +625,10 @@ static void test_art_mime_variants(void) {
              png_image, sizeof(png_image));
     finish_tag(&b);
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
-    assert(tags.art_format == ID3_ART_PNG);
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(tags.art_format == LIB_ID3_ART_PNG);
     assert(tags.art_length == sizeof(png_image));
 
     /* Uppercase JPEG, the form a v2.2-era writer might emit. */
@@ -632,22 +638,22 @@ static void test_art_mime_variants(void) {
              jpg_image, sizeof(jpg_image));
     finish_tag(&b2);
     memory_source_t source2;
-    const id3_reader_t reader2 = reader_for(&source2, &b2);
-    id3_tags_t tags2;
-    assert(id3_parse(&reader2, (uint32_t)b2.size, &tags2));
-    assert(tags2.art_format == ID3_ART_JPEG);
+    const lib_id3_reader_t reader2 = reader_for(&source2, &b2);
+    lib_id3_tags_t tags2;
+    assert(lib_id3_parse(&reader2, (uint32_t)b2.size, &tags2));
+    assert(tags2.art_format == LIB_ID3_ART_JPEG);
 
-    /* Anything else is ID3_ART_OTHER. */
+    /* Anything else is LIB_ID3_ART_OTHER. */
     builder_t b3;
     begin_tag(&b3, 3U, 0U);
     put_apic(&b3, 3U, 0x00U, (const uint8_t *)"image/gif", 9U, 3U, (const uint8_t *)"cover", 6U,
              gif_image, sizeof(gif_image));
     finish_tag(&b3);
     memory_source_t source3;
-    const id3_reader_t reader3 = reader_for(&source3, &b3);
-    id3_tags_t tags3;
-    assert(id3_parse(&reader3, (uint32_t)b3.size, &tags3));
-    assert(tags3.art_format == ID3_ART_OTHER);
+    const lib_id3_reader_t reader3 = reader_for(&source3, &b3);
+    lib_id3_tags_t tags3;
+    assert(lib_id3_parse(&reader3, (uint32_t)b3.size, &tags3));
+    assert(tags3.art_format == LIB_ID3_ART_OTHER);
     assert(tags3.art_length == sizeof(gif_image));
 }
 
@@ -663,11 +669,11 @@ static void test_art_utf16_description(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
-    assert(tags.art_format == ID3_ART_JPEG);
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(tags.art_format == LIB_ID3_ART_JPEG);
     assert(tags.art_length == sizeof(image));
 }
 
@@ -682,12 +688,12 @@ static void test_art_mime_unterminated(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(tags.art_length == 0U);
-    assert(tags.art_format == ID3_ART_NONE);
+    assert(tags.art_format == LIB_ID3_ART_NONE);
 }
 
 /* A description that runs to the end of the frame (no terminator) yields no art. */
@@ -702,10 +708,10 @@ static void test_art_description_unterminated(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(tags.art_length == 0U);
 }
 
@@ -722,10 +728,10 @@ static void test_art_payload_too_small(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(tags.art_length == 0U);
 }
 
@@ -757,13 +763,13 @@ static void test_v22_frames(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "Old Title") == 0);
     assert(tags.track_number == 7U);
-    assert(tags.art_format == ID3_ART_JPEG);
+    assert(tags.art_format == LIB_ID3_ART_JPEG);
     assert(tags.art_offset == image_start);
     assert(tags.art_length == sizeof(image));
 }
@@ -771,13 +777,13 @@ static void test_v22_frames(void) {
 /* ---- malformed input ----------------------------------------------------- */
 
 static void test_null_reader_and_small_size(void) {
-    id3_tags_t tags;
+    lib_id3_tags_t tags;
 
-    assert(!id3_parse(NULL, 100U, &tags));
-    const id3_reader_t no_read = {.read = NULL, .context = NULL};
-    assert(!id3_parse(&no_read, 100U, &tags));
-    const id3_reader_t null_context = {.read = memory_read, .context = NULL};
-    assert(!id3_parse(&null_context, 5U, &tags));
+    assert(!lib_id3_parse(NULL, 100U, &tags));
+    const lib_id3_reader_t no_read = {.read = NULL, .context = NULL};
+    assert(!lib_id3_parse(&no_read, 100U, &tags));
+    const lib_id3_reader_t null_context = {.read = memory_read, .context = NULL};
+    assert(!lib_id3_parse(&null_context, 5U, &tags));
     assert(tags.title[0] == '\0');
 }
 
@@ -787,27 +793,27 @@ static void test_unsupported_versions_and_empty_tag(void) {
     begin_tag(&b1, 1U, 0U);
     finish_tag(&b1);
     memory_source_t s1;
-    const id3_reader_t r1 = reader_for(&s1, &b1);
-    id3_tags_t t1;
-    assert(!id3_parse(&r1, (uint32_t)b1.size, &t1));
+    const lib_id3_reader_t r1 = reader_for(&s1, &b1);
+    lib_id3_tags_t t1;
+    assert(!lib_id3_parse(&r1, (uint32_t)b1.size, &t1));
 
     /* v2.5 is above it. */
     builder_t b2;
     begin_tag(&b2, 5U, 0U);
     finish_tag(&b2);
     memory_source_t s2;
-    const id3_reader_t r2 = reader_for(&s2, &b2);
-    id3_tags_t t2;
-    assert(!id3_parse(&r2, (uint32_t)b2.size, &t2));
+    const lib_id3_reader_t r2 = reader_for(&s2, &b2);
+    lib_id3_tags_t t2;
+    assert(!lib_id3_parse(&r2, (uint32_t)b2.size, &t2));
 
     /* A header declaring a zero-length body is not a tag. */
     builder_t b3;
     begin_tag(&b3, 3U, 0U);
     finish_tag(&b3);
     memory_source_t s3;
-    const id3_reader_t r3 = reader_for(&s3, &b3);
-    id3_tags_t t3;
-    assert(!id3_parse(&r3, (uint32_t)b3.size, &t3));
+    const lib_id3_reader_t r3 = reader_for(&s3, &b3);
+    lib_id3_tags_t t3;
+    assert(!lib_id3_parse(&r3, (uint32_t)b3.size, &t3));
 }
 
 /* Unsynchronisation makes frame sizes unreliable, so the tag is rejected. */
@@ -818,10 +824,10 @@ static void test_unsync_flag_rejected(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(!id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(!lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     /* audio_offset is still usable even though the body was not walked. */
     assert(tags.audio_offset == b.size);
 }
@@ -836,9 +842,9 @@ static void test_extended_header_v23_and_v24(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "Ext") == 0);
 
     /* v2.4: size is syncsafe and includes itself; then two flag bytes. */
@@ -850,9 +856,9 @@ static void test_extended_header_v23_and_v24(void) {
     finish_tag(&b2);
 
     memory_source_t source2;
-    const id3_reader_t reader2 = reader_for(&source2, &b2);
-    id3_tags_t tags2;
-    assert(id3_parse(&reader2, (uint32_t)b2.size, &tags2));
+    const lib_id3_reader_t reader2 = reader_for(&source2, &b2);
+    lib_id3_tags_t tags2;
+    assert(lib_id3_parse(&reader2, (uint32_t)b2.size, &tags2));
     assert(strcmp(tags2.title, "Ext4") == 0);
 }
 
@@ -866,9 +872,9 @@ static void test_extended_header_truncated(void) {
     finish_tag(&b);
 
     limited_source_t source = {b.bytes, b.size, 13U};
-    const id3_reader_t reader = {.read = limited_read, .context = &source};
-    id3_tags_t tags;
-    assert(!id3_parse(&reader, (uint32_t)b.size, &tags));
+    const lib_id3_reader_t reader = {.read = limited_read, .context = &source};
+    lib_id3_tags_t tags;
+    assert(!lib_id3_parse(&reader, (uint32_t)b.size, &tags));
 }
 
 /* A frame whose payload read comes back empty is skipped, not fatal. */
@@ -880,10 +886,10 @@ static void test_text_payload_unreadable(void) {
 
     /* The payload starts at offset 20; cap the reader just short of it. */
     limited_source_t source = {b.bytes, b.size, 20U};
-    const id3_reader_t reader = {.read = limited_read, .context = &source};
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = {.read = limited_read, .context = &source};
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(tags.title[0] == '\0');
 }
 
@@ -897,10 +903,10 @@ static void test_frame_header_truncated(void) {
 
     /* The second frame's header would land at 26; only 4 bytes remain. */
     limited_source_t source = {b.bytes, b.size, 30U};
-    const id3_reader_t reader = {.read = limited_read, .context = &source};
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = {.read = limited_read, .context = &source};
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "First") == 0);
     assert(tags.artist[0] == '\0');
 }
@@ -913,9 +919,9 @@ static void test_short_header_read(void) {
     finish_tag(&b);
 
     limited_source_t source = {b.bytes, b.size, 5U};
-    const id3_reader_t reader = {.read = limited_read, .context = &source};
-    id3_tags_t tags;
-    assert(!id3_parse(&reader, (uint32_t)b.size, &tags));
+    const lib_id3_reader_t reader = {.read = limited_read, .context = &source};
+    lib_id3_tags_t tags;
+    assert(!lib_id3_parse(&reader, (uint32_t)b.size, &tags));
 }
 
 /* Padding zeros end the walk, keeping the frames before them. */
@@ -929,10 +935,10 @@ static void test_padding_stops_walk(void) {
     finish_tag(&b);
 
     memory_source_t source;
-    const id3_reader_t reader = reader_for(&source, &b);
-    id3_tags_t tags;
+    const lib_id3_reader_t reader = reader_for(&source, &b);
+    lib_id3_tags_t tags;
 
-    assert(id3_parse(&reader, (uint32_t)b.size, &tags));
+    assert(lib_id3_parse(&reader, (uint32_t)b.size, &tags));
     assert(strcmp(tags.title, "Kept") == 0);
 }
 
@@ -975,6 +981,6 @@ int main(void) {
     test_short_header_read();
     test_padding_stops_walk();
 
-    printf("id3: all tests passed\n");
+    printf("id3: all tests passed (lib_id3 C ABI)\n");
     return 0;
 }

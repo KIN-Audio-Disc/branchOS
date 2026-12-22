@@ -29,6 +29,20 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The codec engines are the owned kin-lib crates (lib-id3, lib-jpeg,
+      # lib-mp3; ADR 0005), consumed as path dependencies of rust/rtic and as
+      # the libkincapi.a host archive. rust/rtic/Cargo.toml resolves them at
+      # ../../../kin-lib, i.e. $GITHUB_WORKSPACE/../kin-lib on the runner.
+      # actions/checkout refuses a `path` outside $GITHUB_WORKSPACE, so git
+      # clones the pinned sibling checkout here. The commit is the pin (a
+      # branch is not a pin); keep it in step with the desk checkout's kin-lib
+      # and with the KIN-AGENTS ecosystem pin.
+      - name: Check out the pinned sibling kin-lib (owned codec C ABI)
+        run: |
+          git clone https://github.com/KIN-Audio-Disc/kin-lib.git ../kin-lib
+          git -C ../kin-lib checkout --detach 70306ed605794a612a6bb119c669acf997da970a
+          git -C ../kin-lib rev-parse HEAD
+
       # The quality job runs ~5 Arm cross builds + coverage from a cold cache
       # on every push, and the toolchain tarball (~250 MB from developer.arm.com)
       # dominates the cold start. Cache the toolchain install, uv's wheel

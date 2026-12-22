@@ -53,7 +53,7 @@
     "i2s_out_init": "boot installs the live i2s_out_hal_t through src/audio_board_bindings.c; without it the ring and the I2S0 DMA path are host-fake-only (integration 2).",
     "aic3204_i2c_init": "boot installs the live AIC3204 IOM/I2C vtable; the cold-start and EQ register sequence now reach the codec instead of a host fake (integration 2).",
     "am_hal_i2s": "owned presence anchor for the vendored am_hal_i2s.c compiled from the public Ambiq SDK; its function-pointer table is how the binding calls I2S/DMA, so --gc-sections cannot keep the anchor without the HAL (integration 2).",
-    "audio_player_task": "integration 3: the real bounded dr_mp3 decode/dispatch from src/audio_player.c, which is now the single owner of the player API. system_tasks_audio_decode() calls it exactly once from the native IRQ 92 I2S hand-off; one call decodes at most AUDIO_PLAYER_BUFFER_FRAMES frames and makes at most one non-blocking i2s_out_write to the live codec sink. No second player definition, timer or software task exists."
+    "audio_player_task": "integration 3: the real bounded lib-mp3 decode/dispatch from src/audio_player.c, which is now the single owner of the player API. system_tasks_audio_decode() calls it exactly once from the native IRQ 92 I2S hand-off; one call decodes at most AUDIO_PLAYER_BUFFER_FRAMES frames and makes at most one non-blocking i2s_out_write to the live codec sink. No second player definition, timer or software task exists."
   },
   "known_absent": {
     "vApplicationTickHook": "removed authority: step 7 deleted the legacy scheduler tick hook; SysTick is RTIC's ui_source_tick through __wrap_SysTick_Handler and STimer compare0 is the only housekeeping cadence",

@@ -9,6 +9,15 @@
 
 pub mod ffi;
 
+// ADR 0005: the owned codec C ABI lives in this ONE Rust staticlib. No Rust
+// code here calls these crates; the `extern crate ... as _` keeps their
+// objects in the archive so C consumers (lib_mp3_*, lib_jpeg_*, lib_id3_*)
+// resolve from it. CMakeLists.txt also pins them with -Wl,-u past
+// --gc-sections.
+extern crate id3 as _;
+extern crate jpeg as _;
+extern crate mp3 as _;
+
 #[cfg(target_os = "none")]
 mod panic;
 

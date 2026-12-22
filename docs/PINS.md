@@ -26,7 +26,7 @@ file. The prose around them is hand-written and stays.
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
 Tracked size: 38,642,552 bytes (36.85 MiB) — leafos 4,956,558, kin-graphics 2,462,159, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
-RTIC foundation: `rust/rtic/Cargo.lock` sha256 `31f95336b947b6f9457daae47f52d6148e2f4605d790d9fe9da05c648aaba5b4` (rtic `2.4.0`).
+RTIC foundation: `rust/rtic/Cargo.lock` sha256 `9cc05701c35627ecef306d52fee324970178a139c0a3a27c6e91ce5cb8555b44` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
 The retired monorepo has been replaced by five public family repositories,
@@ -89,6 +89,21 @@ must never be read as a device budget pass.
 (or nothing), the vendored path, the file count and a manifest: one
 `<git-blob-sha>  <path>` line per file, sorted, plus the sha256 over those lines.
 That one number summarises a whole tree and is greppable in a changelog.
+
+## The owned codec crates (kin-lib, not vendored)
+
+The MP3, ID3 and JPEG engines are not vendored trees: they are kin-lib's owned
+`lib-mp3`, `lib-id3` and `lib-jpeg` crates, consumed through their `lib_*` C ABI
+(ADR 0005). `rust/rtic/Cargo.toml` names them as path dependencies resolved at
+`../../../kin-lib/crates/lib-<name>` — the sibling kin-lib checkout beside this
+repository — with `default-features = false`, so the image still links one Rust
+archive (`libap510_rtic.a`). The host tests link kin-lib's `libkincapi.a`
+`lib-capi` facade from the same checkout. CI checks out kin-lib at the pinned
+commit `70306ed605794a612a6bb119c669acf997da970a`
+(`.github/workflows/ci.yml`, "Check out the pinned sibling kin-lib"); a missing
+kin-lib or cargo fails configure instead of falling back to a vendored codec.
+The retired in-tree `dr_mp3`, `src/id3.c` and `src/kdp_jpeg_{decode,encode}.c`
+copies are deleted.
 
 ## Why vendored, not a submodule
 

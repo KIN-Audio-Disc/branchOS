@@ -13,6 +13,61 @@ option(ENABLE_COVERAGE "Enable gcov-compatible coverage instrumentation" OFF)
 
 get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 
+# ── owned codec C ABI (ADR 0005: one Rust archive per binary) ───────────────
+# The codec engines are kin-lib's owned lib-* crates, reached through the one
+# C-ABI staticlib facade `libkincapi.a` built from the sibling kin-lib checkout.
+# The pin is the CI checkout in .github/workflows/ci.yml
+# (kin-lib 70306ed605794a612a6bb119c669acf997da970a). Fail closed: a missing
+# kin-lib checkout or cargo stops configure rather than falling back to a
+# vendored codec.
+set(KINLIB_DIR "${PROJECT_ROOT}/../kin-lib" CACHE PATH
+    "kin-lib checkout providing the owned lib-* C ABI (lib-capi facade)")
+if(NOT EXISTS "${KINLIB_DIR}/Cargo.toml")
+    message(FATAL_ERROR
+        "kin-lib checkout not found at '${KINLIB_DIR}'. The host codec tests link the owned "
+        "lib-id3/lib-jpeg/lib-mp3 C ABI (ADR 0005): clone kin-lib at "
+        "70306ed605794a612a6bb119c669acf997da970a beside this repo (../kin-lib) or pass "
+        "-DKINLIB_DIR=<path>.")
+endif()
+foreach(_kinlib_header lib-id3/include/lib_id3.h lib-jpeg/include/lib_jpeg.h lib-mp3/include/lib_mp3.h)
+    if(NOT EXISTS "${KINLIB_DIR}/crates/${_kinlib_header}")
+        message(FATAL_ERROR "kin-lib checkout at '${KINLIB_DIR}' lacks crates/${_kinlib_header}")
+    endif()
+endforeach()
+find_program(KINLIB_CARGO NAMES cargo REQUIRED)
+set(KINLIB_KINCAPI_ARCHIVE "${KINLIB_DIR}/build/cargo/release/libkincapi.a"
+    CACHE FILEPATH "libkincapi.a archive built by kin-lib's lib-capi crate")
+# Always invoke cargo: the archive is a build product, so a stale or differently
+# featured archive cannot silently satisfy the link. The default feature set is
+# the one host-consumable facade (a std-backed staticlib links standalone into a
+# C host executable; the device profile has no std and is compiled into the RTIC
+# archive instead — no second archive exists on either side).
+add_custom_target(kinlib_capi_facade
+    COMMAND "${KINLIB_CARGO}" build --locked --release -p lib-capi
+    WORKING_DIRECTORY "${KINLIB_DIR}"
+    BYPRODUCTS "${KINLIB_KINCAPI_ARCHIVE}"
+    COMMENT "kin-lib: build the one libkincapi.a C ABI facade"
+    VERBATIM)
+add_library(kincapi STATIC IMPORTED GLOBAL)
+set_target_properties(kincapi PROPERTIES IMPORTED_LOCATION "${KINLIB_KINCAPI_ARCHIVE}")
+add_dependencies(kincapi kinlib_capi_facade)
+add_library(kinlib_codec_headers INTERFACE)
+target_include_directories(kinlib_codec_headers INTERFACE
+    "${KINLIB_DIR}/crates/lib-id3/include"
+    "${KINLIB_DIR}/crates/lib-jpeg/include"
+    "${KINLIB_DIR}/crates/lib-mp3/include"
+)
+# The facade archive is std-backed on the host (it links standalone into a C
+# executable); these are the system libraries a Rust std staticlib expects.
+find_package(Threads REQUIRED)
+add_library(kinlib_codec_libs INTERFACE)
+target_link_libraries(kinlib_codec_libs INTERFACE
+    kincapi
+    Threads::Threads
+    ${CMAKE_DL_LIBS}
+    m
+)
+
 # The pinned generated writer. Every host target that links src/kdp_encoder.c
 # links this once, so the encoder cannot fall back to a private byte writer.
 add_library(kdp_generated_wire OBJECT
@@ -423,11 +478,14 @@ target_compile_definitions(test_vendored_arachnid_log PRIVATE
     ARACHNID_ENABLED=1
     ARACHNID_TEST_PROJECT_VERSION="${_arachnid_project_version}"
 )
+# ID3 conformance through the owned lib-id3 C ABI (include/lib_id3.h):
+# lib_id3_parse + lib_id3_tags_t over a reader callback, linked from the one
+# kin-lib facade archive. src/id3.c is gone (ADR 0005).
 add_executable(test_id3
-    "${PROJECT_ROOT}/src/id3.c"
     "${PROJECT_ROOT}/tests/test_id3.c"
 )
 target_include_directories(test_id3 PRIVATE "${PROJECT_ROOT}/src")
+target_link_libraries(test_id3 PRIVATE kinlib_codec_libs kinlib_codec_headers)
 
 # test_kin_catalog_format was retired with the KINCAT dialect it tested
 # (src/kin_catalog_format.c + tools/catalog_format.py). The catalogue wire this
@@ -608,9 +666,10 @@ add_executable(test_audio_pipeline
 target_include_directories(test_audio_pipeline PRIVATE "${PROJECT_ROOT}/src")
 target_link_libraries(test_audio_pipeline PRIVATE m)
 
-# Audio player decode→write path: MP3 decode (dr_mp3 in src/audio_player.c),
-# mono→stereo upmix, volume ramp, and codec backend write contract. Pure C on
-# the host with stub arm_math/ff headers; no scheduler header is needed.
+# Audio player decode→write path: MP3 decode (the owned lib-mp3 C ABI in
+# src/audio_player.c, resolved from libkincapi.a), stereo/mono output, volume
+# ramp, seek reopen+discard, and codec backend write contract. Pure C on the
+# host with stub arm_math/ff headers; no scheduler header is needed.
 # Integration 4: AP510_AUDIO_PLAYER_HOST_DUAL compiles BOTH the image's
 # littlefs/asset-store source and the original FatFs source into this one
 # executable, so the same CTest row proves the real image path and the legacy
@@ -630,7 +689,6 @@ add_executable(test_audio_player
 target_include_directories(test_audio_player PRIVATE
     "${PROJECT_ROOT}/tests/host/stubs"
     "${PROJECT_ROOT}/src"
-    "${PROJECT_ROOT}/third_party/dr_libs"
 )
 target_compile_definitions(test_audio_player PRIVATE
     AP510_AUDIO_PLAYER_IMAGE=1
@@ -638,7 +696,7 @@ target_compile_definitions(test_audio_player PRIVATE
     BRANCHOS_DSP_BACKEND_CMSIS=1
     DSP_ENGINE_METER_FORCE_SCALAR=1
 )
-target_link_libraries(test_audio_player PRIVATE m host_littlefs)
+target_link_libraries(test_audio_player PRIVATE host_littlefs kinlib_codec_libs kinlib_codec_headers)
 
 # KDP stream cross-task race: producer + consumer threads hammering the same
 # stream/transport under the pthread lock implementation. KDP_LOCK_PTHREAD must
@@ -749,10 +807,11 @@ target_link_libraries(test_kdp_device_to_client PRIVATE Threads::Threads)
 # the dialect is gone. `config/optional-sources.json` names
 # src/player_state.c and src/coverflow_ui.c with that reason; they are the next
 # thing to port or delete, and they are not testable until then.
+# Cover art decodes through the owned lib-jpeg C ABI (ADR 0005). The fixture
+# is a real baseline cover from the pinned kin-audio tree.
 add_executable(test_cover_art
     "${PROJECT_ROOT}/src/cover_art.c"
     "${PROJECT_ROOT}/src/kdp_images.c"
-    "${PROJECT_ROOT}/src/kdp_jpeg_decode.c"
     "${PROJECT_ROOT}/tests/host/stubs/display_service_stub.c"
     "${PROJECT_ROOT}/tests/test_cover_art.c"
 )
@@ -760,15 +819,22 @@ target_include_directories(test_cover_art PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/tests/host/stubs"
 )
+target_compile_definitions(test_cover_art PRIVATE
+    COVER_ART_JPEG_FIXTURE="${PROJECT_ROOT}/third_party/kin-audio/pica/fixtures/cover-ingest/valid-sample.jpg"
+)
+target_link_libraries(test_cover_art PRIVATE kinlib_codec_libs kinlib_codec_headers)
 
-# JPEG encode → decode roundtrip: verify Huffman, DCT, quantisation, and
-# chroma subsampling all wire together correctly on the host.
+# JPEG encode → decode roundtrip through the owned lib-jpeg C ABI: baseline
+# 4:2:0 encode, libjpeg-exact decode, RGB8 + caller-owned scratch paths, and
+# the large progressive cover the bounded fallback refuses.
 add_executable(test_jpeg_roundtrip
-    "${PROJECT_ROOT}/src/kdp_jpeg_decode.c"
-    "${PROJECT_ROOT}/src/kdp_jpeg_encode.c"
     "${PROJECT_ROOT}/tests/test_jpeg_roundtrip.c"
 )
 target_include_directories(test_jpeg_roundtrip PRIVATE "${PROJECT_ROOT}/src")
+target_compile_definitions(test_jpeg_roundtrip PRIVATE
+    JPEG_PROGRESSIVE_COVER="${PROJECT_ROOT}/third_party/kin-audio/pica/fixtures/cover/dummy.jpg"
+)
+target_link_libraries(test_jpeg_roundtrip PRIVATE kinlib_codec_libs kinlib_codec_headers)
 
 # Heaven M1 foundations (docs/HEAVEN.md + docs/TRACK_TRANSITIONS.md +
 # docs/BEAT_SYNC_ENGINE.md): mixtape storage format + store, the trim and

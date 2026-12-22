@@ -33,6 +33,27 @@ option(AP510_PRESERVE_BLE_FLASH
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
     "Export commands for clangd and static-analysis tools" FORCE)
 
+# ── owned codec C ABI (ADR 0005: one Rust archive per binary) ───────────────
+# The codec engines are kin-lib's owned lib-id3/lib-jpeg/lib-mp3 crates. They
+# compile INTO rust/rtic's staticlib (path deps in rust/rtic/Cargo.toml), so the
+# image still links exactly ONE Rust archive (`libap510_rtic.a`); this sibling
+# checkout supplies the C headers and the crate sources. The pin is CI's
+# checkout of kin-lib (70306ed605794a612a6bb119c669acf997da970a). Fail closed.
+set(KINLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../kin-lib" CACHE PATH
+    "kin-lib checkout providing the owned lib-* C ABI and crates")
+if(NOT EXISTS "${KINLIB_DIR}/Cargo.toml")
+    message(FATAL_ERROR
+        "kin-lib checkout not found at '${KINLIB_DIR}'. The image's owned codec "
+        "engines (lib-id3/lib-jpeg/lib-mp3, ADR 0005) are path dependencies of "
+        "rust/rtic: clone kin-lib at 70306ed605794a612a6bb119c669acf997da970a "
+        "beside this repo (../kin-lib) or pass -DKINLIB_DIR=<path>.")
+endif()
+foreach(_kinlib_header lib-id3/include/lib_id3.h lib-jpeg/include/lib_jpeg.h lib-mp3/include/lib_mp3.h)
+    if(NOT EXISTS "${KINLIB_DIR}/crates/${_kinlib_header}")
+        message(FATAL_ERROR "kin-lib checkout at '${KINLIB_DIR}' lacks crates/${_kinlib_header}")
+    endif()
+endforeach()
+
 # The DSP engine's ONE backend (docs/DSP_ENGINE.md §Sequence 2). A single
 # validated cache string, so neither "none" nor "both" is representable;
 # an unknown value fails here rather than silently falling back.
@@ -313,9 +334,10 @@ set(_ap510_sram_bss_files
     # Integration 2: the one 5 KiB I2S playback ring belongs in the existing
     # SHARED_SRAM window, not the fixed 240 KiB TCM beside the UI/WAMR arenas.
     "*audio_board_bindings.c.obj"
-    # Integration 3: the decode buffers and drmp3 state (~35 KiB bss) join the
-    # same owned SHARED_SRAM window. This is the existing linker-script rewrite
-    # (no source attribute or vendored byte change); TCM stays within budget.
+    # Integration 3: the decode buffers and the caller-owned lib-mp3 instance
+    # (16 KiB static bss) join the same owned SHARED_SRAM window. This is the
+    # existing linker-script rewrite (no source attribute or vendored byte
+    # change); TCM stays within budget.
     "*audio_player.c.obj"
 )
 # The vendored source above is compiled with the SDK's public include paths.
@@ -596,9 +618,10 @@ add_executable(branchos
 target_compile_definitions(branchos PRIVATE
     KIN_EMMC_PARTITION_BYTES=${AP510_EMMC_PARTITION_BYTES}
     KIN_EMMC_PARTITION_FIRST_BLOCK=${AP510_EMMC_PARTITION_FIRST_BLOCK}
-    # The image mounts littlefs, not FAT: src/audio_player.c streams dr_mp3
-    # from the boot-bound /audio.index store instead of inventing a second
-    # filesystem view. Non-image builds keep the original FatFs client.
+    # The image mounts littlefs, not FAT: src/audio_player.c streams the
+    # owned lib-mp3 C ABI from the boot-bound /audio.index store instead of
+    # inventing a second filesystem view. Non-image builds keep the original
+    # FatFs client.
     AP510_AUDIO_PLAYER_IMAGE=1
 )
 
@@ -662,11 +685,12 @@ target_sources(branchos PRIVATE
     src/cdc_protocol.c
     src/cdc_firmware_adapter.c
     # Integration 3/4: the ONE owner of the audio_player_* API in the image.
-    # Its bounded dr_mp3 decode/dispatch is called by the native RTIC task
-    # through src/system_tasks.c; CDC calls the same owner and defines none
-    # of these symbols. In the image its source is the boot-bound asset store
-    # (integration 4); the gain primitive goes through the engine facade below,
-    # whose backend is chosen at build time (no vendor/module byte edit).
+    # Its bounded lib-mp3 decode/dispatch (lib_mp3_* from the RTIC staticlib)
+    # is called by the native RTIC task through src/system_tasks.c; CDC calls
+    # the same owner and defines none of these symbols. In the image its source
+    # is the boot-bound asset store (integration 4); the gain primitive goes
+    # through the engine facade below, whose backend is chosen at build time
+    # (no vendor/module byte edit).
     src/audio_player.c
 )
 
@@ -777,7 +801,9 @@ find_program(RTIC_CARGO cargo REQUIRED)
             "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/src/ffi.rs"
             "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/src/tasks.rs"
             "${CMAKE_CURRENT_SOURCE_DIR}/rust/rtic/src/panic.rs"
-        COMMENT "Building the RTIC 2 hardware-task bridge (C main retained)"
+            "${KINLIB_DIR}/Cargo.toml"
+            "${KINLIB_DIR}/Cargo.lock"
+        COMMENT "Building the RTIC 2 hardware-task bridge with the owned codec C ABI (one Rust archive)"
         VERBATIM
     )
     add_custom_target(ap510_rtic_archive DEPENDS "${RTIC_RENAMED_ARCHIVE}")
@@ -824,12 +850,26 @@ find_program(RTIC_CARGO cargo REQUIRED)
         # One lock owner, all three entry points forced into the map so the
         # build-ble alias can count them and fail on a second implementation.
         "-Wl,-u,kdp_lock_init"
+        # ADR 0005: the owned codec C ABI objects live in the one RTIC staticlib
+        # (kin-lib's lib-id3/lib-jpeg/lib-mp3 rlibs, extern-crate'd in
+        # rust/rtic/src/lib.rs). --gc-sections must not drop them before the C
+        # consumers (src/audio_player.c and the lib-jpeg callers) resolve.
+        "-Wl,-u,lib_id3_parse"
+        "-Wl,-u,lib_jpeg_info"
+        "-Wl,-u,lib_jpeg_decode"
+        "-Wl,-u,lib_jpeg_encode"
+        "-Wl,-u,lib_mp3_open"
+        "-Wl,-u,lib_mp3_read"
+        "-Wl,-u,lib_mp3_get_info"
+        "-Wl,-u,lib_mp3_close"
     )
 
 target_include_directories(branchos PRIVATE
     src
     rust/rtic/include
-    third_party/dr_libs
+    "${KINLIB_DIR}/crates/lib-id3/include"
+    "${KINLIB_DIR}/crates/lib-jpeg/include"
+    "${KINLIB_DIR}/crates/lib-mp3/include"
     modules/ns-cmsis-dsp/Include
     modules/ns-cmsis-dsp/PrivateInclude
     third_party/kin-engines/arachnid/include

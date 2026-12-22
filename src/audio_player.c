@@ -7,15 +7,20 @@
 #include "arm_math.h"
 #include "audio_service.h"
 #include "dsp_engine.h"
+#include "lib_mp3.h"
 #include "power_probe.h"
 
 /* The one scheduled image mounts littlefs (src/storage_emmc.c, src/main.c);
  * no FAT volume is provisioned on it. AP510_AUDIO_PLAYER_IMAGE therefore keeps
- * the FatFs client out of the image and serves dr_mp3 from the boot-bound
+ * the FatFs client out of the image and serves lib-mp3 from the boot-bound
  * /audio.index store instead of inventing a second filesystem view. The dual
  * host build links BOTH backends into one test executable (one CTest row)
  * without changing either backend's source or the non-image build.
- * The dr_mp3 decode/dispatch loop itself is compiled in all three builds. */
+ * The lib-mp3 decode/dispatch loop itself is compiled in all three builds.
+ *
+ * ADR 0005: the MP3 engine is the owned lib-mp3 C ABI (`lib_mp3_*`), not a
+ * vendored single-file decoder. The streaming ABI has no seek entry point:
+ * seeking reopens the same byte source and decodes/discards to the target. */
 #if defined(AP510_AUDIO_PLAYER_IMAGE) || defined(AP510_AUDIO_PLAYER_HOST_DUAL)
 #define AUDIO_PLAYER_HAS_ASSET_BACKEND 1
 #include "asset_store.h"
@@ -24,10 +29,6 @@
 #define AUDIO_PLAYER_HAS_FATFS_BACKEND 1
 #include "ff.h"
 #endif
-
-#define DR_MP3_IMPLEMENTATION
-#define DR_MP3_NO_STDIO
-#include "dr_mp3.h"
 
 #define VOLUME_Q8_MAX (6 * 256)
 #define VOLUME_Q8_MIN (-60 * 256)
@@ -50,8 +51,12 @@ static bool s_use_asset = true;
 static bool s_use_asset;
 #endif
 #endif
-static drmp3 s_mp3;
+/* The decoder instance is the caller-owned 16 KiB blob lib-mp3 documents; it
+ * replaces dr_mp3's internally-allocated 64 KiB buffer with static storage. */
+static lib_mp3_instance_t s_mp3;
+static lib_mp3_info_t s_mp3_info;
 static bool s_mp3_init;
+static uint32_t s_stream_size;
 static audio_player_status_t s_status = AUDIO_PLAYER_OK;
 static audio_player_state_t s_state;
 static int32_t s_target_vol_q8;
@@ -59,7 +64,9 @@ static int32_t s_current_vol_q8;
 static uint32_t s_position_ms;
 static uint32_t s_decoded_frames;
 
-static int16_t s_s16[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
+/* lib-mp3 emits interleaved S16 STEREO frames (mono is upmixed L = R) into
+ * this bounded block; s_f32 is the post-gain analytical copy. */
+static lib_mp3_stereo_s16_t s_pcm[AUDIO_PLAYER_BUFFER_FRAMES];
 static float32_t s_f32[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
 /* Meter is observational: it reads the post-gain f32 block and never writes
  * s_f32, s_out or the codec FIFO. State is fixed-size and caller-owned by
@@ -96,35 +103,21 @@ audio_player_status_t audio_player_last_status(void) {
 }
 
 #if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
-static size_t on_read(void *ctx, void *buf, size_t sz) {
-    (void)ctx;
-    if (!s_file_open)
-        return 0;
-    UINT n;
-    return (f_read(&s_file, buf, (UINT)sz, &n) == FR_OK) ? (size_t)n : 0;
-}
+/* lib-mp3's byte source over FatFs: read up to `capacity` bytes, a short
+ * return is allowed and 0 means end of stream. A read refusal leaves the file
+ * position where it was and reports AUDIO_PLAYER_ERR_READ. */
+static uint32_t fat_mp3_read(void *user, uint8_t *dst, uint32_t capacity) {
+    UINT n = 0u;
 
-static drmp3_bool32 on_seek(void *ctx, int offset, drmp3_seek_origin origin) {
-    (void)ctx;
-    if (!s_file_open)
-        return 0;
-    FRESULT fr;
-    if (origin == DRMP3_SEEK_SET)
-        fr = f_lseek(&s_file, (uint32_t)offset);
-    else if (origin == DRMP3_SEEK_CUR) {
-        uint32_t cur = f_tell(&s_file);
-        fr = f_lseek(&s_file, (uint32_t)((int64_t)cur + offset));
-    } else
-        fr = f_lseek(&s_file, (uint32_t)((int64_t)f_size(&s_file) + offset));
-    return (fr == FR_OK) ? 1 : 0;
-}
-
-static drmp3_bool32 on_tell(void *ctx, drmp3_int64 *cursor) {
-    (void)ctx;
-    if (!s_file_open || !cursor)
-        return 0;
-    *cursor = (drmp3_int64)f_tell(&s_file);
-    return 1;
+    (void)user;
+    if (!s_file_open || dst == NULL || capacity == 0u) {
+        return 0u;
+    }
+    if (f_read(&s_file, dst, (UINT)capacity, &n) != FR_OK) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        return 0u;
+    }
+    return (uint32_t)n;
 }
 #endif /* AUDIO_PLAYER_HAS_FATFS_BACKEND */
 
@@ -203,59 +196,28 @@ static audio_player_status_t asset_status_from(int status) {
     }
 }
 
-/* dr_mp3's three callbacks over the store's exact-read reader. The reader's
- * public littlefs offset is the tell/seek authority; the store buffer stays
- * one device page, so dr_mp3's own input buffer is never a whole MP3. */
-static size_t asset_on_read(void *ctx, void *buf, size_t sz) {
-    uint32_t want;
+/* lib-mp3's byte source over the store's exact-read reader. The reader's
+ * public littlefs offset is the read position authority; the store buffer
+ * stays one device page, so lib-mp3's 4 KiB stage is never a whole MP3. */
+static uint32_t asset_mp3_read(void *user, uint8_t *dst, uint32_t capacity) {
     uint32_t left;
 
-    (void)ctx;
-    if (!s_asset_open || s_store == NULL || buf == NULL) {
-        return 0;
+    (void)user;
+    if (!s_asset_open || s_store == NULL || dst == NULL || capacity == 0u) {
+        return 0u;
     }
     left = s_reader.stream.size - s_reader.stream.pos;
-    if (left == 0u || sz == 0u) {
-        return 0;
+    if (left == 0u) {
+        return 0u;
     }
-    want = (sz < (size_t)left) ? (uint32_t)sz : left;
-    if (kin_asset_read(s_store, &s_reader, (uint8_t *)buf, want) != KIN_ASSET_OK) {
+    if (capacity > left) {
+        capacity = left;
+    }
+    if (kin_asset_read(s_store, &s_reader, dst, capacity) != KIN_ASSET_OK) {
         s_status = AUDIO_PLAYER_ERR_READ;
-        return 0;
+        return 0u;
     }
-    return (size_t)want;
-}
-
-static drmp3_bool32 asset_on_seek(void *ctx, int offset, drmp3_seek_origin origin) {
-    int64_t base;
-    int64_t target;
-
-    (void)ctx;
-    if (!s_asset_open || s_store == NULL || s_store->fs == NULL) {
-        return 0;
-    }
-    base = (origin == DRMP3_SEEK_SET) ? 0 : (int64_t)s_reader.stream.pos;
-    if (origin == DRMP3_SEEK_END) {
-        base = (int64_t)s_asset.size;
-    }
-    target = base + (int64_t)offset;
-    if (target < 0 || target > (int64_t)s_asset.size) {
-        return 0;
-    }
-    if (kin_lfs_stream_seek(s_store->fs, &s_reader.stream, (uint32_t)target) != KIN_LFS_OK) {
-        s_status = AUDIO_PLAYER_ERR_READ;
-        return 0;
-    }
-    return 1;
-}
-
-static drmp3_bool32 asset_on_tell(void *ctx, drmp3_int64 *cursor) {
-    (void)ctx;
-    if (!s_asset_open || cursor == NULL) {
-        return 0;
-    }
-    *cursor = (drmp3_int64)s_reader.stream.pos;
-    return 1;
+    return capacity;
 }
 
 void audio_player_bind_asset_store(const struct kin_asset_store *store) {
@@ -264,7 +226,89 @@ void audio_player_bind_asset_store(const struct kin_asset_store *store) {
     s_use_asset = (store != NULL);
 #endif
 }
+#endif /* AUDIO_PLAYER_HAS_ASSET_BACKEND */
 
+/* Open the lib-mp3 decoder on the currently selected byte source. The read
+ * callback is fixed per backend; `lib_mp3_open` consumes and holds the first
+ * frame so `s_mp3_info` (rate, channels, layer) is known before playback. */
+static bool open_decoder(void) {
+    lib_mp3_info_t info;
+    lib_mp3_status_t status;
+
+    info.sample_rate = 0u;
+    info.bitrate_kbps = 0u;
+    info.frames = 0u;
+    info.frame_samples = 0u;
+    info.channels = 0u;
+    info.layer = 0u;
+
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
+    if (s_use_asset) {
+        status = lib_mp3_open(&s_mp3, asset_mp3_read, NULL, &info);
+        if (status != LIB_MP3_OK) {
+            s_status = AUDIO_PLAYER_ERR_READ;
+            return false;
+        }
+        s_mp3_info = info;
+        s_mp3_init = true;
+        return true;
+    }
+#endif
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
+    status = lib_mp3_open(&s_mp3, fat_mp3_read, NULL, &info);
+    if (status != LIB_MP3_OK) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        return false;
+    }
+    s_mp3_info = info;
+    s_mp3_init = true;
+    return true;
+#else
+    s_status = AUDIO_PLAYER_ERR_ARG;
+    return false;
+#endif
+}
+
+/* Rewind the active byte source to offset 0 so a fresh lib-mp3 instance can
+ * stream from the start (`play` and the seek reopen path). */
+static bool rewind_backend(void) {
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
+    if (s_use_asset) {
+        if (!s_asset_open || s_store == NULL || s_store->fs == NULL) {
+            s_status = AUDIO_PLAYER_ERR_READ;
+            return false;
+        }
+        if (kin_lfs_stream_seek(s_store->fs, &s_reader.stream, 0u) != KIN_LFS_OK) {
+            s_status = AUDIO_PLAYER_ERR_READ;
+            return false;
+        }
+        return true;
+    }
+#endif
+#if defined(AUDIO_PLAYER_HAS_FATFS_BACKEND)
+    if (!s_file_open) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        return false;
+    }
+    if (f_lseek(&s_file, 0u) != FR_OK) {
+        s_status = AUDIO_PLAYER_ERR_READ;
+        return false;
+    }
+    return true;
+#else
+    s_status = AUDIO_PLAYER_ERR_ARG;
+    return false;
+#endif
+}
+
+static void close_decoder(void) {
+    if (s_mp3_init) {
+        lib_mp3_close(&s_mp3);
+        s_mp3_init = false;
+    }
+}
+
+#if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
 static bool load_asset(const char *path) {
     uint32_t id;
     int rc;
@@ -302,15 +346,15 @@ static bool load_asset(const char *path) {
         return false;
     }
     s_asset_open = true;
-    if (!drmp3_init(&s_mp3, asset_on_read, asset_on_seek, asset_on_tell, NULL, NULL, NULL)) {
-        s_status = AUDIO_PLAYER_ERR_READ;
-        printf("[ERROR] player: audio load refused: %s (drmp3: %s)\r\n",
+    s_stream_size = s_asset.size;
+    if (!open_decoder()) {
+        printf("[ERROR] player: audio load refused: %s (lib_mp3_open: %s)\r\n",
                audio_player_status_name(s_status), path);
         kin_asset_read_end(s_store, &s_reader);
         s_asset_open = false;
+        s_stream_size = 0u;
         return false;
     }
-    s_mp3_init = true;
     s_status = AUDIO_PLAYER_OK;
     return true;
 }
@@ -338,17 +382,13 @@ static float32_t q8_db_to_gain(int32_t db_q8) {
 }
 
 void audio_player_init(void) {
-    /* Tear down any live instance first. audio_player_load() only uninit's
-     * the dr_mp3 instance and closes the handle when its flags are set, so
-     * resetting those flags here without releasing the resources would
-     * orphan the dr_mp3's internally-allocated 64 KiB data buffer and an open
-     * reader on every re-init. At boot both flags are false and the calls are
-     * no-ops. The borrowed store binding survives init: boot binds before
-     * cdc_firmware_adapter_init() calls this. */
-    if (s_mp3_init) {
-        drmp3_uninit(&s_mp3);
-        s_mp3_init = false;
-    }
+    /* Tear down any live instance first. audio_player_load() only closes the
+     * decoder and the active source handle when its flags are set, so
+     * resetting those flags here without releasing the resources would leave
+     * an open reader on every re-init. At boot both flags are false and the
+     * calls are no-ops. The borrowed store binding survives init: boot binds
+     * before cdc_firmware_adapter_init() calls this. */
+    close_decoder();
 #if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
     if (s_asset_open) {
         kin_asset_read_end(s_store, &s_reader);
@@ -367,6 +407,7 @@ void audio_player_init(void) {
     s_target_vol_q8 = 0;
     s_position_ms = 0;
     s_decoded_frames = 0;
+    s_stream_size = 0;
     s_codec = NULL;
     dsp_engine_meter_reset(&s_meter);
 }
@@ -395,16 +436,16 @@ static bool load_fat(const char *path) {
         return false;
     }
     s_file_open = true;
+    s_stream_size = (uint32_t)f_size(&s_file);
 
-    if (!drmp3_init(&s_mp3, on_read, on_seek, on_tell, NULL, NULL, NULL)) {
-        s_status = AUDIO_PLAYER_ERR_READ;
-        printf("[ERROR] player: audio load refused: %s (drmp3 init: %s)\r\n",
+    if (!open_decoder()) {
+        printf("[ERROR] player: audio load refused: %s (lib_mp3_open: %s)\r\n",
                audio_player_status_name(s_status), path);
         f_close(&s_file);
         s_file_open = false;
+        s_stream_size = 0u;
         return false;
     }
-    s_mp3_init = true;
     s_status = AUDIO_PLAYER_OK;
     return true;
 }
@@ -412,10 +453,7 @@ static bool load_fat(const char *path) {
 
 bool audio_player_load(const char *path) {
     audio_player_stop();
-    if (s_mp3_init) {
-        drmp3_uninit(&s_mp3);
-        s_mp3_init = false;
-    }
+    close_decoder();
 #if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
     if (s_asset_open) {
         kin_asset_read_end(s_store, &s_reader);
@@ -429,6 +467,7 @@ bool audio_player_load(const char *path) {
     }
 #endif
     s_status = AUDIO_PLAYER_OK;
+    s_stream_size = 0u;
 
 #if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
     if (s_use_asset) {
@@ -448,7 +487,12 @@ bool audio_player_load(const char *path) {
 bool audio_player_play(void) {
     if (!s_mp3_init)
         return false;
-    if (!drmp3_seek_to_pcm_frame(&s_mp3, 0))
+    /* lib-mp3 is a forward-only stream: playing from the top reopens the
+     * decoder on the same byte source rewound to offset 0. */
+    if (!rewind_backend())
+        return false;
+    close_decoder();
+    if (!open_decoder())
         return false;
     s_state = AUDIO_PLAYER_PLAYING;
     s_decoded_frames = 0;
@@ -474,12 +518,36 @@ void audio_player_resume(void) {
 }
 
 bool audio_player_seek(uint32_t pos_ms) {
+    uint64_t target;
+    uint32_t decoded_total = 0u;
+
     if (!s_mp3_init)
         return false;
-    const uint64_t target = (uint64_t)pos_ms * s_mp3.sampleRate / 1000;
-    if (!drmp3_seek_to_pcm_frame(&s_mp3, target))
+    /* lib-mp3 has no seek entry point. Rewind the source, reopen the decoder,
+     * and decode/discard up to the target frame count into the bounded s_pcm
+     * block; the stream itself bounds the work (EOF stops it). */
+    if (!rewind_backend())
         return false;
-    s_decoded_frames = (uint32_t)target;
+    close_decoder();
+    if (!open_decoder())
+        return false;
+
+    target = (uint64_t)pos_ms * s_mp3_info.sample_rate / 1000u;
+    while ((uint64_t)decoded_total < target) {
+        const uint64_t remaining = target - (uint64_t)decoded_total;
+        const uint32_t want = (remaining < (uint64_t)AUDIO_PLAYER_BUFFER_FRAMES)
+                                  ? (uint32_t)remaining
+                                  : (uint32_t)AUDIO_PLAYER_BUFFER_FRAMES;
+        uint32_t got = 0u;
+        const lib_mp3_status_t status = lib_mp3_read(&s_mp3, s_pcm, want, &got);
+
+        decoded_total += got;
+        if (got == 0u || status != LIB_MP3_OK) {
+            break;
+        }
+    }
+
+    s_decoded_frames = decoded_total;
     s_position_ms = pos_ms;
     return true;
 }
@@ -489,12 +557,23 @@ audio_player_state_t audio_player_state(void) {
 }
 
 bool audio_player_info(audio_player_info_t *info) {
+    lib_mp3_info_t current;
+
     if (!info || !s_mp3_init)
         return false;
-    info->sample_rate = s_mp3.sampleRate;
-    info->channels = (uint8_t)s_mp3.channels;
-    const uint64_t total = drmp3_get_pcm_frame_count(&s_mp3);
-    info->duration_ms = (uint32_t)(total * 1000 / info->sample_rate);
+    if (lib_mp3_get_info(&s_mp3, &current) != LIB_MP3_OK)
+        return false;
+    s_mp3_info = current;
+    info->sample_rate = current.sample_rate;
+    info->channels = current.channels;
+    /* lib-mp3's streaming ABI reports frames handed out, not a total; derive
+     * the duration from the byte length and the stream's nominal bitrate. */
+    if (current.bitrate_kbps == 0u || s_stream_size == 0u) {
+        info->duration_ms = 0u;
+    } else {
+        const uint64_t duration = ((uint64_t)s_stream_size * 8u) / (uint64_t)current.bitrate_kbps;
+        info->duration_ms = (duration > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)duration;
+    }
     return true;
 }
 
@@ -514,16 +593,20 @@ uint32_t audio_player_position_ms(void) {
  * Normalize a decoded PCM block to interleaved stereo for the codec backend.
  *
  * `in` holds `frames` interleaved PCM frames with `channels` channels per
- * frame (as decoded by dr_mp3 into the native buffer). `out` receives the
- * same `frames` as interleaved STEREO frames (2 * frames int16_t samples):
+ * frame. `out` receives the same `frames` as interleaved STEREO frames
+ * (2 * frames int16_t samples):
  *
  *   - channels == 1 (mono):  upmixed so L == R == mono sample, keeping the
  *                            frame count and sample layout consistent.
  *   - channels == 2 (stereo): copied through unchanged.
  *
  * Returns the number of stereo frames written to `out` (always equals
- * `frames`). `out` must have room for at least 2 * frames samples.
+ * `frames`). `out` must have room for at least **2 * frames** samples.
  * Deterministic, no allocation.
+ *
+ * lib-mp3's streaming ABI already emits interleaved stereo (mono upmixed
+ * L = R), so audio_player_task() consumes s_pcm directly; this helper stays
+ * the stable public normalizer and is covered by its own pure host test.
  */
 size_t audio_player_prepare_stereo(const int16_t *in, size_t frames, uint8_t channels,
                                    int16_t *out) {
@@ -546,31 +629,34 @@ void audio_player_task(void) {
     if (s_state != AUDIO_PLAYER_PLAYING || !s_mp3_init)
         return;
 
+    uint32_t decoded = 0u;
     const uint32_t pwr_start = POWER_PROBE_NOW();
-    uint64_t n = drmp3_read_pcm_frames_s16(&s_mp3, AUDIO_PLAYER_BUFFER_FRAMES, s_s16);
-    POWER_PROBE_MARK(AP510_PWR_DECODE_BURST, POWER_PROBE_DELTA(pwr_start), (uint32_t)n,
+    const lib_mp3_status_t status =
+        lib_mp3_read(&s_mp3, s_pcm, AUDIO_PLAYER_BUFFER_FRAMES, &decoded);
+    POWER_PROBE_MARK(AP510_PWR_DECODE_BURST, POWER_PROBE_DELTA(pwr_start), decoded,
                      AP510_POWER_UNIT_FRAMES);
-    if (n == 0) {
-        printf("[INFO] player: end of track\r\n");
+    if (decoded == 0u) {
+        if (status == LIB_MP3_OK) {
+            printf("[INFO] player: end of track\r\n");
+        } else {
+            s_status = AUDIO_PLAYER_ERR_READ;
+            printf("[ERROR] player: decode refused: %s (lib_mp3_read status %u)\r\n",
+                   audio_player_status_name(s_status), (unsigned)status);
+        }
         audio_player_stop();
         return;
     }
 
-    const uint32_t frame_count = (uint32_t)n;
+    const uint32_t frame_count = decoded;
+    const uint32_t out_samples = frame_count * AUDIO_PLAYER_CHANNELS;
 
-    /* The codec backend contract is interleaved stereo only. dr_mp3 can
-     * decode mono files, so upmix to stereo here: s_out always holds exactly
-     * 2 * frame_count samples and the frame count passed to write() always
-     * matches the sample layout (a mono file previously wrote n mono samples
-     * but reported n stereo frames, reading uninitialized samples at half
-     * rate). */
-    int16_t s_out[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
-    const size_t out_frames =
-        audio_player_prepare_stereo(s_s16, frame_count, (uint8_t)s_mp3.channels, s_out);
-    const uint32_t out_samples = (uint32_t)out_frames * AUDIO_PLAYER_CHANNELS;
-
-    for (uint32_t i = 0; i < out_samples; i++)
-        s_f32[i] = (float32_t)s_out[i] * (1.0f / 32768.0f);
+    /* lib-mp3 always emits interleaved S16 stereo: mono source is upmixed
+     * (L = R) inside the decoder, so the codec backend contract is met
+     * without a second normalization pass. */
+    for (uint32_t i = 0u; i < frame_count; i++) {
+        s_f32[2u * i] = (float32_t)s_pcm[i].left * (1.0f / 32768.0f);
+        s_f32[2u * i + 1u] = (float32_t)s_pcm[i].right * (1.0f / 32768.0f);
+    }
 
     if (s_current_vol_q8 != s_target_vol_q8) {
         int32_t diff = s_target_vol_q8 - s_current_vol_q8;
@@ -586,14 +672,15 @@ void audio_player_task(void) {
     float32_t gain = q8_db_to_gain(s_current_vol_q8);
     /* The engine facade owns the gain primitive; the backend is a build-time
      * choice. It takes FRAMES, not samples: s_f32 is interleaved stereo. */
-    dsp_engine_gain_stereo_f32(s_f32, (uint32_t)out_frames, gain);
+    dsp_engine_gain_stereo_f32(s_f32, (uint32_t)frame_count, gain);
 
     /* The very block that feeds the mix/conversion path is observed here,
      * after gain. Pushing cannot alter output bytes: meter_push reads only.
      * A bounded buffer is 256 frames, exactly DSP_ENGINE_METER_MAX_FRAMES. */
-    (void)dsp_engine_meter_push(&s_meter, s_f32, (uint32_t)out_frames);
+    (void)dsp_engine_meter_push(&s_meter, s_f32, (uint32_t)frame_count);
 
     /* F32 → int16 saturate, then push to codec FIFO. */
+    int16_t s_out[AUDIO_PLAYER_BUFFER_FRAMES * AUDIO_PLAYER_CHANNELS];
     for (uint32_t i = 0; i < out_samples; i++) {
         float32_t s = s_f32[i] * 32768.0f;
         if (s > 32767.0f)
@@ -606,10 +693,12 @@ void audio_player_task(void) {
     if (s_codec != NULL) {
         const aic3204_backend_t *be = (const aic3204_backend_t *)s_codec;
         if (be->write != NULL) {
-            (void)be->write(be->context, s_out, out_frames);
+            (void)be->write(be->context, s_out, frame_count);
         }
     }
 
     s_decoded_frames += frame_count;
-    s_position_ms = (uint32_t)((uint64_t)s_decoded_frames * 1000 / s_mp3.sampleRate);
+    if (s_mp3_info.sample_rate != 0u) {
+        s_position_ms = (uint32_t)((uint64_t)s_decoded_frames * 1000u / s_mp3_info.sample_rate);
+    }
 }

@@ -16,3 +16,15 @@ test = false
 # The host FFI test links only the bridge; the scheduler is target-only.
 [target.'cfg(target_os = "none")'.dependencies]
 rtic = { version = "=2.4.0", features = ["thumbv8main-backend"] }
+
+# ADR 0005: one Rust archive per binary. The owned codec C ABI (lib-id3,
+# lib-jpeg, lib-mp3) is compiled INTO this staticlib, so the image still links
+# exactly one Rust archive (`libap510_rtic.a`) and no second Codec archive.
+# `../../../kin-lib` is the sibling kin-lib checkout beside the repository
+# (FIRMWARE/kin-lib); a lane worktree resolves it through the same workspace
+# convention `<repo>.worktrees/kin-lib`. `default-features = false` keeps all
+# three crates no_std and allocator-free, which is the device profile.
+[dependencies]
+lib-id3 = { path = "../../../kin-lib/crates/lib-id3", default-features = false }
+lib-jpeg = { path = "../../../kin-lib/crates/lib-jpeg", default-features = false }
+lib-mp3 = { path = "../../../kin-lib/crates/lib-mp3", default-features = false }

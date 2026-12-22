@@ -5,8 +5,8 @@
 
 #include "display_service.h"
 #include "kdp_images.h"
-#include "kdp_jpeg_decode.h"
 #include "kdp_protocol.h"
+#include "lib_jpeg.h"
 
 /*
  * One cache slot. The public cover_art_slot_t is the metadata head; the
@@ -176,7 +176,7 @@ void cover_art_reset(void) {
 bool cover_art_decode_jpeg(uint32_t catalog_index, uint16_t resource_id, const uint8_t *jpeg_data,
                            size_t jpeg_size) {
     cover_art_slot_impl_t *slot = slot_for_resource(resource_id);
-    jpeg_info_t info;
+    lib_jpeg_info_t info;
 
     if (slot == NULL || jpeg_data == NULL || jpeg_size == 0U) {
         return false;
@@ -188,10 +188,10 @@ bool cover_art_decode_jpeg(uint32_t catalog_index, uint16_t resource_id, const u
     }
 
     /* Decode the JPEG into the slot's pixel buffer at COVER_ART_DIM ×
-     * COVER_ART_DIM. The decoder handles native-size and scaling; when
-     * target_w/h are 0 it decodes at the JPEG's native size and we rely on
-     * the decoder's nearest-neighbour downscale. */
-    if (!kdp_jpeg_decode(jpeg_data, jpeg_size, slot->pixels, (uint16_t)COVER_ART_DIM,
+     * COVER_ART_DIM through the owned lib-jpeg C ABI (ADR 0005). The
+     * two-argument RGB565 entry keeps the bounded progressive fallback; a
+     * decode refusal falls back to the deterministic placeholder. */
+    if (!lib_jpeg_decode(jpeg_data, jpeg_size, slot->pixels, (uint16_t)COVER_ART_DIM,
                          (uint16_t)COVER_ART_DIM, (uint16_t)COVER_ART_DIM, &info)) {
         /* JPEG decode failed — fall back to placeholder. */
         generate_placeholder(slot->pixels, catalog_index);
