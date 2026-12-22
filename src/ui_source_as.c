@@ -145,9 +145,11 @@ void ui_source_tick(uint32_t frame_number) {
             printf("[ERROR] AS: core refused event %d\r\n", i);
         }
     }
-    if (creative_guest_core_tick(&g_as_guest) != CREATIVE_GUEST_OK ||
-        creative_guest_core_tick(&g_as_guest) != CREATIVE_GUEST_OK) {
-        printf("[ERROR] AS: core tick refused\r\n");
+    for (i = 0; i < 2; ++i) {
+        if (creative_guest_core_tick(&g_as_guest) != CREATIVE_GUEST_OK) {
+            printf("[ERROR] AS: core tick refused\r\n");
+            break;
+        }
     }
     tick_end = ap510_as_timing_now_cycles();
 

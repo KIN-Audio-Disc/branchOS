@@ -606,9 +606,8 @@ static int project_albatross(void) {
     }
     if (!g_alb_facts.has_track || g_alb_facts.release_id == 0U || g_alb_facts.track_no == 0U) {
         g_alb_code = LK_ALB_UNRESOLVED_PAIR;
-    } else if (g_alb_facts.status == LK_ALB_IDLE || g_alb_facts.status == LK_ALB_UNAVAILABLE) {
-        g_alb_code = LK_ALB_NO_AUTHORITY;
-    } else if (guest == NULL || guest->core_instance == NULL) {
+    } else if (g_alb_facts.status == LK_ALB_IDLE || g_alb_facts.status == LK_ALB_UNAVAILABLE ||
+               guest == NULL || guest->core_instance == NULL) {
         g_alb_code = LK_ALB_NO_AUTHORITY;
     } else {
         /* The core's own ms->s forward needs one i32 millisecond count. A
@@ -619,9 +618,8 @@ static int project_albatross(void) {
         } else {
             uint32_t ms = (uint32_t)(int32_t)g_alb_facts.position_ms;
 
-            if (!core_call1(guest, CREATIVE_CORE_ALB_MS_TO_S, ms, (uint32_t *)&position_s)) {
-                g_alb_code = LK_ALB_UNKNOWN_TIME;
-            } else if (position_s < 0) {
+            if (!core_call1(guest, CREATIVE_CORE_ALB_MS_TO_S, ms, (uint32_t *)&position_s) ||
+                position_s < 0) {
                 g_alb_code = LK_ALB_UNKNOWN_TIME;
             } else {
                 if (g_alb_facts.duration_ms < 0) {
@@ -821,8 +819,8 @@ static void release(creative_guest_t *guest) {
         wasm_runtime_unload(guest->core_module);
         guest->core_module = NULL;
     }
-    memset(guest->core_fns, 0, sizeof(guest->core_fns));
-    memset(guest->core_door_fns, 0, sizeof(guest->core_door_fns));
+    memset((void *)guest->core_fns, 0, sizeof(guest->core_fns));
+    memset((void *)guest->core_door_fns, 0, sizeof(guest->core_door_fns));
     guest->core_scratch_ptr = 0U;
     guest->core_scratch_cap = 0;
     guest->present = NULL;
@@ -935,7 +933,7 @@ static bool load_core(creative_guest_t *guest) {
         return false;
     }
     imports = wasm_runtime_get_import_count(guest->core_module);
-    if (imports != (int32_t)LEAFOS_CORE_WASM_IMPORT_COUNT || imports != 0) {
+    if (imports != (int32_t)LEAFOS_CORE_WASM_IMPORT_COUNT) {
         set_refusal(guest, "CORE IMPORTS");
         guest->status = CREATIVE_GUEST_REFUSED_CORE;
         return false;

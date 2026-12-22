@@ -737,6 +737,13 @@ if(AP510_UI_SOURCE STREQUAL "as")
         third_party/kin-engines/gyrfalcon/ops/generated
         third_party/kin-engines/sepia/include
     )
+    # The colour writer links into the Apollo510L image, so its objects must
+    # carry the same ARMv8.1-M / hard-float flags as `branchos`; otherwise the
+    # link refuses VFP register arguments and ARM v4T objects.
+    if(CMAKE_CROSSCOMPILING)
+        target_compile_options(gyrfalcon_color PRIVATE
+            -mthumb -mcpu=cortex-m55 -mfloat-abi=hard)
+    endif()
     target_sources(branchos PRIVATE
         src/ui_source_as.c
         # The pure-WAMR host: the pinned leafOS CORE wasm and the pinned
