@@ -118,11 +118,11 @@ owner-run (`tools/cm4_readmem.py:1-12`, `tools/wasm_hot_reload.py:1-6`).
    printed by the driver as one little-endian `uint32_t`.
 
 3. Exercise the reload path with the pinned 45,278-byte module
-   (`assets/creative/leafos-adopt.wasm`, sha256 at
+   (`third_party/leafos/dist/leafos-creative.wasm`, sha256 at
    `src/generated/guest_wasm.inc:19`):
 
    ```
-   python3 tools/wasm_hot_reload.py assets/creative/leafos-adopt.wasm --elf build/gcc-debug/branchos --serial <serial>
+   python3 tools/wasm_hot_reload.py third_party/leafos/dist/leafos-creative.wasm --elf build/gcc-debug/branchos --serial <serial>
    ```
 
    The tool stages the module in `g_wasm_debug_mailbox`, issues `SYSRESETREQ`

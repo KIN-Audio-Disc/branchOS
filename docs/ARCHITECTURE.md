@@ -42,13 +42,17 @@ between them.** One image includes miniBLE/CDC, the bond store, one
 
 ```text
 leafOS (`third_party/leafos`, pinned by third_party/PINS.json)   ← THE USER OS
-  └─ the host contract, and all of it: lk_init / lk_tick(lk_event[]) /
-     lk_frame / lk_save / lk_load. 307,712 B of caller-owned arena.
-  └─ input arrives DECODED: wheel and KIN control input become lk_event;
-     leafOS never reads a sensor
-WASM glue module (WAMR fast interpreter, transactional swap)     ← THE GLUE
-  └─ reads leafOS state (lk_media, lk_volume, lk_screen, lk_playing …) and
-     calls the services; draws through leafOS's sketch verbs. It is not the UI
+  └─ C-free v0.41.0: dist/leafos-core.wasm (zero imports, 57 pages) is the
+     freestanding state machine; src/creative_guest.c instantiates it in WAMR
+     and bridges the creative guest's `leafos` imports to its exports.
+  └─ input arrives DECODED: wheel and KIN control input become lk_wasm_event
+     records; leafOS never reads a sensor
+Incrementally-filled creative GUEST (WAMR fast interpreter)      ← THE UI
+  └─ dist/leafos-creative.wasm (ABI 524374, 34 leafos + 6 albatross doors):
+     the p5 pages draw through doors into the core wasm; the host appends the
+     21-field state_host lane before the guest's present() and closes the
+     frame bracket through the core's lk_wasm_replay_ops. No native C leafOS
+     translation unit is compiled and no native leafOS arena exists.
 Application runtime (`src/` + `rust/rtic/`)                ← THE SYSTEM OS
   ├─ four RTIC hardware tasks (no scheduler, no software tasks):
   │    native mailbox hand-off (IRQ 92), UI tick (SysTick, 30 Hz),

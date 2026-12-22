@@ -1,51 +1,41 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * ui_source_as.c — 60 Hz native leafOS ticks, 30 Hz guest presentation.
+ * ui_source_as.c — 60 Hz CORE-WASM ticks, 30 Hz guest presentation: the
+ * pure-WAMR host's UI source.
  *
  * src/creative_runtime.c calls ui_source_tick() once per DISPLAY panel frame
- * (30 Hz). This source spends TWO native lk_tick() calls in each of those
- * invocations, so the core's logical clock runs at the 60 Hz the adopted guest
- * expects, and then hands the frame to the v4 creative guest
- * (src/creative_guest.c), which draws through 23 DOORS into that SAME core —
- * one core, one arena, one canvas, one renderer. Nothing here starts a second
- * renderer, a second frame buffer or a second copy of the core.
+ * (30 Hz). This source spends TWO core wasm lk_wasm_tick calls in each of
+ * those invocations, so the core's logical clock runs at the 60 Hz the
+ * creative guest expects, and then hands the frame to the pinned creative
+ * guest (src/creative_guest.c). The core and the guest are both WAMR instances
+ * (creative_guest.c); there is no native C leafOS core linked into the image
+ * and no native lk_core arena any more.
  *
- * THE ORDERING IS THE CONTRACT, and it is the reason this file spells it out
- * (E6, the cutover):
+ * THE ORDERING IS THE CONTRACT:
  *
  *     collect_events()
- *     lk_tick(core, events, n)          the core's own state lane is built here
- *     lk_tick(core, NULL, 0)            the second of the two 60 Hz ticks
- *     creative_guest_tick(guest, tick)  the guest draws; the bracket lives there
- *     c_quantize_to(LK_PACK_RGB565)     the one panel frame
- *     display_service_present()
+ *     creative_guest_event(...)          one lk_wasm_event per event
+ *     creative_guest_core_tick()         lk_wasm_tick: state lane built here
+ *     creative_guest_core_tick()         the second of the two 60 Hz ticks
+ *     creative_guest_tick(guest, tick)   append state_host, guest present(),
+ *                                        close the frame bracket natively
+ *     creative_guest_panel_rgb565()      gyrfalcon c_quantize_to(RGB565)
+ *     display_service_present()          KDP tap, mirror, round mask
  *
- * The guest runs AFTER lk_tick and NEVER inside or before it. lk_draw (the tail
- * of lk_tick) resets the dirty set and the text seams, and lk_tick closes the
- * frame with c_quantize_frame + lk_cost_fill; a guest that drew before or inside
- * the tick would have every dirty line and every recorded seam WIPED by that
- * reset, with no error raised anywhere — the pixels would be right and
- * lk_frame_hash / lk_frame_stats would report an empty tick. That is also why
- * the guest opens its own bracket with c_dirty_reset() and closes it with
- * c_quantize_frame() + lk_cost_fill() (src/creative_guest.c:471,489-490): a
- * guest's marks are not the tick's marks.
- *
- * The panel quantise at the end stays where it always was: the guest writes
- * cc.work, gyrfalcon's own RGB565 writer takes the canvas, and
- * display_service_present() does the present (KDP tap, mirror, round mask).
- *
- * The arena and the WAMR pool are the ones already budgeted for the leafOS UI
- * source and the WAMR runtime; both live in Shared SRAM under the firmware
- * build. The legacy WASM sketch source and the native-leafos source remain
- * selectable by AP510_UI_SOURCE.
+ * The guest runs AFTER the core tick and NEVER inside or before it, and the
+ * shell's state_host lane is appended BEFORE the guest's present() so the
+ * guest reads the same tick's facts. The panel quantise stays where it always
+ * was: gyrfalcon's own RGB565 writer over the core's RGB888 work plane (the
+ * guest's flushed frame), then display_service_present().
  */
 #include "ui_source.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
-#include <leafos/leafos_core.h>
+#include <leafos/leafos_core_events.h>
 
 #include "as_timing.h"
 #include "creative_guest.h"
@@ -61,12 +51,9 @@
 #define UI_SOURCE_AS_SRAM _Alignas(8)
 #endif
 
-/* One arena, one core, one guest. All three are caller-owned buffers; the
- * guest's WAMR pool is defined beside its implementation, not here. */
-static UI_SOURCE_AS_SRAM uint8_t g_as_leafos_arena[LK_CORE_ARENA_BYTES];
+/* The one host instance (core wasm + guest wasm + WAMR exec envs). */
 static UI_SOURCE_AS_SRAM creative_guest_t g_as_guest;
 
-static lk_core *g_core;
 static int32_t g_detents_drained;
 static bool g_first_frame_reported;
 
@@ -80,26 +67,34 @@ static int16_t clamp_i16(int32_t value) {
     return (int16_t)value;
 }
 
-/* The same two native inputs the native-leafos source uses, and no invented
+typedef struct {
+    int32_t type;
+    int32_t a;
+    int32_t b;
+    int32_t c;
+} ui_event_t;
+
+/* The same two native inputs the native source used, and no invented
  * power/cover facts: kin_input exposes a free-running detent position and a
- * press latch, nothing else. */
-static int collect_events(lk_event *events) {
+ * press latch, nothing else. At most 16 events per tick (the core's LK_EV_MAX);
+ * this device can produce at most two. */
+static int collect_events(ui_event_t *events) {
     int count = 0;
     const int32_t position = kin_input_encoder_position();
     const int32_t delta = position - g_detents_drained;
 
     if (delta != 0) {
         g_detents_drained = position;
-        if (count < LK_EV_MAX) {
-            events[count].type = (uint16_t)LK_EV_ROTATE;
+        if (count < 16) {
+            events[count].type = LK_EV_ROTATE;
             events[count].a = clamp_i16(delta);
             events[count].b = 0;
             events[count].c = 0;
             ++count;
         }
     }
-    if (kin_input_take_press_event() && count < LK_EV_MAX) {
-        events[count].type = (uint16_t)LK_EV_TAP;
+    if (kin_input_take_press_event() && count < 16) {
+        events[count].type = LK_EV_TAP;
         events[count].a = 0;
         events[count].b = 0;
         events[count].c = 0;
@@ -111,31 +106,25 @@ static int collect_events(lk_event *events) {
 bool ui_source_init(void) {
     kin_input_init();
 
-    g_core = lk_init(g_as_leafos_arena, sizeof(g_as_leafos_arena), &LK_PROFILE_KIN_BASE);
-    if (g_core == NULL) {
-        printf("[ERROR] leafOS: lk_init refused a %u B arena\r\n",
-               (unsigned int)sizeof(g_as_leafos_arena));
+    /* The doors answer for the instance this call owns: the core wasm and the
+     * guest wasm are instantiated together, so the order is core -> guest. */
+    if (!creative_guest_init(&g_as_guest)) {
+        printf("[ERROR] AS: pure-WAMR host refused: %s\r\n", creative_guest_refusal(&g_as_guest));
         return false;
     }
     g_detents_drained = kin_input_encoder_position();
-    /* The doors bind to THIS core: the guest has no canvas of its own and draws
-     * by calling into g_core, which is why the init order is arena -> core ->
-     * guest and never the other way round. */
-    if (!creative_guest_init(&g_as_guest, g_core)) {
-        printf("[ERROR] AS: pinned guest refused: %s\r\n", creative_guest_refusal(&g_as_guest));
-        return false;
-    }
-    printf("[INFO] AS: arena %u B, core 60 Hz, guest %s present at 30 Hz, abi %u\r\n",
-           (unsigned int)sizeof(g_as_leafos_arena),
+    printf("[INFO] AS: core-wasm %u B, guest-wasm %u B, guest %s present at 30 Hz, abi %u\r\n",
+           (unsigned int)LEAFOS_CORE_WASM_BYTES, (unsigned int)LEAFOS_ADOPT_WASM_BYTES,
            creative_guest_status_name(creative_guest_status(&g_as_guest)),
            (unsigned int)creative_guest_abi(&g_as_guest));
     return true;
 }
 
 void ui_source_tick(uint32_t frame_number) {
-    lk_event events[LK_EV_MAX];
+    ui_event_t events[16];
     int event_count;
-    uint32_t tick;
+    int i;
+    int32_t tick;
     creative_guest_status_t status;
     uint32_t tick_start;
     uint32_t tick_end;
@@ -150,35 +139,44 @@ void ui_source_tick(uint32_t frame_number) {
     /* Two logical 60 Hz core ticks per 30 Hz panel frame. Input is delivered
      * once: replaying the same press in the second tick would toggle twice. */
     tick_start = ap510_as_timing_now_cycles();
-    lk_tick(g_core, event_count > 0 ? events : NULL, event_count);
-    lk_tick(g_core, NULL, 0);
+    for (i = 0; i < event_count; ++i) {
+        if (creative_guest_event(&g_as_guest, events[i].type, events[i].a, events[i].b,
+                                 events[i].c) != CREATIVE_GUEST_OK) {
+            printf("[ERROR] AS: core refused event %d\r\n", i);
+        }
+    }
+    if (creative_guest_core_tick(&g_as_guest) != CREATIVE_GUEST_OK ||
+        creative_guest_core_tick(&g_as_guest) != CREATIVE_GUEST_OK) {
+        printf("[ERROR] AS: core tick refused\r\n");
+    }
     tick_end = ap510_as_timing_now_cycles();
 
-    tick = lk_tick_index(g_core);
-    /* AFTER the tick, deliberately: lk_draw resets the dirty set and the text
-     * seams, so a guest that ran inside or before it would have its work wiped
-     * with no error. creative_guest_tick() opens the bracket with
-     * c_dirty_reset(), appends the shell's state_host lane, calls the guest's
-     * present(), then closes the bracket with c_quantize_frame + lk_cost_fill. */
+    tick = creative_guest_tick_index(&g_as_guest);
+    /* AFTER the tick, deliberately: the state_host lane is appended before the
+     * guest's present(), and creative_guest_tick closes the frame bracket so
+     * the hash and cost readbacks describe the frame the guest just drew. */
     guest_start = ap510_as_timing_now_cycles();
-    status = creative_guest_tick(&g_as_guest, tick);
+    status = creative_guest_tick(&g_as_guest, (uint32_t)tick);
     guest_end = ap510_as_timing_now_cycles();
     if (status != CREATIVE_GUEST_OK && status != CREATIVE_GUEST_NOT_PRESENT) {
-        printf("[ERROR] AS: guest refused tick %u (%s)\r\n", (unsigned int)tick,
+        printf("[ERROR] AS: guest refused tick %d (%s)\r\n", (int)tick,
                creative_guest_status_name(status));
     }
     /* Panel begin: the frame window starts here, before the quantise and the
      * present. It is an exclusive marker, not a second state machine. */
     POWER_PROBE_MARK(AP510_PWR_PANEL_FRAME, 0U, 0U, AP510_POWER_UNIT_NONE);
 
-    /* The one panel frame: gyrfalcon's own RGB565 writer takes the core's
-     * canvas, which the guest just drew into, and the existing display service
+    /* The one panel frame: gyrfalcon's own RGB565 writer takes the core's work
+     * plane, which the guest just drew into, and the existing display service
      * does the present (KDP tap, mirror, round mask). */
     panel_start = ap510_as_timing_now_cycles();
     uint16_t *panel = display_service_frame_target();
     if (panel != NULL) {
-        c_quantize_to(&g_core->cc, LK_PACK_RGB565, (uint8_t *)panel,
-                      (size_t)DISPLAY_WIDTH * DISPLAY_BYTES_PER_PIXEL, 0);
+        if (!creative_guest_panel_rgb565(&g_as_guest, (uint8_t *)panel,
+                                         (size_t)DISPLAY_WIDTH * DISPLAY_BYTES_PER_PIXEL) &&
+            !g_first_frame_reported) {
+            printf("[ERROR] AS: panel quantise refused\r\n");
+        }
     }
     display_service_present();
     panel_end = ap510_as_timing_now_cycles();
@@ -196,18 +194,23 @@ void ui_source_tick(uint32_t frame_number) {
         const uint32_t frame_cycles = ap510_as_timing_elapsed_cycles(tick_start, tick_end) +
                                       ap510_as_timing_elapsed_cycles(guest_start, guest_end) +
                                       ap510_as_timing_elapsed_cycles(panel_start, panel_end);
+        creative_guest_cost_t cost;
 
         g_first_frame_reported = true;
-        printf("[INFO] AS: frame %u hash %016llx presented %u "
+        (void)creative_guest_cost(&g_as_guest, &cost);
+        printf("[INFO] AS: frame %d hash %016llx presented %u "
                "guest_us=%u quant_us=%u tick_us=%u total_us=%u "
-               "budget_us=33300 clock_hz=%u cycles=%u\r\n",
-               (unsigned int)tick, (unsigned long long)lk_frame_hash(g_core),
+               "budget_us=33300 clock_hz=%u cycles=%u "
+               "dirty_lines=%d gfx_ops=%d touched_pixels=%d cycles_est=%d\r\n",
+               (int)tick, (unsigned long long)creative_guest_frame_hash(&g_as_guest),
                (unsigned int)creative_guest_presented(&g_as_guest), (unsigned int)guest_us,
                (unsigned int)panel_us, (unsigned int)tick_us, (unsigned int)total_us,
-               (unsigned int)ap510_as_timing_freq_hz(), (unsigned int)frame_cycles);
+               (unsigned int)ap510_as_timing_freq_hz(), (unsigned int)frame_cycles,
+               (int)cost.dirty_lines, (int)cost.gfx_ops, (int)cost.touched_pixels,
+               (int)cost.cycles_est);
     }
 }
 
-struct lk_core *ui_source_as_core(void) {
-    return g_core;
+creative_guest_t *ui_source_as_guest(void) {
+    return &g_as_guest;
 }

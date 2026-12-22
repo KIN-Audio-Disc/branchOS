@@ -43,8 +43,8 @@ is worse than no gate.
 
 It used to require every `src/*.c` to appear in `compile_commands.json`, which is
 false for sources behind a genuinely gated source selector — for example
-`ui_source_leafos.c` is compiled only when `AP510_UI_SOURCE=leafos`, and
-`usb_msc.c` only when `AP510_ENABLE_USB_MSC` exposes the LUN. That made `make ci`
+`usb_msc.c` is compiled only when `AP510_ENABLE_USB_MSC` exposes the LUN, and
+`ui_source_legacy.c` only when `AP510_UI_SOURCE=legacy` is selected. That made `make ci`
 permanently red for a legitimate configuration, which is how a gate gets ignored.
 miniBLE is no longer such a switch: it is shipped in the one scheduled image,
 with no second BLE ELF.

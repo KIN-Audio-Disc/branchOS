@@ -27,7 +27,6 @@ option(AP510_ENABLE_USB_AUDIO "Build the TinyUSB UAC2/vendor transport (experime
 option(AP510_ENABLE_USB_MSC
     "Build USB mass storage: the littlefs partition as a drive a host can address (src/usb_msc.c)"
     OFF)
-option(AP510_ENABLE_LEAFOS "Link the leafOS core (forced ON by AP510_UI_SOURCE=leafos)" OFF)
 option(AP510_PRESERVE_BLE_FLASH
     "Keep the existing BLE controller/storage region outside the application image" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
@@ -71,39 +70,34 @@ endif()
 # (src/ui_source.h), and it is a cache STRING rather than a pair of booleans so
 # "neither" and "both" are unrepresentable:
 #
-#   as     (DEFAULT) src/ui_source_as.c — the pinned v4 creative guest draws
-#                     through the leafOS doors into the ONE leafOS core at
-#                     30 Hz; the core is the only renderer. Folds
-#                     AP510_ENABLE_LEAFOS and AP510_ENABLE_WASM ON (see below).
-#   legacy            src/ui_source_legacy.c — the legacy WASM sketch runtime,
-#                     no leafOS core linked at all. Still buildable.
-#   leafos            src/ui_source_leafos.c — the pinned leafOS core ticks the
-#                     frame. Folds AP510_ENABLE_LEAFOS ON (see below). Still
-#                     buildable.
+#   as     (DEFAULT) src/ui_source_as.c — the pure-WAMR host: the pinned leafOS
+#                     CORE wasm and the pinned creative GUEST wasm are both
+#                     instantiated in WAMR (src/creative_guest.c), with no
+#                     native C leafOS core linked at all. Folds
+#                     AP510_ENABLE_WASM ON (see below).
+#   legacy            src/ui_source_legacy.c — the legacy WASM sketch runtime.
+#                     Still buildable.
+#   leafos            REMOVED (2026-12-22 owner decision, C-free cutover): the
+#                     native C leafOS source is deleted; asking for it is
+#                     refused by name below.
 set(AP510_UI_SOURCE "as" CACHE STRING
-    "UI layer that produces the frame: 'as' (the v4 guest draws into one leafOS core), 'legacy' (WASM sketch runtime) or 'leafos' (native leafOS core)")
-set_property(CACHE AP510_UI_SOURCE PROPERTY STRINGS as legacy leafos)
-if(NOT AP510_UI_SOURCE STREQUAL "as" AND NOT AP510_UI_SOURCE STREQUAL "legacy"
-   AND NOT AP510_UI_SOURCE STREQUAL "leafos")
+    "UI layer that produces the frame: 'as' (the pure-WAMR host: pinned core wasm + creative guest wasm) or 'legacy' (WASM sketch runtime)")
+set_property(CACHE AP510_UI_SOURCE PROPERTY STRINGS as legacy)
+if(AP510_UI_SOURCE STREQUAL "leafos")
     message(FATAL_ERROR
-        "AP510_UI_SOURCE='${AP510_UI_SOURCE}' is not a UI source. Valid values: as, legacy, leafos.")
+        "AP510_UI_SOURCE='leafos' was removed: the native C leafOS source is deleted "
+        "(the C-free leafOS cutover). Use AP510_UI_SOURCE=as (the pure-WAMR host).")
 endif()
-# A leafOS-backed UI is the leafOS core in the image by definition, so the UI
-# choice folds the step-5 option ON here rather than asking for it twice. The
-# reverse is NOT true and is deliberately left alone: AP510_ENABLE_LEAFOS=ON with
-# the legacy UI keeps working exactly as it did (one arena, one tick, one frame
-# hash from main.c) — that is the measurement build.
-if((AP510_UI_SOURCE STREQUAL "as" OR AP510_UI_SOURCE STREQUAL "leafos")
-   AND NOT AP510_ENABLE_LEAFOS)
-    set(AP510_ENABLE_LEAFOS ON CACHE BOOL
-        "Link the leafOS core (forced ON by the leafOS-backed UI source)" FORCE)
-    message(STATUS "AP510_UI_SOURCE=${AP510_UI_SOURCE}: AP510_ENABLE_LEAFOS forced ON")
+if(NOT AP510_UI_SOURCE STREQUAL "as" AND NOT AP510_UI_SOURCE STREQUAL "legacy")
+    message(FATAL_ERROR
+        "AP510_UI_SOURCE='${AP510_UI_SOURCE}' is not a UI source. Valid values: as, legacy.")
 endif()
-# The AS UI source instantiates WAMR (the guest); an image with WAMR disabled
-# cannot silently fall back to a renderer it did not ask for.
+# The AS UI source instantiates WAMR (the core wasm and the creative guest); an
+# image with WAMR disabled cannot silently fall back to a renderer it did not
+# ask for.
 if(AP510_UI_SOURCE STREQUAL "as" AND NOT AP510_ENABLE_WASM)
     set(AP510_ENABLE_WASM ON CACHE BOOL
-        "Build the WAMR creative-code runtime (forced ON by AP510_UI_SOURCE=as)" FORCE)
+        "Build the WAMR runtime (forced ON by AP510_UI_SOURCE=as)" FORCE)
     message(STATUS "AP510_UI_SOURCE=as: AP510_ENABLE_WASM forced ON")
 endif()
 
@@ -280,7 +274,7 @@ list(REMOVE_ITEM NSX_APP_MODULES nsx-emmc)
 
 # There is no BLE/UI mutual exclusion: the UI source, the creative runtime and
 # miniBLE are all compiled into the same scheduled image. AP510_UI_SOURCE still
-# chooses WHICH UI source (as/legacy/leafos), not whether transports exist.
+# chooses WHICH UI source (as/legacy), not whether transports exist.
 
 # Apollo510L may already contain valuable radio work in
 # 0x00530000..0x005fffff. Preserve it independently of whether BLE is part of
@@ -313,15 +307,13 @@ if(_ap510_linker_offset EQUAL -1)
 endif()
 string(REPLACE "${_ap510_linker_match}" "${_ap510_linker_replacement}"
     _ap510_linker_contents "${_ap510_linker_contents}")
-# TCM is fixed at 0x20000000..0x2003C000. The v8 leafOS bridge carries two
-# 8 KiB capture/scratch arenas there; integration 1 adds the transport's IPC,
-# KDP-stream and engine state. Neither fits beside the UI/WAMR arenas in TCM,
-# so those specific objects' ZERO-INITIALISED bss goes into the existing
+# TCM is fixed at 0x20000000..0x2003C000. Integration 1 adds the transport's
+# IPC, KDP-stream and engine state. Those do not fit beside the UI/WAMR arenas
+# in TCM, so those specific objects' ZERO-INITIALISED bss goes into the existing
 # SHARED_SRAM .sram_bss window. No vendored source byte or attribute is changed
 # and no new memory model is invented: startup_gcc.c zeroes
 # _ssram_bss.._esram_bss exactly as it zeroes TCM .bss.
 set(_ap510_sram_bss_files
-    "*libleafos_core.a*"
     "*libminiBLE.a*"
     "*libap510_ble_transport.a*"
     "*ble_mini_host.c.obj"
@@ -724,30 +716,45 @@ else()
 endif()
 
 # The UI layer, behind src/ui_source.h: exactly one implementation is
-# compiled. `legacy` must not link leafos_core and `leafos` must not compile
-# the sketch source, so the choice is made here rather than with an #ifdef.
+# compiled. `as` is the pure-WAMR host; `legacy` is the sketch source and must
+# not pull the creative guest in, so the choice is made here rather than with an
+# #ifdef.
 if(AP510_UI_SOURCE STREQUAL "as")
+    # The pinned gyrfalcon colour writer (quantiser + frame hash), compiled from
+    # the vendored tree: it is the native quantise/panel path over the core
+    # wasm's own work plane and framebuffer (creative_guest.c). No leafOS C
+    # translation unit is compiled.
+    add_library(gyrfalcon_color STATIC
+        third_party/kin-engines/gyrfalcon/src/ccanvas.c
+        third_party/kin-engines/gyrfalcon/src/rgb222.c
+        third_party/kin-engines/gyrfalcon/src/hash.c
+        third_party/kin-engines/gyrfalcon/src/csupport.c
+        third_party/kin-engines/gyrfalcon/src/xform.c
+        third_party/kin-engines/gyrfalcon/src/bam.c
+    )
+    target_include_directories(gyrfalcon_color PUBLIC
+        third_party/kin-engines/gyrfalcon/include
+        third_party/kin-engines/gyrfalcon/ops/generated
+        third_party/kin-engines/sepia/include
+    )
     target_sources(branchos PRIVATE
         src/ui_source_as.c
-        # The v4 creative GUEST (leafos 2b46d7d) and its generated door
-        # tables: it draws through DOORS into an adopted core. The UI source
-        # above calls creative_guest_init()/creative_guest_tick(), which is
-        # what keeps these objects in the image past --gc-sections.
+        # The pure-WAMR host: the pinned leafOS CORE wasm and the pinned
+        # creative GUEST wasm, both instantiated in WAMR, with the generated
+        # door tables. The UI source above calls creative_guest_init()/
+        # creative_guest_tick(), which is what keeps these objects in the image
+        # past --gc-sections.
         src/creative_guest.c
         src/generated/leafos_symbols.c
         src/generated/albatross_symbols.c
         # The device's input authority (src/kin_input.h): this source drains
-        # its encoder position and press latch into lk_event records.
+        # its encoder position and press latch into leafOS event records.
         src/kin_input.c
     )
-    # The arena, the guest and the WAMR pool sit in Shared SRAM instead of
-    # DTCM; the host build leaves the macro undefined and uses .bss.
+    target_link_libraries(branchos PRIVATE gyrfalcon_color)
+    # The host instance and the WAMR pool sit in Shared SRAM instead of DTCM;
+    # the host build leaves the macro undefined and uses .bss.
     target_compile_definitions(branchos PRIVATE AP510_AS_UI_FIRMWARE=1)
-elseif(AP510_UI_SOURCE STREQUAL "leafos")
-    target_sources(branchos PRIVATE
-        src/ui_source_leafos.c
-        src/kin_input.c
-    )
 else()
     target_sources(branchos PRIVATE src/ui_source_legacy.c)
 endif()
@@ -875,6 +882,9 @@ target_include_directories(branchos PRIVATE
     third_party/kin-engines/arachnid/include
     third_party/kin-engines/gyrfalcon/include
     third_party/kin-engines/gyrfalcon/ops/generated
+    # leafOS headers only (ABI constants, event vocabulary, wire CRC contract);
+    # no leafOS C translation unit is compiled (the C core is gone).
+    third_party/leafos/include
 )
 
 target_link_libraries(branchos PRIVATE
@@ -938,52 +948,6 @@ target_compile_options(branchos PRIVATE
     -fstack-usage
     -fno-builtin-printf
 )
-
-# ── leafOS (step 5 of docs/ECOSYSTEM.md §8, in the site tree) ──────────────
-# The core is vendored at third_party/leafos and pinned by third_party/PINS.json,
-# and it add_subdirectory's its six engines out of the sibling pinned kin-engines
-# tree (the same one this repository vendors), so the pin is named ONCE.
-#
-# Default OFF, and that is the point of the option: the shipping image keeps the
-# creative runtime until leafOS paints a panel, and this build only answers the
-# question that can cancel the port — whether a 307,712 B caller-owned arena fits
-# beside audio, BLE and the current runtime. `make size` reports both sides.
-if(AP510_ENABLE_LEAFOS)
-    set(LEAFOS_KIN_ENGINES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/kin-engines"
-        CACHE PATH "kin-engines checkout the vendored leafos pins" FORCE)
-    # The vendored copy is the pinned one and is never edited (docs/PINS.md).
-    # Overridable so a probe can build an UNRELEASED leafos checkout without
-    # touching the pin, which is the only way to measure a fix before the
-    # release procedure that moves the pin has run.
-    set(LEAFOS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/leafos"
-        CACHE PATH "leafOS source tree (default: the pinned vendored copy)")
-    set(LEAFOS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(LEAFOS_HOST_TOOLS OFF CACHE BOOL "" FORCE)
-    # The arch flags (-mthumb -mcpu -mfloat-abi -mfpu) are NOT global here: the
-    # NSX layer applies them per target through the nsx::board_flags INTERFACE
-    # target, so a fresh add_subdirectory inherits none of them and every leafOS
-    # object comes out ARM v4T / soft-float. The link then says so twice
-    # ("uses VFP register arguments, ... does not", "conflicting CPU
-    # architectures ARM v8.1-M.mainline vs ARM v4T").
-    #
-    # The options are copied out of that target rather than linked to it:
-    # link_libraries() makes each engine PRIVATE-link an unexported target, and
-    # the engines' own install(EXPORT ...) then refuses to generate. Compile
-    # flags are all this subtree needs, and reading them from the same object
-    # keeps it from drifting from the image it is linked into.
-    get_target_property(_nsx_board_copts nsx::board_flags INTERFACE_COMPILE_OPTIONS)
-    if(_nsx_board_copts)
-        add_compile_options(${_nsx_board_copts})
-    endif()
-    add_subdirectory("${LEAFOS_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/leafos-build")
-    target_link_libraries(branchos PRIVATE leafos_core)
-    # bbcde32 added a NATIVE leafOS test helper of the same name. The device
-    # door is src/creative_guest.c's copy into WAMR guest memory, so rename the
-    # vendored native helper at compile time rather than patch its bytes.
-    target_compile_definitions(leafos_core PRIVATE
-        lk_wasm_state_read_lane=leafos_native_state_read_lane)
-    target_compile_definitions(branchos PRIVATE AP510_ENABLE_LEAFOS=1)
-endif()
 
 nsx_finalize_app(branchos)
 

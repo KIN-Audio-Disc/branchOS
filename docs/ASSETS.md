@@ -385,7 +385,7 @@ UAC2 work. A host drive does not need UAC2, so it has its own switch:
 ```
 cmake -S . -B build/leafos-msc -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/nsx/toolchains/arm-none-eabi-gcc.cmake" \
-  -DAP510_UI_SOURCE=leafos -DAP510_ENABLE_USB_MSC=ON
+  -DAP510_UI_SOURCE=as -DAP510_ENABLE_USB_MSC=ON
 cmake --build build/leafos-msc
 ```
 

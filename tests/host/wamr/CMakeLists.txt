@@ -33,6 +33,14 @@ set(WAMR_BUILD_SIMD 0)
 set(WAMR_BUILD_REF_TYPES 0)
 set(WAMR_BUILD_BULK_MEMORY 1)
 set(WAMR_BUILD_SHARED_MEMORY 0)
+# The device platform (platform/wasm/wamr, AP510) does NOT define
+# OS_ENABLE_HW_BOUND_CHECK, so a guest door may call the core wasm's exports
+# from inside a native import through the core's own exec_env (the pure-WAMR
+# bridge in src/creative_guest.c). Darwin/Linux posix builds enable
+# signal-based HW bound check by default, which refuses a nested call with a
+# different exec_env ("invalid exec env"); disable it here so the host proves
+# the same nesting contract the device has.
+set(WAMR_DISABLE_HW_BOUND_CHECK 1)
 include("${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake")
 
 add_library(host_wamr STATIC ${WAMR_RUNTIME_LIB_SOURCE})

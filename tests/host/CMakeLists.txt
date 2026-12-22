@@ -1256,28 +1256,37 @@ set_tests_properties(nema-mapping PROPERTIES LABELS kdp WORKING_DIRECTORY "${PRO
 # leafOS tree, so only a full checkout registers this gate. In a view the
 # configure continues to the pre-existing, declared Cordio gap.
 if(EXISTS "${PROJECT_ROOT}/third_party/wamr/core/version.h.in" AND
-   EXISTS "${PROJECT_ROOT}/third_party/leafos/CMakeLists.txt")
+   EXISTS "${PROJECT_ROOT}/third_party/leafos/dist/leafos-creative.wasm" AND
+   EXISTS "${PROJECT_ROOT}/third_party/leafos/dist/leafos-core.wasm")
   add_subdirectory(wamr "${CMAKE_CURRENT_BINARY_DIR}/wamr-host")
 
-set(LEAFOS_HOST_TOOLS ON CACHE BOOL "" FORCE)
-# We link leafos_core, not its own host suites: those have their own gate and
-# fixture cwd. Registering them here would make a template gate answer leafos
-# questions from the wrong directory.
-set(LEAFOS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(LEAFOS_KIN_ENGINES_DIR "${PROJECT_ROOT}/third_party/kin-engines" CACHE PATH "" FORCE)
-add_subdirectory("${PROJECT_ROOT}/third_party/leafos"
-                 "${CMAKE_CURRENT_BINARY_DIR}/leafos-host")
-# The device's door implementation in src/creative_guest.c must own this symbol;
-# the pinned core's native test helper of the same name is renamed here.
-target_compile_definitions(leafos_core PRIVATE
-    lk_wasm_state_read_lane=leafos_native_state_read_lane)
+# The pinned gyrfalcon colour writer (quantiser + frame hash) that closes the
+# host's frame bracket natively over the core wasm's own work plane and fb.
+# Same six vendored TUs the firmware's gyrfalcon_color library compiles; no
+# leafOS C translation unit is compiled any more (the C-free cutover).
+add_library(gyrfalcon_color_host STATIC
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/src/ccanvas.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/src/rgb222.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/src/hash.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/src/csupport.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/src/xform.c"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/src/bam.c"
+)
+target_include_directories(gyrfalcon_color_host PUBLIC
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/include"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/ops/generated"
+    "${PROJECT_ROOT}/third_party/kin-engines/sepia/include"
+)
+target_compile_options(gyrfalcon_color_host PRIVATE -w)
 
-# The v8 creative GUEST (leafOS bbcde32, untagged): instantiated under WAMR,
-# drawing through DOORS into an ADOPTED core. Since E6 this is the default UI's
-# renderer (src/ui_source_as.c), so this gate proves the shipping path's
-# adoption contract — the refused-door scan, the exact 27 leafos / 3 albatross
-# import split, the abi handshake, the frame bracket and the 2/2 fixed memory
-# — against the pinned 30-import module.
+# The pure-WAMR host: the pinned leafOS CORE wasm (zero imports) and the pinned
+# creative GUEST wasm (abi 524374, 40 imports), both instantiated in WAMR with
+# the guest's `leafos` doors bridged to the core's exports and the seven host
+# helpers implemented in src/creative_guest.c. This is the default UI's path
+# (src/ui_source_as.c), so this gate proves the shipping contract — the pinned
+# bytes, the refused-door scan, the exact 34 leafos / 6 albatross import split,
+# the abi handshake, the 60/30 tick order, the closed frame bracket, the 21-
+# field state_host lane and the 2/2 fixed guest memory.
 add_executable(test_creative_guest
     "${PROJECT_ROOT}/src/creative_guest.c"
     "${PROJECT_ROOT}/src/generated/leafos_symbols.c"
@@ -1287,8 +1296,10 @@ add_executable(test_creative_guest
 target_include_directories(test_creative_guest PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/third_party/leafos/include"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/include"
+    "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/ops/generated"
 )
-target_link_libraries(test_creative_guest PRIVATE leafos_core host_wamr)
+target_link_libraries(test_creative_guest PRIVATE gyrfalcon_color_host host_wamr)
 kin_host_test(creative_guest test_creative_guest kdp)
 else()
   message(STATUS "creative guest host gate needs full vendored WAMR/leafOS trees; not registered in a filtered view")

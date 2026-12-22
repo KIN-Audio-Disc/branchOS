@@ -117,14 +117,14 @@ const uint16_t *display_service_framebuffer(void);
 
 /*
  * The panel's own frame, writable, for a UI source that rasterises its pixels
- * itself (AP510_UI_SOURCE=leafos: gyrfalcon's c_quantize_to packs leafOS's
- * frame straight into it). The caller writes a full 240x240 RGB565 frame and
- * then calls display_service_present().
+ * itself (AP510_UI_SOURCE=as: gyrfalcon's c_quantize_to packs the core wasm's
+ * work plane straight into it). The caller writes a full 240x240 RGB565 frame
+ * and then calls display_service_present().
  *
- * WHY A WRITABLE ACCESSOR AND NOT A COPY: the leafOS arena is 307,712 B and
- * this image has 15,584 B of Shared SRAM left beside it, so a second frame
- * buffer does not exist to be spent — the source writes the panel's. Present
- * is unchanged either way: the KDP tap, the mirror sink and the round mask run
+ * WHY A WRITABLE ACCESSOR AND NOT A COPY: Shared SRAM is already committed to
+ * the WAMR instances and the panel's RGB565 frame, so a second frame buffer
+ * does not exist to be spent — the source writes the panel's. Present is
+ * unchanged either way: the KDP tap, the mirror sink and the round mask run
  * exactly as they do for a frame rasterised here.
  *
  * NULL before display_service_init().

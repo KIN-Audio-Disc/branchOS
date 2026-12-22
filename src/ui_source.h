@@ -8,12 +8,15 @@
  * this seam reaches into a source's pixels, its arena or its runtime. Both
  * implementations below honour that literally:
  *
- *   src/ui_source_legacy.c  the WASM sketch runtime (the shipping default).
- *                           Creates the KDP frame, lets the sketch draw into
- *                           it or paints the fallback scene, presents.
- *   src/ui_source_leafos.c  the pinned leafOS core (AP510_UI_SOURCE=leafos).
- *                           Ticks the core and packs its frame into the panel's
- *                           own buffer through gyrfalcon's one frame writer.
+ *   src/ui_source_as.c      the pure-WAMR host (default): the pinned leafOS
+ *                           CORE wasm and the pinned creative GUEST wasm are
+ *                           both instantiated in WAMR (src/creative_guest.c);
+ *                           two core ticks per panel frame at 60 Hz, the guest
+ *                           presents at 30 Hz, gyrfalcon's own writer packs
+ *                           the panel frame. No native C leafOS core exists.
+ *   src/ui_source_legacy.c  the legacy WASM sketch runtime. Creates the KDP
+ *                           frame, lets the sketch draw into it or paints the
+ *                           fallback scene, presents.
  *
  * WHAT IS DELIBERATELY NOT HERE: no frame-number return value, no "has the
  * source anything to draw", no per-source geometry, no start/stop. Those would
