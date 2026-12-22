@@ -484,6 +484,8 @@ static int load_pack(const char *path, uint8_t *dst, uint32_t cap, uint32_t *siz
 
 /* What one record says about its audio, read out of the pack: the core's
  * audio_asset (FORMAT_V2.md §6, +30) and the AUDIO frame's parameters (§7.6).
+ * This helper stays on the pinned v2 fixture's legacy 10-byte AUDIO payload
+ * until the device reader itself moves to the pica 3.0 v3 wire.
  * `has_frame == 0` with everything else 0 is the pre-audio state. */
 typedef struct rec_audio {
     uint32_t core_asset;

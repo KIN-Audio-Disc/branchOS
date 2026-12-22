@@ -6,8 +6,13 @@ and no UI here — the blit and the panel sink are later stages. Device color
 policy has one owner, `site/docs/QUANTIZATION_AUTHORITY.md`; this read path
 does not implement a second one.
 
-The wire is pica v2, frozen in `kin-engines/pica/docs/FORMAT_V2.md`. That
-document is the authority; this one records what *this* repository does with it.
+pica 3.0's wire header is version **3**, frozen in
+`kin-engines/pica/docs/FORMAT_V2.md` (the format document). That document is the
+authority; this one records what *this* repository does with it. The host
+ingest (`tools/catalog_ingest.py`) and provisioner validate v3 packs and refuse
+v2 by name; the device reader in `src/catalog_mount.c` still pins
+`KIN_CATALOG_VERSION` 2 and the two committed fixtures are still v2 packs, so
+moving the reader and fixtures to v3 is a separate cutover.
 
 ---
 
@@ -27,7 +32,7 @@ music/**.mp3
    |  tools/catalog_ingest.py      (tags + frame-walked duration -> master rows)
    v
 master.db (picauthor schema)
-   |-- picapack.py pack            -> catalog.pica        (pica v2, the wire)
+   |-- picapack.py pack            -> catalog.pica        (pica v3, the wire)
    |-- audio_fetch.py manifest     -> catalog.assets.json (the manifest)
    v
 audio/<sha256>.<ext>               (the bytes, named by digest + codec ext)
@@ -102,7 +107,7 @@ record's `AUDIO` frame, and asks the store to resolve the id that record declare
 Why two fixtures and not one: the branches are different and both matter.
 Fixture A proves the pre-provisioning refusal (`codec NONE`, `asset 0` → refuse
 playback, `KIN_ASSET_ERR_ID_ZERO`); fixture B proves a real id resolves to
-`audio/<sha256>.mp3` (the legacy fallback key; the extension set is ADR 0007 §2). Replacing A with B would delete the refusal's only
+`audio/<sha256>.mp3` (the extension set is ADR 0007 §2's codec map). Replacing A with B would delete the refusal's only
 real-image test; keeping only A would leave resolution untested against the
 catalogue that ships.
 
@@ -142,7 +147,7 @@ worse than no golden:
 | release art (`FORMAT_V2.md` §7.5) | present, 16 entries | present, 10 entries |
 | audio: `AUDIO` frame | none (no frame at all) | one per record, all ten |
 | audio: asset ids | all `0` (pre-audio era) | **10 non-zero**, content-addressed |
-| audio bytes | none | 56.7 MB, referenced as `audio/<sha256>.mp3` (AUDIO-only fixture; AUDIO2 + ext map per ADR 0007 §2) |
+| audio bytes | none | 56.7 MB, referenced as `audio/<sha256>.mp3` (v2 fixture with the legacy 10-byte `AUDIO` frame; v3 packs use ADR 0007 §2's ext map) |
 
 The seed fixture predates the audio work: measured, it carries no `AUDIO` frame
 at all, so its records state `codec = NONE` and `audio_asset = 0` — the "refuse

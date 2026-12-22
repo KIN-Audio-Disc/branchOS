@@ -1,9 +1,11 @@
-"""Host-side tests for AUDIO2 (0x000B) frame parsing and audio/<sha256>.<ext>.
+"""Host-side tests for the single AUDIO (0x000A) frame and audio/<sha256>.<ext>.
 
-Covers the consumer-side path handling of ADR 0007 §2:
-  * the pica pack frame walk in tools/catalog_ingest.py (prefer AUDIO2, fall
-    back to AUDIO, agreement, repeated frames, malformed AUDIO2 never falls
-    back, AUDIO2-only non-MP3 records, the existing MP3 fixture still green);
+Covers the consumer-side path handling of ADR 0007 §2 under pica 3.0:
+  * the pica pack frame walk in tools/catalog_ingest.py: one 12-byte AUDIO
+    frame per record, all codecs plus NONE zeros, the retired 10-byte AUDIO
+    payload and AUDIO2 (0x000B) frame refused with no fallback, repeated and
+    malformed frames refused, asset/core agreement, and the v3 pack header
+    (v2 packs refused by name);
   * the asset key extension set and ext <-> codec agreement;
   * tools/kin_provision.py and tools/provision_emmc.py manifest key validation
     and extension-preserving copy/verify.
@@ -45,20 +47,22 @@ BITS_BY_CODEC = {
 }
 
 
-def audio_payload(codec, channels, rate, asset):
-    return struct.pack("<BBII", codec, channels, rate, asset)
-
-
-def audio2_payload(codec, channels, bits, rate, asset):
+def audio_payload(codec, channels, bits, rate, asset):
+    """The pica 3.0 AUDIO (0x000A) payload: 12 bytes, little-endian."""
     return struct.pack("<HBBII", codec, channels, bits, rate, asset)
+
+
+def retired_audio_payload(codec, channels, rate, asset, bits=0):
+    """The retired 10-byte AUDIO payload; kept only to prove it is refused."""
+    return struct.pack("<BBII", codec, channels, rate, asset)
 
 
 def frame(frame_id, payload):
     return (frame_id, payload)
 
 
-def make_pack(records):
-    """A minimal valid pica v2 pack carrying the given (id, core, frames)."""
+def make_pack(records, version=3):
+    """A minimal pica pack carrying the given (id, core, frames)."""
     rec_blob = bytearray()
     for record_id, core_asset, frames in records:
         core = bytearray(36)
@@ -70,7 +74,7 @@ def make_pack(records):
             rec_blob += struct.pack("<HH", fid, len(payload)) + payload
     header = bytearray(48)
     header[0:4] = b"PICA"
-    struct.pack_into("<HH", header, 4, 2, 48)
+    struct.pack_into("<HH", header, 4, version, 48)
     struct.pack_into("<HH", header, 8, 0, 0)  # vocab_count, role_count
     struct.pack_into("<I", header, 12, 0)  # string_count
     struct.pack_into("<I", header, 16, len(records))
@@ -86,23 +90,21 @@ def make_pack(records):
     return bytes(header) + struct.pack("<I", 0) + bytes(rec_blob)
 
 
-class Audio2PackWalkTests(unittest.TestCase):
-    def test_existing_mp3_vector_falls_back_to_audio(self):
-        pack = (ROOT / "tests" / "host" / "fixtures" / "catalog.audio.pack").read_bytes()
-        found = catalog_ingest.parse_pack_audio(pack)
-        self.assertEqual(len(found), 10)
-        for record in found:
-            self.assertIsNotNone(record.audio)
-            self.assertEqual(record.audio.codec, catalog_ingest.AUDIO_CODEC_MP3)
-            self.assertEqual(record.audio.bits_per_sample, 16)
-            self.assertEqual(record.audio.channels, 2)
-            self.assertEqual(record.audio.sample_rate, 44100)
-            self.assertNotEqual(record.core_asset, 0)
-            self.assertEqual(record.audio.asset, record.core_asset)
-
-    def test_audio2_only_vector_all_codecs(self):
-        records = []
-        expected = []
+class AudioPackFrameTests(unittest.TestCase):
+    def test_single_audio_frame_all_codecs_and_none(self):
+        records = [
+            (
+                0,
+                0,
+                [
+                    frame(
+                        catalog_ingest.FRAME_AUDIO,
+                        audio_payload(catalog_ingest.AUDIO_CODEC_NONE, 0, 0, 0, 0),
+                    )
+                ],
+            )
+        ]
+        expected = [(0, 0, 0, 0, 0)]
         for codec in range(1, 8):
             asset = 0x11000000 + codec
             bits = BITS_BY_CODEC[codec]
@@ -110,86 +112,83 @@ class Audio2PackWalkTests(unittest.TestCase):
             rate = 48000 if codec == 2 else 44100
             frames = [
                 (
-                    catalog_ingest.FRAME_AUDIO2,
-                    audio2_payload(codec, channels, bits, rate, asset),
+                    catalog_ingest.FRAME_AUDIO,
+                    audio_payload(codec, channels, bits, rate, asset),
                 )
             ]
             records.append((codec, asset, frames))
             expected.append((codec, channels, bits, rate, asset))
         found = catalog_ingest.parse_pack_audio(make_pack(records))
-        self.assertEqual(len(found), 7)
+        self.assertEqual(len(found), len(expected))
         for record, (codec, channels, bits, rate, asset) in zip(found, expected, strict=True):
             self.assertEqual(record.audio.codec, codec)
             self.assertEqual(record.audio.channels, channels)
             self.assertEqual(record.audio.bits_per_sample, bits)
             self.assertEqual(record.audio.sample_rate, rate)
             self.assertEqual(record.audio.asset, asset)
-            self.assertEqual(
-                catalog_ingest.asset_key_for(codec, "ab" * 32),
-                f"audio/{'ab' * 32}.{EXT_BY_CODEC[codec]}",
-            )
+            if codec != catalog_ingest.AUDIO_CODEC_NONE:
+                self.assertEqual(
+                    catalog_ingest.asset_key_for(codec, "ab" * 32),
+                    f"audio/{'ab' * 32}.{EXT_BY_CODEC[codec]}",
+                )
 
-    def test_prefers_audio2_when_both_agree(self):
-        asset = 0x12345678
-        payload = [
-            frame(
-                catalog_ingest.FRAME_AUDIO,
-                audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset),
-            ),
-            frame(
-                catalog_ingest.FRAME_AUDIO2,
-                audio2_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset),
-            ),
-            frame(0x0001, b"ignored"),
-        ]
-        found = catalog_ingest.parse_pack_audio(make_pack([(9, asset, payload)]))
-        self.assertEqual(found[0].audio.codec, catalog_ingest.AUDIO_CODEC_MP3)
-        self.assertEqual(found[0].audio.bits_per_sample, 16)
-        self.assertEqual(found[0].audio.channels, 2)
-        self.assertEqual(found[0].audio.sample_rate, 44100)
-
-    def test_both_frames_disagree_refused(self):
+    def test_none_frame_must_state_all_zero_metadata(self):
         asset = 0x12345678
         cases = {
-            "codec": [
+            "channels1": (audio_payload(0, 1, 0, 0, 0), 0),
+            "bits16": (audio_payload(0, 0, 16, 0, 0), 0),
+            "rate44100": (audio_payload(0, 0, 0, 44100, 0), 0),
+            "asset_nonzero": (audio_payload(0, 0, 0, 0, asset), asset),
+            "core_nonzero": (audio_payload(0, 0, 0, 0, 0), asset),
+        }
+        for name, (payload, core_asset) in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(catalog_ingest.IngestError):
+                    catalog_ingest.parse_pack_audio(
+                        make_pack([(9, core_asset, [frame(catalog_ingest.FRAME_AUDIO, payload)])])
+                    )
+
+    def test_retired_10_byte_audio_payload_refused(self):
+        asset = 0x12345678
+        payload = retired_audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset)
+        self.assertEqual(len(payload), 10)
+        with self.assertRaises(catalog_ingest.IngestError) as caught:
+            catalog_ingest.parse_pack_audio(
+                make_pack([(9, asset, [frame(catalog_ingest.FRAME_AUDIO, payload)])])
+            )
+        self.assertIn("10-byte", str(caught.exception))
+
+    def test_retired_audio2_frame_refused(self):
+        asset = 0x12345678
+        payload = audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset)
+        with self.assertRaises(catalog_ingest.IngestError) as caught:
+            catalog_ingest.parse_pack_audio(make_pack([(9, asset, [frame(0x000B, payload)])]))
+        self.assertIn("AUDIO2", str(caught.exception))
+
+    def test_no_prefer_or_fallback_with_retired_frames(self):
+        asset = 0x12345678
+        good = frame(
+            catalog_ingest.FRAME_AUDIO,
+            audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset),
+        )
+        retired_10 = frame(
+            catalog_ingest.FRAME_AUDIO,
+            retired_audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset),
+        )
+        retired_000b = frame(
+            0x000B,
+            audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset),
+        )
+        cases = {
+            "new_and_old_10": [good, retired_10],
+            "new_and_000b": [good, retired_000b],
+            "old_10_and_000b": [retired_10, retired_000b],
+            "malformed_new_and_old_10": [
                 frame(
                     catalog_ingest.FRAME_AUDIO,
-                    audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset),
+                    audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 8, 44100, asset),
                 ),
-                frame(
-                    catalog_ingest.FRAME_AUDIO2,
-                    audio2_payload(catalog_ingest.AUDIO_CODEC_WAV, 2, 16, 44100, asset),
-                ),
-            ],
-            "channels": [
-                frame(
-                    catalog_ingest.FRAME_AUDIO,
-                    audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset),
-                ),
-                frame(
-                    catalog_ingest.FRAME_AUDIO2,
-                    audio2_payload(catalog_ingest.AUDIO_CODEC_MP3, 1, 16, 44100, asset),
-                ),
-            ],
-            "rate": [
-                frame(
-                    catalog_ingest.FRAME_AUDIO,
-                    audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset),
-                ),
-                frame(
-                    catalog_ingest.FRAME_AUDIO2,
-                    audio2_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 48000, asset),
-                ),
-            ],
-            "legacy_none": [
-                frame(
-                    catalog_ingest.FRAME_AUDIO,
-                    audio_payload(catalog_ingest.AUDIO_CODEC_NONE, 0, 0, asset),
-                ),
-                frame(
-                    catalog_ingest.FRAME_AUDIO2,
-                    audio2_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset),
-                ),
+                retired_10,
             ],
         }
         for name, frames in cases.items():
@@ -197,89 +196,60 @@ class Audio2PackWalkTests(unittest.TestCase):
                 with self.assertRaises(catalog_ingest.IngestError):
                     catalog_ingest.parse_pack_audio(make_pack([(9, asset, frames)]))
 
-    def test_repeated_audio2_and_audio_refused(self):
+    def test_repeated_audio_frame_refused(self):
         asset = 0x12345678
-        p2 = audio2_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset)
-        with self.assertRaises(catalog_ingest.IngestError):
-            catalog_ingest.parse_pack_audio(
-                make_pack(
-                    [
-                        (
-                            9,
-                            asset,
-                            [
-                                frame(catalog_ingest.FRAME_AUDIO2, p2),
-                                frame(catalog_ingest.FRAME_AUDIO2, p2),
-                            ],
-                        )
-                    ]
-                )
-            )
-        p1 = audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset)
-        with self.assertRaises(catalog_ingest.IngestError):
-            catalog_ingest.parse_pack_audio(
-                make_pack(
-                    [
-                        (
-                            9,
-                            asset,
-                            [
-                                frame(catalog_ingest.FRAME_AUDIO, p1),
-                                frame(catalog_ingest.FRAME_AUDIO, p1),
-                            ],
-                        )
-                    ]
-                )
-            )
+        payload = audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset)
+        # Same payload twice, and two valid frames that disagree: both refused.
+        twice = [
+            frame(catalog_ingest.FRAME_AUDIO, payload),
+            frame(catalog_ingest.FRAME_AUDIO, payload),
+        ]
+        for frames in (
+            twice,
+            [
+                frame(catalog_ingest.FRAME_AUDIO, payload),
+                frame(
+                    catalog_ingest.FRAME_AUDIO,
+                    audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 1, 16, 44100, asset),
+                ),
+            ],
+        ):
+            with self.assertRaises(catalog_ingest.IngestError):
+                catalog_ingest.parse_pack_audio(make_pack([(9, asset, frames)]))
 
-    def test_malformed_audio2_never_falls_back(self):
+    def test_malformed_audio_fields_refused(self):
         asset = 0x12345678
-        good_audio = frame(
-            catalog_ingest.FRAME_AUDIO,
-            audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 44100, asset),
-        )
         bad_payloads = {
-            "short": struct.pack("<HBBII", 1, 2, 16, 44100, asset)[:-1],
-            "long": audio2_payload(1, 2, 16, 44100, asset) + b"\x00",
-            "codec0": audio2_payload(0, 2, 16, 44100, asset),
-            "codec8": audio2_payload(8, 2, 16, 44100, asset),
-            "channels0": audio2_payload(1, 0, 16, 44100, asset),
-            "channels3": audio2_payload(1, 3, 16, 44100, asset),
-            "mp3_bits8": audio2_payload(1, 2, 8, 44100, asset),
-            "wav_bits12": audio2_payload(2, 2, 12, 44100, asset),
-            "flac_bits32": audio2_payload(3, 2, 32, 44100, asset),
-            "rate0": audio2_payload(1, 2, 16, 0, asset),
-            "asset0": audio2_payload(1, 2, 16, 44100, 0),
-            "asset_mismatch": audio2_payload(1, 2, 16, 44100, asset + 1),
+            "short": audio_payload(1, 2, 16, 44100, asset)[:-1],
+            "long": audio_payload(1, 2, 16, 44100, asset) + b"\x00",
+            "codec8": audio_payload(8, 2, 16, 44100, asset),
+            "codec65535": audio_payload(65535, 2, 16, 44100, asset),
+            "channels0": audio_payload(1, 0, 16, 44100, asset),
+            "channels3": audio_payload(1, 3, 16, 44100, asset),
+            "mp3_bits8": audio_payload(1, 2, 8, 44100, asset),
+            "wav_bits12": audio_payload(2, 2, 12, 44100, asset),
+            "flac_bits32": audio_payload(3, 2, 32, 44100, asset),
+            "aac_bits24": audio_payload(4, 2, 24, 44100, asset),
+            "opus_bits8": audio_payload(5, 2, 8, 44100, asset),
+            "vorbis_bits24": audio_payload(6, 2, 24, 44100, asset),
+            "alac_bits8": audio_payload(7, 2, 8, 44100, asset),
+            "rate0": audio_payload(1, 2, 16, 0, asset),
+            "asset0": audio_payload(1, 2, 16, 44100, 0),
+            "asset_mismatch": audio_payload(1, 2, 16, 44100, asset + 1),
         }
         for name, payload in bad_payloads.items():
             with self.subTest(name=name):
-                # A valid legacy AUDIO frame is present: the malformed AUDIO2
-                # must still refuse rather than fall back to it.
-                frames = [good_audio, frame(catalog_ingest.FRAME_AUDIO2, payload)]
+                frames = [frame(catalog_ingest.FRAME_AUDIO, payload)]
                 with self.assertRaises(catalog_ingest.IngestError):
                     catalog_ingest.parse_pack_audio(make_pack([(9, asset, frames)]))
-                # And alone it is refused too.
-                with self.assertRaises(catalog_ingest.IngestError):
-                    catalog_ingest.parse_pack_audio(
-                        make_pack(
-                            [
-                                (
-                                    9,
-                                    asset,
-                                    [frame(catalog_ingest.FRAME_AUDIO2, payload)],
-                                )
-                            ]
-                        )
-                    )
 
     def test_unknown_frames_are_skipped_by_size(self):
         asset = 0x12345678
         frames = [
             frame(0x0007, b"tags"),
             frame(
-                catalog_ingest.FRAME_AUDIO2,
-                audio2_payload(catalog_ingest.AUDIO_CODEC_FLAC, 2, 24, 96000, asset),
+                catalog_ingest.FRAME_AUDIO,
+                audio_payload(catalog_ingest.AUDIO_CODEC_FLAC, 2, 24, 96000, asset),
             ),
             frame(0x0008, b"user"),
         ]
@@ -290,6 +260,49 @@ class Audio2PackWalkTests(unittest.TestCase):
     def test_record_without_audio_frames_reports_none(self):
         found = catalog_ingest.parse_pack_audio(make_pack([(1, 0, [])]))
         self.assertIsNone(found[0].audio)
+
+    def test_v2_pack_header_refused_by_name(self):
+        asset = 0x12345678
+        frames = [
+            frame(
+                catalog_ingest.FRAME_AUDIO,
+                audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset),
+            )
+        ]
+        pack = make_pack([(9, asset, frames)], version=2)
+        with self.assertRaises(catalog_ingest.IngestError) as caught:
+            catalog_ingest.parse_pack_audio(pack)
+        message = str(caught.exception)
+        self.assertIn("v2", message)
+        self.assertIn("version 2", message)
+
+    def test_bad_magic_version_and_header_size_refused(self):
+        asset = 0x12345678
+        frames = [
+            frame(
+                catalog_ingest.FRAME_AUDIO,
+                audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset),
+            )
+        ]
+        good = make_pack([(9, asset, frames)])
+        cases = {
+            "magic": b"XICA" + good[4:],
+            "version4": good[:4] + struct.pack("<H", 4) + good[6:],
+            "header40": good[:6] + struct.pack("<H", 40) + good[8:],
+        }
+        for name, pack in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(catalog_ingest.IngestError):
+                    catalog_ingest.parse_pack_audio(pack)
+
+    def test_pinned_audio_fixture_is_v2_and_refused(self):
+        # The committed catalog.audio.pack fixture is pica's v2 pack with the
+        # retired 10-byte AUDIO payload; the host walk refuses it by name.
+        pack = (ROOT / "tests" / "host" / "fixtures" / "catalog.audio.pack").read_bytes()
+        self.assertEqual(struct.unpack_from("<H", pack, 4)[0], 2)
+        with self.assertRaises(catalog_ingest.IngestError) as caught:
+            catalog_ingest.parse_pack_audio(pack)
+        self.assertIn("v2", str(caught.exception))
 
 
 class AssetKeyTests(unittest.TestCase):
@@ -341,8 +354,8 @@ class AssetKeyTests(unittest.TestCase):
                     asset_id,
                     [
                         frame(
-                            catalog_ingest.FRAME_AUDIO2,
-                            audio2_payload(1, 2, 16, 44100, asset_id),
+                            catalog_ingest.FRAME_AUDIO,
+                            audio_payload(1, 2, 16, 44100, asset_id),
                         )
                     ],
                 )
@@ -398,7 +411,7 @@ class AssetKeyTests(unittest.TestCase):
             with self.assertRaises(catalog_ingest.IngestError):
                 catalog_ingest._check_manifest(manifest, [mp3_track])
 
-        # Non-MP3 track: AUDIO2-only pack record and the matching .wav key.
+        # Non-MP3 track: single AUDIO frame and the matching .wav key.
         wav_track = catalog_ingest.Track(
             source=pathlib.Path("a.wav"),
             staged=pathlib.Path("stage.wav"),
@@ -420,8 +433,8 @@ class AssetKeyTests(unittest.TestCase):
                     asset_id,
                     [
                         frame(
-                            catalog_ingest.FRAME_AUDIO2,
-                            audio2_payload(2, 1, 24, 48000, asset_id),
+                            catalog_ingest.FRAME_AUDIO,
+                            audio_payload(2, 1, 24, 48000, asset_id),
                         )
                     ],
                 )
@@ -528,6 +541,29 @@ class ProvisionKeyTests(unittest.TestCase):
         manifest = self._manifest([legacy])
         assets = kin_provision.load_manifest(manifest)
         self.assertEqual(assets[0].key, f"audio/{digest}.mp3")
+
+    def test_read_pack_accepts_v3_and_refuses_v2(self):
+        asset = 0x12345678
+        records = [
+            (
+                1,
+                asset,
+                [
+                    frame(
+                        catalog_ingest.FRAME_AUDIO,
+                        audio_payload(catalog_ingest.AUDIO_CODEC_MP3, 2, 16, 44100, asset),
+                    )
+                ],
+            )
+        ]
+        v3 = self.root / "v3.pack"
+        v3.write_bytes(make_pack(records, version=3))
+        self.assertEqual(kin_provision.read_pack(v3, None), v3.read_bytes())
+        v2 = self.root / "v2.pack"
+        v2.write_bytes(make_pack(records, version=2))
+        with self.assertRaises(kin_provision.ProvisionError) as caught:
+            kin_provision.read_pack(v2, None)
+        self.assertIn("v2", str(caught.exception))
 
     def test_collect_write_and_verify_use_manifest_extension(self):
         entry = self._entry(2, "wav", b"wav-payload-bytes")

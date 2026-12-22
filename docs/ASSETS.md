@@ -9,7 +9,7 @@ timings, streaming latency and endurance are in §6, unmeasured.
 ## 1. The problem, in one line
 
 The pack carries an id and nothing else. `audio_asset` in a record's fixed core —
-and again in its `AUDIO` / `AUDIO2` frame — is a `u32`, and pica's rule for it is a content
+and again in its `AUDIO` frame — is a `u32`, and pica's rule for it is a content
 address, not a row number:
 
 ```
@@ -68,20 +68,43 @@ data (docs/CATALOG.md §1):
 | Fixture | What it is | What it proves here |
 |---|---|---|
 | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, sha `1224dbc8…`) | frozen 16-release golden, no `AUDIO` frame at all | `audio_asset == 0` in all 165 records: the "no audio" / nothing-provisioned branch, answered with `KIN_ASSET_ERR_ID_ZERO` |
-| `tests/host/fixtures/catalog.audio.pack` (676,888 B, sha `6d614fa0…`) | verbatim copy of pica's pre-AUDIO2 pack (`AUDIO` frame only) | ten **non-zero** ids that resolve to `audio/<sha256>.mp3` by the legacy fallback: the catalogue that actually ships |
+| `tests/host/fixtures/catalog.audio.pack` (676,888 B, sha `6d614fa0…`) | verbatim copy of pica's pinned v2 pack (legacy 10-byte `AUDIO` frame) | ten **non-zero** ids that resolve to `audio/<sha256>.mp3`: the frozen catalogue fixture, still mounted by the C reader tests |
 
-### AUDIO and AUDIO2 frames
+### The AUDIO frame (pica 3.0, wire v3)
 
-A record's decoder parameters come from pica's registered frames (ADR 0007 §2):
-`AUDIO` (`0x000A`, 10 payload bytes) stays frozen at codec 0/1 for MP3, and
-`AUDIO2` (`0x000B`, 12 payload bytes) adds `bits_per_sample` and the codec enum
-1..7 (MP3, WAV, FLAC, AAC, Opus, Vorbis, ALAC). New readers prefer `AUDIO2` and
-fall back to `AUDIO`; both present must agree on codec 1/MP3 and the shared
-fields (channels, rate, asset), a repeated frame is refused, and a malformed
-`AUDIO2` is never hidden by falling back. Non-MP3 records carry only `AUDIO2`;
-an old reader skips the unknown frame by size and refuses playback safely. The
-pica/catalog amplifier schema landed with the minor wire amendment (2.1.0); this
-repository's `catalog_ingest.py` frame walk and tests understand both frames.
+pica 3.0's pack header carries wire version **3**; v2 packs are refused by name.
+A record's decoder parameters come from exactly one `AUDIO` frame (`0x000A`)
+with a 12-byte little-endian payload (ADR 0007 §2):
+
+| Offset | Size | Field | Rule |
+|---:|---:|---|---|
+| 0 | 2 | `codec` u16 | 0 = NONE; 1 MP3, 2 WAV PCM, 3 FLAC, 4 AAC, 5 Opus, 6 Vorbis, 7 ALAC |
+| 2 | 1 | `channels` u8 | 0 for NONE; 1..2 for codecs 1..7 |
+| 3 | 1 | `bits_per_sample` u8 | 0 for NONE; legal bits per codec (table below) |
+| 4 | 4 | `sample_rate` u32 | 0 for NONE; > 0 for codecs 1..7 |
+| 8 | 4 | `asset` u32 | 0 for NONE; != 0 and == core `audio_asset` for codecs 1..7 |
+
+| Codec | Value | `bits_per_sample` | Key extension |
+|---|---:|---|---|
+| NONE | 0 | 0 (all metadata zero) | — |
+| MP3 | 1 | 16 | `.mp3` |
+| WAV PCM | 2 | 8 / 16 / 24 / 32 | `.wav` |
+| FLAC | 3 | 8 / 16 / 24 | `.flac` |
+| AAC | 4 | 16 | `.aac` |
+| Opus | 5 | 16 | `.opus` |
+| Vorbis | 6 | 16 | `.ogg` |
+| ALAC | 7 | 16 / 24 / 32 | `.m4a` |
+
+The frame is non-repeatable: a second `AUDIO` frame in one record is refused.
+Malformed or self-inconsistent fields — codec outside 0..7, a bit depth illegal
+for the codec, zero rate or asset on codecs 1..7, NONE with non-zero metadata,
+an asset not equal to the core `audio_asset` — are refused. The retired `0x000B`
+frame and the old 10-byte `AUDIO` payload are refused by name; there is no
+fallback or preference order. `tools/catalog_ingest.py`'s frame walk and tests
+enforce all of this before an image is published. The committed
+`catalog.audio.pack` fixture is still pica's v2 pack with the legacy 10-byte
+frame, so the host walk refuses it; the C reader tests keep mounting it until
+the device reader moves to wire v3.
 
 ## 3. `/audio.index` — the device-side manifest
 
@@ -174,7 +197,7 @@ input:
 
 | Refusal | Where |
 |---|---|
-| the pack is not a pica v2 pack | `tools/kin_provision.py:225` |
+| the pack is not a pica v3 pack (v2 is refused by name) | `tools/kin_provision.py:read_pack` |
 | the pack's header CRC fails, or its `total_size` is not the file's size | `:237` |
 | an id is not the first four bytes of its own sha256 | `:162` |
 | an id is 0 | `:166` |
@@ -310,7 +333,7 @@ tools** — it writes no second packer and no second manifest:
 The manifest is **generated, not invented**: `audio_fetch.py:549` derives it from
 the master (the writer is at `:629-634`), and the pack comes from the same master
 through `picapack.py:870 load_master_any`. One master, two consumers, so a
-record's `AUDIO`/`AUDIO2` frame id and the manifest's asset id cannot disagree — both are
+record's `AUDIO` frame asset id and the manifest's asset id cannot disagree — both are
 `int(sha256[0:8], 16)` (`picauthor.content_asset_id`, pica `docs/AUDIO.md` §4).
 
 What it refuses, by name, leaving `--out` exactly as it found it (everything is
@@ -455,7 +478,7 @@ medium or the USB link.
 | **Throughput**, i.e. how much of 44.1 kHz stereo 128 kbps (16 KiB/s) a page-at-a-time read actually sustains | nothing in this tree measures bytes per second on the device | a HIL run: `kin_asset_read` in a loop with timestamps |
 | **Endurance** — how a provisioned card ages | a RAM fake never wears out, and the module exposes no erase or health data | vendor datasheet plus a long-running device; not measurable here |
 | **A tuned image size** — whether 64 MiB is right for the card actually fitted | `nsx-emmc` v0.0.1 does not parse the card's CSD, so capacity is a build knob (docs/BOOT.md §3), and `usb_medium_geometry().measured_blocks` is 0 on this board by design rather than by accident | the module reporting `block_count` (then the derivation already takes the smaller of the two), and re-provisioning at the reported size |
-| **That the committed test pack carries asset ids** | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, 165 records) predates the `AUDIO` frame: measured, it carries **no** `AUDIO` frame at all, and `audio_asset == 0` in all 165 (core offset 30, pica format v2 §6) | **settled — no hardware needed.** `tests/host/fixtures/catalog.audio.pack` is a verbatim copy of pica's current pack (676,888 B, sha `6d614fa0…`), and its ten records declare exactly the ten manifest ids: `tests/host/test_catalog_mount.c:510` walks every record, `tests/host/test_asset_store.c:865` resolves one of them to bytes |
+| **That the committed test pack carries asset ids** | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, 165 records) predates the `AUDIO` frame: measured, it carries **no** `AUDIO` frame at all, and `audio_asset == 0` in all 165 (core offset 30, pica format v2 §6) | **settled — no hardware needed.** `tests/host/fixtures/catalog.audio.pack` is a verbatim copy of pica's pinned v2 pack (676,888 B, sha `6d614fa0…`), and its ten records declare exactly the ten manifest ids: `tests/host/test_catalog_mount.c:510` walks every record, `tests/host/test_asset_store.c:865` resolves one of them to bytes |
 
 Until the rest are answered the correct reading is: **the id rule, the manifest
 format, the refusal paths, the streaming read and the provisioning pass are

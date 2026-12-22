@@ -326,7 +326,7 @@ def parse_args(argv):
         default=DEFAULT_IMAGE,
         help=f"where to build the littlefs image (default: {DEFAULT_IMAGE})",
     )
-    parser.add_argument("--pack", type=pathlib.Path, default=DEFAULT_PACK, help="pica v2 pack")
+    parser.add_argument("--pack", type=pathlib.Path, default=DEFAULT_PACK, help="pica v3 pack")
     parser.add_argument(
         "--manifest", type=pathlib.Path, default=DEFAULT_MANIFEST, help="assets manifest"
     )

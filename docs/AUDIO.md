@@ -298,11 +298,18 @@ The gap recorded here has since been closed by the RTIC one-image integrations:
 → `kin_asset_lookup` → bounded dr_mp3 decode → the codec vtable → I2S0 DMA,
 one bounded decode per native IRQ 92 hand-off.
 
-The catalog's audio declaration is pica's `AUDIO` (`0x000A`, frozen MP3) with
-the additive `AUDIO2` (`0x000B`) frame of ADR 0007 §2 carrying codec (1..7),
-channels, `bits_per_sample`, bare-Hz `sample_rate` and asset id. Asset bytes
-live at `audio/<sha256>.<ext>` with ext mapped per codec
-(mp3→`mp3`, wav→`wav`, flac→`flac`, aac→`aac`, opus→`opus`, vorbis→`ogg`,
+The catalog's audio declaration is pica 3.0's single `AUDIO` (`0x000A`) frame
+on a wire header version 3: a 12-byte payload of `codec` u16 LE (0 NONE,
+1 MP3, 2 WAV PCM, 3 FLAC, 4 AAC, 5 Opus, 6 Vorbis, 7 ALAC), `channels` u8,
+`bits_per_sample` u8, bare-Hz `sample_rate` u32 LE and `asset` u32 LE
+(ADR 0007 §2). Codec NONE states all zeros; codecs 1..7 carry 1–2 channels, a
+codec-legal bit depth (MP3 16; WAV 8/16/24/32; FLAC 8/16/24; AAC/Opus/Vorbis 16;
+ALAC 16/24/32), a non-zero rate and a non-zero asset equal to the record's core
+`audio_asset`. The frame is non-repeatable; a repeated or malformed frame, a
+self-inconsistent payload, the retired `0x000B` frame and the old 10-byte
+`AUDIO` payload are refused (no fallback), and `tools/catalog_ingest.py` refuses
+v2 packs by name. Asset bytes live at `audio/<sha256>.<ext>` with ext mapped per
+codec (mp3→`mp3`, wav→`wav`, flac→`flac`, aac→`aac`, opus→`opus`, vorbis→`ogg`,
 alac→`m4a`); `audio_player_load()` accepts that extension set against
 `KIN_ASSET_PATH_MAX` 76, and the asset store probes the set because the frozen
 `/audio.index` entry has no extension. Decode is still dr_mp3 in this stage —

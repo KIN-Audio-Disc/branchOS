@@ -38,7 +38,7 @@ Refusals, never repairs
 -----------------------
 Each of these stops the run with a named reason and a nonzero exit:
 
-  * the pack is not a pica v2 pack, its header CRC fails, or its declared
+  * the pack is not a pica v3 pack, its header CRC fails, or its declared
     ``total_size`` is not the file's size;
   * the manifest is not the documented JSON, or an entry's ``id`` is not the
     first four bytes of its own ``sha256``, or ``id == 0``, or two entries share
@@ -70,15 +70,15 @@ from dataclasses import dataclass
 # ---- the two wire formats this tool must agree with ----
 #
 # The manifest layout is pinned in src/asset_store.h (magic, version, entry
-# size, crc over the entries). The pack header is pica's
-# docs/FORMAT_V2.md §2 (48 bytes, magic "PICA", version 2).
+# size, crc over the entries). The pack header is pica 3.0's wire
+# (48 bytes, magic "PICA", version 3; v2 packs are refused).
 INDEX_MAGIC = b"KAUD"
 INDEX_VERSION = 1
 INDEX_HEADER_SIZE = 16
 INDEX_ENTRY_SIZE = 40
 INDEX_MAX_ENTRIES = 512
 PACK_MAGIC = b"PICA"
-PACK_VERSION = 2
+PACK_VERSION = 3
 PACK_HEADER_SIZE = 48
 SHA256_BYTES = 32
 
@@ -250,7 +250,7 @@ def build_index(assets: list[Asset]) -> bytes:
 
 
 def read_pack(path: pathlib.Path, expect_bytes: int | None) -> bytes:
-    """Read the pack and refuse anything that is not a pica v2 image.
+    """Read the pack and refuse anything that is not a pica v3 image.
 
     The header CRC is checked because a pack with a corrupt header is a pack the
     device refuses at ``kin_catalog_mount`` — better to find that here, where the
@@ -265,7 +265,7 @@ def read_pack(path: pathlib.Path, expect_bytes: int | None) -> bytes:
         refuse(f"pack does not start with {PACK_MAGIC!r}: {path}")
     version, header_size = struct.unpack_from("<HH", data, 4)
     if version != PACK_VERSION:
-        refuse(f"pack is pica v{version}; this firmware reads v{PACK_VERSION} only")
+        refuse(f"pack is pica v{version}; this tool reads v{PACK_VERSION} only")
     if header_size != PACK_HEADER_SIZE:
         refuse(f"pack header_size is {header_size}; expected {PACK_HEADER_SIZE}")
     (total_size,) = struct.unpack_from("<I", data, 36)
@@ -824,7 +824,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         description="Provision the pica pack, the audio manifest and the audio assets.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--pack", required=True, type=pathlib.Path, help="pica v2 pack")
+    parser.add_argument("--pack", required=True, type=pathlib.Path, help="pica v3 pack")
     parser.add_argument(
         "--manifest", required=True, type=pathlib.Path, help="assets manifest (catalog.assets.json)"
     )

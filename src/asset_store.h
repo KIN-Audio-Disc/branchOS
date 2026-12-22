@@ -1,7 +1,7 @@
 /* asset_store.h — resolve a 32-bit audio asset id to bytes on the eMMC.
  *
  * The pack carries an id and nothing else. `audio_asset` in a record's fixed
- * core (and again in its AUDIO / AUDIO2 frame) is a `u32`, and pica's rule
+ * core (and again in its single 12-byte AUDIO frame) is a `u32`, and pica's rule
  * for that number is a content address: the first four bytes of the audio's
  * sha256, big-endian, with 0 reserved for "no audio"
  * (kin-engines/pica/docs/AUDIO.md §4). The bytes live at
