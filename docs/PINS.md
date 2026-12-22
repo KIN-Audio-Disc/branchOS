@@ -16,7 +16,7 @@ file. The prose around them is hand-written and stays.
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.40.1`, commit `1e5a97f58f4d40ac027d235bebd25696bebf2d2f` | 303 | `579893628d6e37f68ed9fce3a4ed279d482fa3ff60ad9c244d89f380d4460eaf` |
-| `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `b67e1b858687e09cc37587de94b2c92ce4e6b12f` | 172 | `7f4249e7e70a16cd58f8fe51759195896437a54f0db4ea492b69e926f2b1515a` |
+| `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e` | 172 | `a5c4f503f21af941fabac2e8ab6ed6d03d6c9731d293c2b555815840892fcfa9` |
 | `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `9c2b5663892bf67b1cac1d093fc8ec2c63ac1435` | 390 | `d18658c94c72c6b928a2dc531c05da3f299cc26ae624db79ac52ddc95c26c8de` |
 | `third_party/kin-motion/` | `https://github.com/KIN-Audio-Disc/kin-motion.git` | untagged commit `e40812db6f265e3796aec06b6061c92cd14fb0c8` | 52 | `a4d54dfde7391179e74ddde0eae8a207cb7f515beb28adea53d34d0cb663daa4` |
 | `third_party/kin-wireless/` | `https://github.com/KIN-Audio-Disc/kin-wireless.git` | untagged commit `62efc91e25ae5960a73245ea1ffdc9da2bd35266` | 71 | `66bc60c66651fa76a1fc56f1ca43af016c541cc2ed5e3dcdd4648aa8349f66fc` |
@@ -25,7 +25,7 @@ file. The prose around them is hand-written and stays.
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 38,642,552 bytes (36.85 MiB) — leafos 4,956,558, kin-graphics 2,462,159, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
+Tracked size: 38,666,875 bytes (36.88 MiB) — leafos 4,956,558, kin-graphics 2,486,482, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
 RTIC foundation: `rust/rtic/Cargo.lock` sha256 `d53697a0ace039be66b7c695d864dcc5891b3388fc131b666994e97c6928fadd` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
@@ -64,7 +64,7 @@ names that retired monorepo URL: it is frozen historical vendored bytes, and
 changing it would mean re-vendoring leafOS and regenerating its manifest, so it
 is deliberately left untouched. That gitlink is leafOS's own local pin; this
 template deliberately vendors the five public family pins instead, headed by
-<!-- PIN:kin-graphics.commit -->`b67e1b858687e09cc37587de94b2c92ce4e6b12f`<!-- /PIN -->
+<!-- PIN:kin-graphics.commit -->`7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e`<!-- /PIN -->
 for the KDP/gyrfalcon authority. `leafos` also records
 `external/references/p5js` at
 `da6bd6157c98b8b110f1000b9e119948cf81ca35`. Neither gitlink is materialised

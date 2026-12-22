@@ -3,7 +3,7 @@
  *
  * Provenance: the wire op surface below is derived from the vendored
  * kin-graphics tree third_party/kin-graphics/, pinned commit
- * b67e1b858687e09cc37587de94b2c92ce4e6b12f (third_party/PINS.json), and from nothing
+ * 7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e (third_party/PINS.json), and from nothing
  * else. The two pinned inputs are
  *
  *   kdp/ops/ops.json
@@ -22,7 +22,7 @@
  *
  *     python3 tools/check_generated.py
  *
- * Pin: b67e1b858687 - 35 wire ops.
+ * Pin: 7d3f2cb3d47c - 35 wire ops.
  *
  * The pinned table spells its opcodes GFX_OP_*; this repository spells them
  * KDP_OP_*. That is a rename of the pin's own names (KDP_OP_CD_DISC is
@@ -332,14 +332,29 @@ typedef enum {
 #define KDP_RECORD_STATE_CORE_ID_NAV_HIT_ACTION 23U
 #define KDP_OP_STATE_CORE_FIELD_COUNT 23U
 
-/* state_host (0xCB) - 6 field(s) */
+/* state_host (0xCB) - 21 field(s) */
 #define KDP_RECORD_STATE_HOST_ID_FG 64U
 #define KDP_RECORD_STATE_HOST_ID_BG 65U
 #define KDP_RECORD_STATE_HOST_ID_ACCENT 66U
 #define KDP_RECORD_STATE_HOST_ID_LAYERS 67U
 #define KDP_RECORD_STATE_HOST_ID_LABEL 68U
 #define KDP_RECORD_STATE_HOST_ID_COVER 69U
-#define KDP_OP_STATE_HOST_FIELD_COUNT 6U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_STATUS 70U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_RELEASE_ID 71U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_TRACK_NO 72U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_POS_MS 73U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_DUR_MS 74U
+#define KDP_RECORD_STATE_HOST_ID_QUEUE_INDEX 75U
+#define KDP_RECORD_STATE_HOST_ID_QUEUE_COUNT 76U
+#define KDP_RECORD_STATE_HOST_ID_QUEUE_REPEAT 77U
+#define KDP_RECORD_STATE_HOST_ID_QUEUE_CONTEXT 78U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_REFUSAL 79U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_AUDIO_ASSET 80U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_CODEC 81U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_BITS 82U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_CHANNELS 83U
+#define KDP_RECORD_STATE_HOST_ID_MEDIA_RATE 84U
+#define KDP_OP_STATE_HOST_FIELD_COUNT 21U
 
 /* motion_state (0xCF) - 18 field(s) */
 #define KDP_RECORD_MOTION_STATE_ID_MOTION_SLOT 32U
@@ -732,6 +747,21 @@ static const kdp_record_field kdp_record_state_host_fields[] = {
     {67U, 4U, "layers"},
     {68U, 0U, "label"},
     {69U, 4U, "cover"},
+    {70U, 1U, "media_status"},
+    {71U, 4U, "media_release_id"},
+    {72U, 2U, "media_track_no"},
+    {73U, 4U, "media_pos_ms"},
+    {74U, 4U, "media_dur_ms"},
+    {75U, 2U, "queue_index"},
+    {76U, 2U, "queue_count"},
+    {77U, 1U, "queue_repeat"},
+    {78U, 1U, "queue_context"},
+    {79U, 1U, "media_refusal"},
+    {80U, 4U, "media_audio_asset"},
+    {81U, 1U, "media_codec"},
+    {82U, 1U, "media_bits"},
+    {83U, 1U, "media_channels"},
+    {84U, 4U, "media_rate"},
 };
 
 #define KDP_RECORD_STATE_HOST_COUNT \
