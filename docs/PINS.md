@@ -17,7 +17,7 @@ file. The prose around them is hand-written and stays.
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.40.1`, commit `1e5a97f58f4d40ac027d235bebd25696bebf2d2f` | 303 | `579893628d6e37f68ed9fce3a4ed279d482fa3ff60ad9c244d89f380d4460eaf` |
 | `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `b67e1b858687e09cc37587de94b2c92ce4e6b12f` | 172 | `7f4249e7e70a16cd58f8fe51759195896437a54f0db4ea492b69e926f2b1515a` |
-| `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `e586ec3af219ff30906ab9d2f813a8590b95f4f3` | 337 | `521a7750289d5a4be42ac13e213d44d77a82519081efc5ece29c6862f4057283` |
+| `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `9c2b5663892bf67b1cac1d093fc8ec2c63ac1435` | 390 | `d18658c94c72c6b928a2dc531c05da3f299cc26ae624db79ac52ddc95c26c8de` |
 | `third_party/kin-motion/` | `https://github.com/KIN-Audio-Disc/kin-motion.git` | untagged commit `e40812db6f265e3796aec06b6061c92cd14fb0c8` | 52 | `a4d54dfde7391179e74ddde0eae8a207cb7f515beb28adea53d34d0cb663daa4` |
 | `third_party/kin-wireless/` | `https://github.com/KIN-Audio-Disc/kin-wireless.git` | untagged commit `62efc91e25ae5960a73245ea1ffdc9da2bd35266` | 71 | `66bc60c66651fa76a1fc56f1ca43af016c541cc2ed5e3dcdd4648aa8349f66fc` |
 | `third_party/kin-system/` | `https://github.com/KIN-Audio-Disc/kin-system.git` | untagged commit `64f39f5c1d794c04772029e3ab39258a1e3fcb12` | 14 | `91a67b94de2925f5d1ce95bcc70dd8631269fd7379cb327f25ecfe0154591805` |
@@ -25,7 +25,7 @@ file. The prose around them is hand-written and stays.
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 38,152,488 bytes (36.39 MiB) — leafos 4,956,558, kin-graphics 2,462,159, kin-audio 9,472,213, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
+Tracked size: 38,642,552 bytes (36.85 MiB) — leafos 4,956,558, kin-graphics 2,462,159, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
 RTIC foundation: `rust/rtic/Cargo.lock` sha256 `31f95336b947b6f9457daae47f52d6148e2f4605d790d9fe9da05c648aaba5b4` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
