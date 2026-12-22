@@ -6,13 +6,14 @@ and no UI here — the blit and the panel sink are later stages. Device color
 policy has one owner, `site/docs/QUANTIZATION_AUTHORITY.md`; this read path
 does not implement a second one.
 
-pica 3.0's wire header is version **3**, frozen in
-`kin-engines/pica/docs/FORMAT_V2.md` (the format document). That document is the
-authority; this one records what *this* repository does with it. The host
-ingest (`tools/catalog_ingest.py`) and provisioner validate v3 packs and refuse
-v2 by name; the device reader in `src/catalog_mount.c` still pins
-`KIN_CATALOG_VERSION` 2 and the two committed fixtures are still v2 packs, so
-moving the reader and fixtures to v3 is a separate cutover.
+pica 3.0.0's wire header is version **3**, frozen in pica's `docs/CATALOG.md`
+(the format document; §7.6, §11.1). That document is the authority; this one
+records what *this* repository does with it. The host ingest
+(`tools/catalog_ingest.py`), the provisioner, and the device reader
+(`src/catalog_mount.c`, `KIN_CATALOG_VERSION` 3) validate v3 packs and refuse
+v2 packs by name (`KIN_CATALOG_ERR_VERSION` on the device). The wire carries one
+non-repeatable 12-byte `AUDIO` frame (`0x000A`); the retired 10-byte `AUDIO`
+payload and the withdrawn `AUDIO2` (`0x000B`) id do not exist.
 
 ---
 
@@ -57,80 +58,80 @@ real images, both committed DATA (like `tests/vectors/kdp_v8_core.hex`) and both
 host fixtures only. Neither is a live catalogue: a device reads `/catalog.pica`
 out of its own partition, and no fixture in this repository is shipped to one.
 
-**Fixture A — `tests/host/fixtures/catalog.seed.pack`, the frozen golden.** A
-16-release pack with release art (`FORMAT_V2.md` §7.5) from the ART AMENDMENT
-working tree. It exists so the mount's counts and section offsets are pinned
-against a fixed image; a golden must not move every time the catalogue is
-re-authored, or every authoring change would become a silent read-path change.
-See [Provenance and ordering](#provenance-and-ordering) for what "deliberately
-behind" costs.
+**Fixture A — `tests/host/fixtures/catalog.seed.pack`, the catalogue that
+ships.** A **verbatim** copy of pica 3.0.0's `fixtures/catalog.seed.pack`
+(kin-audio lane `pica-audio2` at `5da20cd`): 10 releases, 10 records, every
+record carrying the single non-repeatable 12-byte `AUDIO` frame (`0x000A`:
+codec 1 MP3, channels 2, bits_per_sample 16, sample_rate 44100) and a
+**non-zero** audio asset id equal to the core's `audio_asset`.
 
 | | |
 |---|---|
-| Bytes | 1,103,671 |
-| SHA-256 | `1224dbc812bcdc496295d8f5ebd610d9859b05f78d711662bb8afdb636a91277` |
-| Releases | 16 |
-| Records | 165 |
-| Strings | 261 |
-| Vocabulary / credit roles | 29 / 2 |
-| Release art entries | 16 |
-| `AUDIO` frames | **0 of 165** (census: `tests/host/test_catalog_mount.c:326`) |
-| `audio_asset` in the core | **0 in all 165** |
-
-Those last two rows are the branch it is kept for. A record with no `AUDIO` frame
-states nothing, so its audio state is `codec = NONE` (pica `docs/AUDIO.md` §4) and
-its id is `0`, which the store answers with `KIN_ASSET_ERR_ID_ZERO`. That is the
-state a device is in before `kin_provision.py` runs — and it is proved against a
-real image instead of a synthetic one.
-
-**Fixture B — `tests/host/fixtures/catalog.audio.pack`, the catalogue that
-ships.** A **verbatim** copy of `kin-engines/pica/fixtures/catalog.seed.pack`
-(`cp`, not a re-pack and not a tool run in this repo): 10 releases, 10 records,
-every record carrying an `AUDIO` frame (MP3, 44.1 kHz, stereo) and a **non-zero**
-audio asset id that agrees with the core's.
-
-| | |
-|---|---|
-| Bytes | 676,888 |
-| SHA-256 | `6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488` |
+| Bytes | 676,908 |
+| SHA-256 | `a3b960ea810391a3520a70cfe535839f783cab0448122f60eb827ded7f62d70b` |
 | Releases / records | 10 / 10 |
 | Strings / vocabulary / roles | 49 / 23 / 2 |
 | Release art entries | 10 |
-| Record section | 1,130 B |
-| `AUDIO` frames | **10 of 10**, all `asset != 0` |
+| Record section | 1,150 B |
+| `AUDIO` frames | **10 of 10**, explicit 12-byte v3 frames, all `asset != 0` |
 
-This is the image an id→bytes test has to run against, because it is the only one
-whose ids are real. `tests/host/test_asset_store.c:865` mounts it, reads a
-record's `AUDIO` frame, and asks the store to resolve the id that record declares
-— the same call a playback path makes, on ids nobody typed in by hand.
+This is the image an id→bytes test has to run against, because it is the only
+one whose ids are real. `tests/host/test_asset_store.c` mounts it, reads a
+record's `AUDIO` frame, and asks the store to resolve the id that record
+declares — the same call a playback path makes, on ids nobody typed in by hand.
+
+**Fixture B — `tests/host/fixtures/catalog.none.pack`, the pre-provisioning
+refusal branch in v3 form.** Packed with pica 3.0.0's
+`tools/picapack/picapack.py` (kin-audio lane `pica-audio2` at `5da20cd`) from
+the 3-record / 2-release master recorded below, whose tracks declare
+`audio_codec: NONE` and `audio: 0`, with no cover rows. v3 emits an explicit
+`NONE` `AUDIO` frame (codec 0, channels 0, bits_per_sample 0, sample_rate 0,
+asset 0) on every record, and the core's `audio_asset` is 0 — the "refuse
+playback, nothing was provisioned" state, answered with
+`KIN_ASSET_ERR_ID_ZERO`. It also carries no release-art section
+(`art_count == 0`).
+
+| | |
+|---|---|
+| Bytes | 361 |
+| SHA-256 | `fe62651a34806dfaab7e585e903e3bd2ad502375f12f9824010e8df4913194ee` |
+| Releases / records | 2 / 3 |
+| Strings / vocabulary / roles | 5 / 2 / 2 |
+| Release art entries | 0 (no art gap) |
+| Record section | 156 B |
+| `AUDIO` frames | **3 of 3**, explicit 12-byte v3 `NONE` frames, core `asset == 0` |
 
 Why two fixtures and not one: the branches are different and both matter.
-Fixture A proves the pre-provisioning refusal (`codec NONE`, `asset 0` → refuse
-playback, `KIN_ASSET_ERR_ID_ZERO`); fixture B proves a real id resolves to
-`audio/<sha256>.mp3` (the extension set is ADR 0007 §2's codec map). Replacing A with B would delete the refusal's only
-real-image test; keeping only A would leave resolution untested against the
-catalogue that ships.
+Fixture A proves a real id resolves to `audio/<sha256>.mp3` (the extension set
+is ADR 0007 §2's codec map) and that every record carries exactly one 12-byte
+`AUDIO` frame whose asset agrees with the core. Fixture B proves the
+pre-provisioning refusal (`codec NONE`, `asset 0` → refuse playback,
+`KIN_ASSET_ERR_ID_ZERO`) against a real image. The v3 seed pack has only
+non-zero audio records, so it cannot carry the refusal branch; the second
+fixture is generated by pica's own packer rather than hand-built, so a swapped
+pack is caught by the pinned size/sha256 and by `parse_pack_audio`.
 
 Both are committed **DATA**, not toolchain output: the mount must be tested
 against the wire and not against a re-implementation of it. Git treats both
 fixtures as binary (`* text=auto` detects the NUL bytes and applies no eol
 conversion), so a checkout is byte-identical — which is also why `cp` is the
-correct way to add fixture B: no packing step, no chance of a different image.
+correct way to copy the seed fixture: no packing step, no chance of a different
+image.
 
 Section layout of fixture A, as the mount reads it:
 
 | Section | Offset | Bytes |
 |---|---:|---:|
 | header | 0 | 48 |
-| vocabulary table | 48 | 272 |
-| credit-role table | 320 | 18 |
-| string table | 338 | 8,485 |
-| release art (table 580 + pixels 1,077,760) | 8,823 | 1,078,340 |
-| record section | 1,087,163 | 16,508 |
+| vocabulary table | 48 | 209 |
+| credit-role table | 257 | 18 |
+| string table | 275 | 1,519 |
+| release art (table 364 + pixels 673,600) | 1,794 | 673,964 |
+| record section | 675,758 | 1,150 |
 
-Note the shape of that bill: the 165 records cost 16 KB and the 16 covers cost
-1.05 MB. Art is a release attribute, stored once per release, and it is the
-reason the image is large — not the music.
+Note the shape of that bill: the 10 records cost 1,150 B and the 10 covers cost
+674 KB. Art is a release attribute, stored once per release, and it is the
+reason the image is 676,908 B — not the music.
 
 ### Provenance and ordering
 
@@ -138,62 +139,82 @@ The fixtures are `committed data`, not a mirror of pica's tree. Stated with
 measurements, because a golden that silently disagrees with the authority repo is
 worse than no golden:
 
-| | fixture A (frozen golden) | fixture B (= pica, today) |
+| | fixture A (= pica 3.0.0's seed pack) | fixture B (v3 NONE pack) |
 |---|---|---|
-| file | `catalog.seed.pack` | `catalog.audio.pack` |
-| bytes | 1,103,671 B | 676,888 B |
-| SHA-256 | `1224dbc8…` | `6d614fa0…` |
-| releases / records | 16 / 165 | 10 / 10 |
-| release art (`FORMAT_V2.md` §7.5) | present, 16 entries | present, 10 entries |
-| audio: `AUDIO` frame | none (no frame at all) | one per record, all ten |
-| audio: asset ids | all `0` (pre-audio era) | **10 non-zero**, content-addressed |
-| audio bytes | none | 56.7 MB, referenced as `audio/<sha256>.mp3` (v2 fixture with the legacy 10-byte `AUDIO` frame; v3 packs use ADR 0007 §2's ext map) |
+| file | `catalog.seed.pack` | `catalog.none.pack` |
+| bytes | 676,908 B | 361 B |
+| SHA-256 | `a3b960ea…` | `fe62651a…` |
+| releases / records | 10 / 10 | 2 / 3 |
+| wire version | 3 | 3 |
+| release art (`CATALOG.md` §7.5) | present, 10 entries | none (no gap) |
+| audio: `AUDIO` frame | one 12-byte frame per record | one explicit 12-byte `NONE` frame per record |
+| audio: asset ids | **10 non-zero**, content-addressed, equal to core | all `0`, core `audio_asset` `0` |
+| provenance | verbatim copy of pica 3.0.0 `fixtures/catalog.seed.pack` | packed by pica 3.0.0 `picapack.py` from the master below |
 
-The seed fixture predates the audio work: measured, it carries no `AUDIO` frame
-at all, so its records state `codec = NONE` and `audio_asset = 0` — the "refuse
-playback, nothing is provisioned" state, **not** "MP3 with a zero id" (an earlier
-draft of this section claimed the latter; the census printed by
-`test_catalog_mount` is the authority, and the header comment of that test now
-says what it measures). Both of those fields are refusals a device must produce
-before `kin_provision.py` runs, which is why the golden is kept rather than
-refreshed, and why the audio-carrying path got a **second** fixture (§1, fixture
-B) instead of a replacement.
+The v3 wire has **one** `AUDIO` frame (`0x000A`, non-repeatable, 12-byte
+payload: codec u16 LE 0 NONE, 1 MP3, 2 WAV PCM, 3 FLAC, 4 AAC, 5 Opus,
+6 Vorbis, 7 ALAC; channels u8; bits_per_sample u8; sample_rate u32 bare Hz;
+asset u32) and no second audio frame. `0x000B` (the withdrawn `AUDIO2` draft)
+is unregistered and burned; a v2 pack header is refused by name
+(`KIN_CATALOG_ERR_VERSION` in `src/catalog_mount.c`, `PICA_ERR_VERSION` in
+pica, and by `tools/catalog_ingest.py`). The old 10-byte MP3-only `AUDIO`
+payload is retired. Legal bit widths per codec are the §7.6 table: MP3 16;
+WAV 8/16/24/32; FLAC 8/16/24; AAC 16; Opus 16; Vorbis 16; ALAC 16/24/32.
+Codecs 1..7 require channels 1..2, a legal bit depth, rate > 0, asset != 0 and
+asset == core `audio_asset`; NONE requires all fields zero and core
+`audio_asset` 0. A repeated or malformed frame is refused with no fallback.
 
-**Ordering condition.** pica's art amendment (§7.5, `src/art.c`, `docs/ART.md`
-and the re-packed seeded pack) must be committed **no later than this change**.
-If pica instead drops or reshapes that amendment, the numbers above and the
-section table are wrong and the fixture must be re-derived.
-
-The reader itself is not pinned to either revision: an image with no art gap
-reports `art_count == 0`, and records are located from `records_off`, never from
-the art table — which is the same forward compatibility pica's §10 describes
-for an older reader meeting a newer image. So both packs mount; only the
-reported counts differ.
-
-Re-derive fixture B (the copyable one) and re-run the gate:
+Re-derive fixture A (the verbatim one) and re-run the gate:
 
 ```bash
-cp ../kin-engines/pica/fixtures/catalog.seed.pack \
-   tests/host/fixtures/catalog.audio.pack
-shasum -a 256 tests/host/fixtures/catalog.audio.pack
-# 6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488
+cp <kin-audio-lane>/pica/fixtures/catalog.seed.pack \
+   tests/host/fixtures/catalog.seed.pack
+shasum -a 256 tests/host/fixtures/catalog.seed.pack
+# a3b960ea810391a3520a70cfe535839f783cab0448122f60eb827ded7f62d70b
 ```
 
-Fixture A is **not** reproducible from pica's tree today: it is the art-amendment
-image, and pica's own `fixtures/catalog.seed.pack` has since moved on. It is only
-re-derived by running pica's packer at that revision, which is a deliberate
-change to a golden and not a copy.
+Re-derive fixture B with pica 3.0.0's packer from this NONE master:
+
+```json
+{
+  "format_version": 2,
+  "vocabulary": ["ambient", "demo"],
+  "roles": ["PRODUCER", "WRITER"],
+  "releases": [
+    { "id": 1, "title": "No Audio One" },
+    { "id": 2, "title": "No Audio Two" }
+  ],
+  "tracks": [
+    { "id": 1, "title": "Nothing Yet", "line": "No One",
+      "track_no": 1, "duration_s": 10, "album_id": 1, "artist_id": 11,
+      "audio_codec": "NONE", "audio": 0 },
+    { "id": 2, "title": "Still Nothing", "line": "No One",
+      "track_no": 2, "duration_s": 20, "album_id": 1, "artist_id": 11,
+      "audio_codec": "NONE", "audio": 0 },
+    { "id": 3, "title": "Nothing Else", "line": "Somebody",
+      "track_no": 1, "duration_s": 30, "album_id": 2, "artist_id": 12,
+      "audio_codec": "NONE", "audio": 0 }
+  ]
+}
+```
+
+```bash
+python3 <kin-audio-lane>/pica/tools/picapack/picapack.py pack \
+   master.none.json -o tests/host/fixtures/catalog.none.pack
+shasum -a 256 tests/host/fixtures/catalog.none.pack
+# fe62651a34806dfaab7e585e903e3bd2ad502375f12f9824010e8df4913194ee
+```
 
 `tests/host/test_catalog_mount.c` pins both images by size
-(`check(pack_size == 1103671u, ...)` and `check(audio_size == 676888u, ...)`), so
-a swapped fixture fails the gate instead of quietly changing what the numbers in
+(`check(pack_size == 676908u, ...)` and `check(none_size == 361u, ...)`), so a
+swapped fixture fails the gate instead of quietly changing what the numbers in
 this document mean.
 
 ---
 
 ## 2. What the storage vtable must provide
 
-`src/catalog_mount.h:110-114` — `kin_catalog_io_t`:
+`src/catalog_mount.h:198-202` — `kin_catalog_io_t`:
 
 ```c
 typedef struct kin_catalog_io {
@@ -219,7 +240,7 @@ What an implementation must honour:
 3. **Failure is nonzero.** A failed read returns nonzero and the mount stops
    with `KIN_CATALOG_ERR_IO`; it never retries and never invents bytes.
 4. **Small reads must be cheap.** Mounting the seeded pack plus reading its
-   first row costs **1,207 bytes in 539 calls** (measured, §5) — every call is
+   first row costs **363 bytes in 116 calls** (measured, §5) — every call is
    2 or 4 bytes of header, table length or core field. A vtable that opens an
    SPI transaction per call will be slow; one that serves from a cache line or
    a memory-mapped window is the right shape. This is a property of the
@@ -228,19 +249,19 @@ What an implementation must honour:
 
 Because the pack is addressed only through this vtable, the *same* code runs
 over internal flash, external QSPI and a RAM fake. The host test binds a RAM
-fake and never a file (`tests/host/test_catalog_mount.c:21-58`); there is no
-`#ifdef` anywhere between them.
+fake and never a file (`tests/host/test_catalog_mount.c`); there is no `#ifdef`
+anywhere between them.
 
 ---
 
 ## 3. Mounting
 
 `kin_catalog_mount(kin_catalog_io_t io, uint32_t base, kin_catalog_t *cat)`
-(`src/catalog_mount.c:213-333`) validates before it exposes anything:
+(`src/catalog_mount.c:214-332`) validates before it exposes anything:
 
 1. the device is at least header-sized at `base`;
 2. magic is `PICA`;
-3. version is 2;
+3. version is 3 (a v2 pack is refused with `KIN_CATALOG_ERR_VERSION`);
 4. header size is 48;
 5. header CRC32 over bytes `[0, 44)`;
 6. `flags` and `reserved` are zero;
@@ -252,7 +273,7 @@ fake and never a file (`tests/host/test_catalog_mount.c:21-58`); there is no
 10. the release art table's count fits the gap it lives in.
 
 On success `*cat` holds offsets and counts. On **any** refusal `*cat` is zeroed
-first (`src/catalog_mount.c:230-232`), so a refused mount cannot leak a
+first (`src/catalog_mount.c:231-233`), so a refused mount cannot leak a
 half-validated state into a later read: every reader below reports
 `KIN_CATALOG_ERR_UNMOUNTED` rather than reading whatever the device holds.
 
@@ -263,7 +284,7 @@ half-validated state into a later read: every reader below reports
 | `KIN_CATALOG_ERR_IO` (-1) | the device's `read` returned nonzero |
 | `KIN_CATALOG_ERR_ARG` (-2) | NULL vtable, NULL `read`/`capacity`, NULL out with cap != 0 |
 | `KIN_CATALOG_ERR_MAGIC` (-3) | not a pack: magic bytes wrong |
-| `KIN_CATALOG_ERR_VERSION` (-4) | a pack, but not v2 |
+| `KIN_CATALOG_ERR_VERSION` (-4) | a pack, but not v3 (including a v2 pack) |
 | `KIN_CATALOG_ERR_HEADER` (-5) | header size, flags, reserved or a count lies |
 | `KIN_CATALOG_ERR_TRUNCATED` (-6) | the device is shorter than the image claims |
 | `KIN_CATALOG_ERR_BOUNDS` (-7) | section offsets out of order, or a section runs past its neighbour |
@@ -273,15 +294,15 @@ half-validated state into a later read: every reader below reports
 | `KIN_CATALOG_ERR_SMALL` (-11) | caller buffer too small; nothing was written |
 | `KIN_CATALOG_ERR_MISSING` (-12) | no such record index or string id |
 
-`kin_catalog_status_name()` (`src/catalog_mount.c:172-204`) returns these as
+`kin_catalog_status_name()` (`src/catalog_mount.c:173-205`) returns these as
 stable strings for logs and test output, and never returns NULL.
 
 ---
 
 ## 4. Reading a row
 
-`kin_catalog_row_at()` / `kin_catalog_first_row()` (`src/catalog_mount.c:402-482`)
-expose the fixed core (FORMAT_V2.md §6) — what every row draw needs and nothing
+`kin_catalog_row_at()` / `kin_catalog_first_row()` (`src/catalog_mount.c:401-479`)
+expose the fixed core (`CATALOG.md` §6) — what every row draw needs and nothing
 more:
 
 | Field | Source | Note |
@@ -301,7 +322,7 @@ device that draws it.
 walks *n* cores and their frame headers — each frame is skipped by its `u16`
 size, which is the format's forward-compatibility rule and also why an unknown
 frame id is never an error. Nothing is buffered beyond one 36-byte core.
-`kin_catalog_t` is **80 bytes** of offsets and counts for a 1,103,671-byte pack;
+`kin_catalog_t` is **80 bytes** of offsets and counts for a 676,908-byte pack;
 the mount's only mutable state is `window`/`window_end`, the byte extent of the
 record it last resolved, so a caller can re-read that record's frames without
 walking again. It is a pair of offsets, not a copy.
@@ -330,11 +351,11 @@ grep -nE 'malloc|calloc|realloc|float|double|rand|clock|stdio|printf|memset|memc
 Measured on the seeded pack (`./build/host-debug/tests/host/test_catalog_mount`):
 
 ```
-catalog_mount: mount state = 80 bytes for a 1103671-byte pack
-catalog_mount: mount+first_row read 1207 of 1103671 bytes in 539 vtable calls
+catalog_mount: mount state = 80 bytes for a 676908-byte pack
+catalog_mount: mount+first_row read 363 of 676908 bytes in 116 vtable calls
 ```
 
-1,207 bytes is 0.11% of the image: the mount reads the header, the string-table
+363 bytes is 0.054% of the image: the mount reads the header, the string-table
 lengths, and one record core. It never reads the art section, never reads the
 frame payloads, and never reads a record it was not asked for.
 
@@ -342,22 +363,25 @@ frame payloads, and never reads a record it was not asked for.
 
 ## 6. pica's header, consumed not vendored
 
-`src/catalog_mount.h` mirrors the v2 constants it needs (magic, version, header
-size, core size, art entry geometry) so the mount builds with no pica checkout
-at all. When `pica/pica.h` **is** on the include path — the submodule, or the
-sibling `kin-engines/pica/include` that `tests/host/CMakeLists.txt` probes for —
-the header is included and every mirrored value is `_Static_assert`ed against
+`src/catalog_mount.h` mirrors the v3 constants it needs (magic, version 3,
+header size, core size, the AUDIO frame id/payload size/codec enum, and the art
+entry geometry) so the mount builds with no pica checkout at all. When
+`pica/pica.h` **is** on the include path — the submodule, or the sibling
+`kin-engines/pica/include` that `tests/host/CMakeLists.txt` probes for — the
+header is included and every mirrored value is `_Static_assert`ed against
 pica's. Drift on pica's side becomes a build failure here instead of a silent
 misparse.
 
 **Every assert is guarded by the macro it compares against**
-(`src/catalog_mount.h:62-98`), which is what makes the check safe against any
-pica revision rather than only the one in pica's working tree. pica's committed
-header declares the magic, version, header size and core size — those four are
-always cross-checked. It does **not** declare `PICA_ART_ENTRY_SIZE`,
-`PICA_ART_DESC_SIZE` or `PICA_ART_KIND_COUNT` (the art amendment is uncommitted,
-§1 above), so those three asserts compile only when pica declares them; an
-unguarded version of this header fails to build against a clean pica checkout.
+(`src/catalog_mount.h:86-166`), which is what makes the check safe against any
+pica revision rather than only the one in pica's working tree. pica 3.0.0's
+header declares the magic, version, header size, core size, `PICA_FRAME_AUDIO`,
+`PICA_AUDIO_PAYLOAD_SIZE`, the codec enum and the art geometry — all of them
+are cross-checked when that header is present. The in-repo
+`third_party/kin-audio/pica` pin is still pica 2.x and is deliberately not on
+the include path; absent a pica header, the constants in `src/catalog_mount.h`
+are the authority, and the version/AUDIO asserts were verified against pica
+3.0.0's `include/pica/pica.h`.
 
 Nothing in pica is edited and no submodule pointer is touched: this is a
 consumer relationship in one direction only.
@@ -366,12 +390,15 @@ consumer relationship in one direction only.
 
 ## 7. What this stage deliberately does not do
 
-- **No release art pixels.** The mount reports `art_count` (16) and the table's
-  position, but nothing decodes RGB444 yet. `pica_release_art_at` is the
-  reference for that accessor when a blit needs it.
+- **No release art pixels.** The mount reports `art_count` (10 for the seed
+  pack, 0 for the NONE pack) and the table's position, but nothing decodes
+  RGB444 yet. `pica_release_art_at` is the reference for that accessor when a
+  blit needs it.
 - **No frames beyond the core.** `ARTIST`, `CREDIT`, `LABEL`, `RELEASED`,
-  `ISRC`/`ISWC`, `TAGS`, `USER` are all skippable today; the core plus two
-  strings is what a row draw needs.
+  `ISRC`/`ISWC`, `TAGS`, `USER` and `AUDIO` are all skipped by their declared
+  size here; the core plus two strings is what a row draw needs. The 12-byte
+  `AUDIO` payload is the decoder's parameter set and is parsed by pica's
+  `pica_audio_at` / `tools/catalog_ingest.py`, not by this row reader.
 - **No packer of its own.** The pack is pica's: `tools/catalog_ingest.py`
   derives the master and calls `picapack.py`, so there is one packer in the
   workspace and it lives in the pin. See §1 and §9.
@@ -384,10 +411,9 @@ consumer relationship in one direction only.
   stage." The mount still does no rendering, but "no dither" and "the blit's
   single pass" are no longer live claims. One gyrfalcon quantizer emits RGB565
   from RGB888 using blue noise; branchOS owns the panel sink, not color policy.
-- **Not yet in the firmware image.** `src/catalog_mount.c` is wired into the
-  host test target only (`tests/host/CMakeLists.txt`). Adding it to
-  `branchos` is a one-line `target_sources` change once a caller exists;
-  it is not done here because the ARM build cannot be verified in this change.
+- **In the firmware image.** `src/catalog_mount.c` is listed in the firmware
+  target (`CMakeLists.txt`) and the boot path calls `kin_catalog_mount`
+  (`src/storage_emmc.c`); the host tests link the same source.
 
 ---
 
@@ -399,12 +425,14 @@ cmake --preset host-debug && cmake --build --preset host-debug && ctest --preset
 
 `host-debug` configures `tests/host` with the native compiler, no ARM toolchain
 and no hardware (`CMakePresets.json`). The catalog test is `catalog_mount`
-(`tests/host/test_catalog_mount.c`): 271 checks over both fixtures, the refusals
-and the RAM fake, printing what it measured so the numbers in §1 and §5 can be
-re-derived from a transcript rather than trusted. It pins fixture A (165 records,
-16 art entries, 1,207 bytes read for mount + first row) and fixture B (10
-records, 10 art entries, ten non-zero audio ids), and it walks every record of
-both to report the audio census quoted in §1.
+(`tests/host/test_catalog_mount.c`): 122 checks over both fixtures, the refusals
+(including a v2 header refused with `KIN_CATALOG_ERR_VERSION`) and the RAM fake,
+printing what it measured so the numbers in §1 and §5 can be re-derived from a
+transcript rather than trusted. It pins fixture A (10 records, 10 art entries,
+363 bytes read for mount + first row, ten non-zero audio ids with explicit
+12-byte `AUDIO` frames) and fixture B (3 records, 0 art entries, explicit NONE
+`AUDIO` frames with core `audio_asset` 0), and it walks every record of both to
+report the audio census quoted in §1.
 
 The ingest path has its own gate, which is a real run rather than a unit test:
 
@@ -467,7 +495,7 @@ Their host tests (`test_track_list`, `test_player_state`,
    file. No board was flashed and no card was written (`docs/ASSETS.md` §6).
 3. `tools/kin_provision.py` was exercised with resources this change generated,
    not **only** with the pinned fixtures. Both remain valid, and the fixture
-   numbers in §1 are unchanged.
+   numbers in §1 are the v3 pins above.
 4. No device has mounted an ingested pack. The mount is proven against the two
    committed fixtures; an ingested pack is proven to be the same wire (re-read
    with pica's own walker) but not to boot.

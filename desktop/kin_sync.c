@@ -10,7 +10,7 @@
  * ../src/kin_catalog_format.h (generated from tools/catalog_format.py) for the
  * KINCAT magic, header/record sizes and field offsets. Both files are deleted
  * with the dialect, and nothing in this device API used those constants: the
- * transport below is CDC lines only. A catalogue is a pica v2 pack now
+ * transport below is CDC lines only. A catalogue is a pica v3 pack now
  * (src/catalog_mount.c reads it), and it is provisioned on the host by
  * tools/catalog_ingest.py + tools/kin_provision.py, not written by the desktop. */
 

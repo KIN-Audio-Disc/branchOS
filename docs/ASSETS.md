@@ -67,8 +67,8 @@ data (docs/CATALOG.md §1):
 
 | Fixture | What it is | What it proves here |
 |---|---|---|
-| `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, sha `1224dbc8…`) | frozen 16-release golden, no `AUDIO` frame at all | `audio_asset == 0` in all 165 records: the "no audio" / nothing-provisioned branch, answered with `KIN_ASSET_ERR_ID_ZERO` |
-| `tests/host/fixtures/catalog.audio.pack` (676,888 B, sha `6d614fa0…`) | verbatim copy of pica's pinned v2 pack (legacy 10-byte `AUDIO` frame) | ten **non-zero** ids that resolve to `audio/<sha256>.mp3`: the frozen catalogue fixture, still mounted by the C reader tests |
+| `tests/host/fixtures/catalog.seed.pack` (676,908 B, sha `a3b960ea…`) | verbatim copy of pica 3.0.0's `fixtures/catalog.seed.pack` (wire v3, single 12-byte `AUDIO` frame) | ten **non-zero** ids that resolve to `audio/<sha256>.mp3`: the shipped catalogue fixture, mounted by the C reader tests |
+| `tests/host/fixtures/catalog.none.pack` (361 B, sha `fe62651a…`) | pica 3.0.0 `picapack` wire v3 NONE pack (explicit NONE `AUDIO` frames) | `audio_asset == 0` in all three records: the "no audio" / nothing-provisioned branch, answered with `KIN_ASSET_ERR_ID_ZERO` |
 
 ### The AUDIO frame (pica 3.0, wire v3)
 
@@ -101,10 +101,11 @@ for the codec, zero rate or asset on codecs 1..7, NONE with non-zero metadata,
 an asset not equal to the core `audio_asset` — are refused. The retired `0x000B`
 frame and the old 10-byte `AUDIO` payload are refused by name; there is no
 fallback or preference order. `tools/catalog_ingest.py`'s frame walk and tests
-enforce all of this before an image is published. The committed
-`catalog.audio.pack` fixture is still pica's v2 pack with the legacy 10-byte
-frame, so the host walk refuses it; the C reader tests keep mounting it until
-the device reader moves to wire v3.
+enforce all of this before an image is published. Both committed fixtures are
+wire v3 packs: `catalog.seed.pack` carries ten explicit 12-byte MP3 `AUDIO`
+frames with non-zero ids, `catalog.none.pack` carries three explicit 12-byte
+NONE frames with core `audio_asset` 0; the C reader and host walk mount and
+parse both, and no v2 pack remains in the tree.
 
 ## 3. `/audio.index` — the device-side manifest
 
@@ -215,10 +216,10 @@ $ .venv/bin/python tools/kin_provision.py \
     --pack ../kin-engines/pica/fixtures/catalog.seed.pack \
     --manifest ../kin-engines/pica/fixtures/catalog.assets.json \
     --audio ../kin-engines/pica/fixtures/audio/mp3 \
-    --out build/provision-demo/pack.img --expect-pack-bytes 676888
-kin_provision: pack 676888 B, manifest 416 B, 10 assets 56683742 B, 57361046 B of content
+    --out build/provision-demo/pack.img --expect-pack-bytes 676908
+kin_provision: pack 676908 B, manifest 416 B, 10 assets 56683742 B, 57361066 B of content
 kin_provision: image capacity 58413056 B (derived; use --bytes to override)
-kin_provision: image at build/provision-demo/pack.img (58413056 B), 57361046 B read back and compared byte for byte
+kin_provision: image at build/provision-demo/pack.img (58413056 B), 57361066 B read back and compared byte for byte
 ```
 
 That run let the capacity be derived (58,413,056 B, just over the content); the
@@ -229,7 +230,7 @@ image is exactly the partition (§4.1).
 matter to the firmware:
 
 * **the partition has to hold 56.7 MB of audio.** The ten assets are
-  56,683,742 B and their content — pack, manifest, audio — is 57,361,046 B, so
+  56,683,742 B and their content — pack, manifest, audio — is 57,361,066 B, so
   the partition must be at least that. `KIN_EMMC_PARTITION_BYTES`
   (`src/storage_emmc.h`) therefore defaults to **67,108,864 B = 64 MiB = 16,384
   littlefs blocks**, an eighth of the fitted 8 Gbit card, which holds that
@@ -299,7 +300,7 @@ digest that differs. Without a board the same command is exercisable:
 Measured on this host, 2026-11-13, with the defaults above:
 
 ```
-kin_provision: pack 676888 B, manifest 416 B, 10 assets 56683742 B, 57361046 B of content
+kin_provision: pack 676908 B, manifest 416 B, 10 assets 56683742 B, 57361066 B of content
 provision_emmc: geometry ... partition 67108864 B at medium block 0 (offset 0 B),
                 page 512, block 4096, 16384 littlefs blocks
 provision_emmc: image build/provision-demo/catalog.img (67108864 B) sha256 b5cef7b9…
@@ -400,7 +401,7 @@ written.
 2. **verify** — `kin_asset_verify` stats every entry and reports how many resolve
    (`src/main.c:155`). The line for a card carrying all ten assets is
    `assets: 10 of 10 resolve, 512 B stream buffer, 416 B manifest` — that is the
-   format, not a transcript: it needs a partition holding the 57,361,046 B of
+   format, not a transcript: it needs a partition holding the 57,361,066 B of
    content — the 64 MiB default does (§4) — and **no board has printed it** (§6);
 3. **resolve one** — `kin_asset_lookup` on the lowest id, which is the same call
    a playback path makes (`src/main.c:177`);
@@ -478,7 +479,7 @@ medium or the USB link.
 | **Throughput**, i.e. how much of 44.1 kHz stereo 128 kbps (16 KiB/s) a page-at-a-time read actually sustains | nothing in this tree measures bytes per second on the device | a HIL run: `kin_asset_read` in a loop with timestamps |
 | **Endurance** — how a provisioned card ages | a RAM fake never wears out, and the module exposes no erase or health data | vendor datasheet plus a long-running device; not measurable here |
 | **A tuned image size** — whether 64 MiB is right for the card actually fitted | `nsx-emmc` v0.0.1 does not parse the card's CSD, so capacity is a build knob (docs/BOOT.md §3), and `usb_medium_geometry().measured_blocks` is 0 on this board by design rather than by accident | the module reporting `block_count` (then the derivation already takes the smaller of the two), and re-provisioning at the reported size |
-| **That the committed test pack carries asset ids** | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, 165 records) predates the `AUDIO` frame: measured, it carries **no** `AUDIO` frame at all, and `audio_asset == 0` in all 165 (core offset 30, pica format v2 §6) | **settled — no hardware needed.** `tests/host/fixtures/catalog.audio.pack` is a verbatim copy of pica's pinned v2 pack (676,888 B, sha `6d614fa0…`), and its ten records declare exactly the ten manifest ids: `tests/host/test_catalog_mount.c:510` walks every record, `tests/host/test_asset_store.c:865` resolves one of them to bytes |
+| **That the committed test pack carries asset ids** | `tests/host/fixtures/catalog.seed.pack` (676,908 B, 10 records, pica wire v3) carries one explicit 12-byte `AUDIO` frame per record with a non-zero `asset` equal to the core's (core offset 30, pica `CATALOG.md` §6) | **settled — no hardware needed.** The ten records declare exactly the ten manifest ids: `tests/host/test_catalog_mount.c` walks every record, `tests/host/test_asset_store.c` resolves one of them to bytes; `tests/host/fixtures/catalog.none.pack` (361 B) covers the NONE/asset-0 refusal |
 
 Until the rest are answered the correct reading is: **the id rule, the manifest
 format, the refusal paths, the streaming read and the provisioning pass are
@@ -489,7 +490,7 @@ implemented and tested on a host; the medium is not.**
 ```
 cd /Volumes/KIN/FIRMWARE/branchOS
 cmake --preset host-debug && cmake --build --preset host-debug
-ctest --preset host-debug -R asset_store --output-on-failure     # 135 checks
+ctest --preset host-debug -R asset_store --output-on-failure     # 195 checks
 .venv/bin/python tools/kin_provision.py --pack ... --manifest ... --audio ... --out ...
 .venv/bin/python tools/provision_emmc.py --dry-run                # image + digest, no write
 .venv/bin/python tools/provision_emmc.py --device /dev/rdiskN    # the delivery, needs the board
@@ -498,8 +499,8 @@ ctest --preset host-debug -R asset_store --output-on-failure     # 135 checks
 The test prints the manifest geometry, the RAM the store adds (`32 B` plus the
 caller's page-sized buffer), the two fixture assets it provisions and resolves,
 and every refusal above by name. Part B then does the same against the catalogue
-that ships: it mounts `tests/host/fixtures/catalog.audio.pack`, reads a record's
-`AUDIO` frame, writes the 416-byte ten-entry manifest the provisioner writes,
+that ships: it mounts `tests/host/fixtures/catalog.seed.pack`, reads a record's
+12-byte v3 `AUDIO` frame, writes the 416-byte ten-entry manifest the provisioner writes,
 provisions the smallest of the ten assets at its declared 2,109,902 B, resolves
 that record's id and reads every byte back. The provisioning run prints the
 content it staged, the capacity it derived and the bytes it read back and

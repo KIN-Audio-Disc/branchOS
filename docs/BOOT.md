@@ -127,14 +127,15 @@ happened; none of them is fatal, and `main()` prints them all.
 These are the **formats** `main()` prints, filled in with what the committed
 test pack and the default 4 MiB partition give: `printf` at `src/main.c:65`,
 `:83`, `:87`, and the values parsed out of `tests/host/fixtures/catalog.seed.pack`
-(1,103,671 B; header says 165 records, 29 vocabulary entries, 2 credit roles; row
-0 is id 1, track 1, 459 s, title "Part I - Acknowledgement"). **No board has
-printed them** — nothing in this tree has run on hardware (docs/ASSETS.md §6):
+(676,908 B, pica wire v3; header says 10 records, 23 vocabulary entries, 2
+credit roles; row 0 is id 1, track 1, 463 s, title "Part I - Acknowledgement").
+**No board has printed them** — nothing in this tree has run on hardware
+(docs/ASSETS.md §6):
 
 ```
-[INFO] storage: medium=nsx-emmc bind=KIN_EMMC_OK fs=KIN_LFS_OK catalog=KIN_CATALOG_OK (1103671 B, 4194304 B littlefs capacity)
-[INFO] catalog: 165 records, 29 vocab, 2 roles, mounted from eMMC
-[INFO] catalog: row 0 id=1 track=1 duration=459 s title="Part I - Acknowledgement"
+[INFO] storage: medium=nsx-emmc bind=KIN_EMMC_OK fs=KIN_LFS_OK catalog=KIN_CATALOG_OK (676908 B, 4194304 B littlefs capacity)
+[INFO] catalog: 10 records, 23 vocab, 2 roles, mounted from eMMC
+[INFO] catalog: row 0 id=1 track=1 duration=463 s title="Part I - Acknowledgement"
 ```
 
 `assets_boot()` adds up to two more lines, and those have never been printed by
@@ -168,12 +169,12 @@ lookup for the lowest id names it again):
 [WARN] assets: id 712310944 does not resolve (KIN_ASSET_ERR_NOENT)
 ```
 
-The catalog and the audio manifest are independent: this pack's 165 records
-all carry `audio_asset = 0` (core offset 30, pica format v2 §6), which
-is "no audio" and a refusal for playback in its own right, while the audio lines
-above are driven by `/audio.index` and would read the same whatever the pack
-said (docs/ASSETS.md §6, which also records that the committed test pack predates
-the `AUDIO` frame).
+The catalog and the audio manifest are independent: the shipped seed pack's
+ten records all carry a non-zero `audio_asset` (core offset 30, pica `CATALOG.md`
+§6) and an agreeing explicit 12-byte `AUDIO` frame, while the audio lines above
+are driven by `/audio.index` and would read the same whatever the pack said.
+The separate `tests/host/fixtures/catalog.none.pack` fixture covers the
+NONE/asset-0 refusal state (docs/ASSETS.md §6, docs/CATALOG.md §1).
 
 | Situation | `bind_status` | `fs_status` | `catalog_status` | Boot | Reachable today? |
 |---|---|---|---|---|---|
@@ -283,7 +284,7 @@ and none of it is implied by the host test passing.
 | Unproven | Why it cannot be shown on a host | What would show it |
 |---|---|---|
 | **Real eMMC timings** — init, 512-byte program, multi-block read | the host stub has no page-program time, no command latency, no busy signalling | a probe run with SWO timestamps around `nsx_emmc_init` and a single-block write |
-| **Real mount time** | the 4–5 µs in `docs/STORAGE.md` §5 is the host RAM fake, not a card | timestamp `kin_storage_boot` on the device; the pack is 1.05 MiB and littlefs reads it lazily, so the mount should stay small — measure, do not assume |
+| **Real mount time** | the 4–5 µs in `docs/STORAGE.md` §5 is the host RAM fake, not a card | timestamp `kin_storage_boot` on the device; the pack is 676,908 B and littlefs reads it lazily, so the mount should stay small — measure, do not assume |
 | **Actual write endurance** | a RAM stub never wears out; the eMMC's erase-block size and wear-levelling are inside the controller | the module exposes no erase and no health data, so this is a vendor-datasheet question, not a measurement this tree can make |
 | **Erase-group aliasing** | the binding's erase is a no-op, so there is no group to alias — but that also means nothing here proves the *device's* internal erase is aligned to what littlefs assumes | only a real power-cut test on hardware, or the module growing an erase/discard call |
 | **Power cut on the real medium** | `tests/host/test_storage_emmc.c` sweeps 104 program cut points over a stub that models "program over programmed bytes, erase does nothing". It is evidence for the *logic*, not for the card's behaviour when its rail drops mid-program | a HIL rig that cuts `VCC_EMMC0` at random, repeatedly, and checks the catalog and log afterwards |
@@ -312,8 +313,8 @@ ctest --preset host-debug -R storage_emmc --output-on-failure
 ```
 
 The test prints the geometry the binding derived, the two refusals, the
-no-op-erase round trip, the four boot outcomes (including the real 1.05 MiB pack
-from `tests/host/fixtures/catalog.seed.pack`) and the power-cut sweep's op count
+no-op-erase round trip, the four boot outcomes (including the real 676,908-byte
+pack from `tests/host/fixtures/catalog.seed.pack`) and the power-cut sweep's op count
 and result. It runs in ~0.2 s; the 96-record, both-geometry sweep in
 `tests/host/test_storage_powercut.c` is now split into two CTest rows by
 geometry (`storage_powercut_p256`, `storage_powercut_p4k`), each sweeping every

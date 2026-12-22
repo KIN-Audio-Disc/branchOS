@@ -15,10 +15,9 @@ device's page (§4), so the same code mounts on the host fake's 256 B pages and
 on a 4 KiB-page NAND part. The engine is vendored upstream littlefs v2.9.3 —
 provenance, version pin and hashes in `third_party/littlefs/README.md`.
 
-For the read side of the catalog (`src/catalog_mount.c`, still pinned to the
-pica v2 wire) and the pica 3.0 wire v3 with its single 12-byte `AUDIO` frame,
-see [CATALOG](CATALOG.md). This document is about *where the bytes live*, not what
-they mean.
+For the read side of the catalog (`src/catalog_mount.c`, pica 3.0 wire v3
+with its single 12-byte `AUDIO` frame), see [CATALOG](CATALOG.md). This document
+is about *where the bytes live*, not what they mean.
 
 ---
 

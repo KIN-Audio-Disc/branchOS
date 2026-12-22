@@ -262,7 +262,7 @@ static void commit_edit(void) {
      * the device no longer has a PUT handler or a catalog store to write to
      * (src/cdc_protocol.c: PUT/DEL/LIST/GET/TRACKS/COUNT/SCAN and PLAY <id>
      * are retired). A catalogue is now made on the host —
-     * tools/catalog_ingest.py builds a pica v2 pack and tools/kin_provision.py
+     * tools/catalog_ingest.py builds a pica v3 pack and tools/kin_provision.py
      * writes the image — so an on-device title edit has nothing to attach to.
      * Renaming a track means re-provisioning, not in-place editing. */
     popup(PWARN, "Not sent to device",

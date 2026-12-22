@@ -718,7 +718,7 @@ static void check_boot_paths(void) {
         check(g_boot.catalog_status == KIN_CATALOG_OK, "the seeded pack mounted");
         check(g_boot.catalog_mounted == 1, "catalog_mounted is set");
         check(g_boot.catalog_bytes == pack_len, "the catalog size is the pack size");
-        check(g_boot.catalog.record_count == 165u, "165 records, as pica ships them");
+        check(g_boot.catalog.record_count == 10u, "10 records, as pica ships them");
         check(g_boot.catalog.total_size == pack_len, "the header agrees with the file size");
         {
             uint8_t title[64];

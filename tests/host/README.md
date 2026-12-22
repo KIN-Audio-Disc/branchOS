@@ -10,14 +10,16 @@ what these fixtures pin matters so much.
 invitation to loosen the assertion.** Three things in particular are pinned and
 must stay pinned:
 
-1. `tests/host/fixtures/catalog.seed.pack` — the frozen golden,
-   1,103,671 B, sha256 `1224dbc8…1277`. It has no `AUDIO` frame at all and
-   `audio_asset == 0` in every record, which is the pre-provisioning refusal.
-2. `tests/host/fixtures/catalog.audio.pack` — a **verbatim** copy of pica's
-   current pack, 676,888 B, sha256 `6d614fa0…5488`. Its ten records declare ten
+1. `tests/host/fixtures/catalog.seed.pack` — a **verbatim** copy of pica
+   3.0.0's pack, 676,908 B, sha256 `a3b960ea…d70b`, wire v3. Its ten records
+   each carry the single non-repeatable 12-byte `AUDIO` frame (`0x000A`) and ten
    non-zero audio ids, so it is the image an id→bytes test has to use. If it
    stops matching pica's file, re-copy it and say so in the commit; do not
    re-pack it here.
+2. `tests/host/fixtures/catalog.none.pack` — the pre-provisioning refusal
+   branch in v3 form, 361 B, sha256 `fe62651a…94ee`, packed with pica 3.0.0's
+   `picapack.py` from the master recorded in docs/CATALOG.md §1. Every record
+   carries an explicit 12-byte `NONE` `AUDIO` frame and `audio_asset == 0`.
 3. The two `/audio.index` goldens in `tests/host/test_asset_store.c`: a 96-byte
    synthetic manifest (crc `0x173FDF68`) and the real 416-byte ten-entry
    manifest (crc `0xC1402DF8`). They are what makes a reader/writer disagreement

@@ -295,14 +295,46 @@ class AudioPackFrameTests(unittest.TestCase):
                 with self.assertRaises(catalog_ingest.IngestError):
                     catalog_ingest.parse_pack_audio(pack)
 
-    def test_pinned_audio_fixture_is_v2_and_refused(self):
-        # The committed catalog.audio.pack fixture is pica's v2 pack with the
-        # retired 10-byte AUDIO payload; the host walk refuses it by name.
-        pack = (ROOT / "tests" / "host" / "fixtures" / "catalog.audio.pack").read_bytes()
-        self.assertEqual(struct.unpack_from("<H", pack, 4)[0], 2)
-        with self.assertRaises(catalog_ingest.IngestError) as caught:
-            catalog_ingest.parse_pack_audio(pack)
-        self.assertIn("v2", str(caught.exception))
+    def test_pinned_seed_fixture_is_v3_and_parses(self):
+        # The committed catalog.seed.pack fixture is pica 3.0's v3 pack: ten
+        # records, one explicit 12-byte AUDIO frame each (MP3 16-bit stereo
+        # 44.1 kHz), non-zero asset equal to the core.
+        pack = (ROOT / "tests" / "host" / "fixtures" / "catalog.seed.pack").read_bytes()
+        self.assertEqual(struct.unpack_from("<H", pack, 4)[0], 3)
+        self.assertEqual(
+            hashlib.sha256(pack).hexdigest(),
+            "a3b960ea810391a3520a70cfe535839f783cab0448122f60eb827ded7f62d70b",
+        )
+        found = catalog_ingest.parse_pack_audio(pack)
+        self.assertEqual(len(found), 10)
+        for record in found:
+            self.assertIsNotNone(record.audio)
+            self.assertEqual(record.audio.codec, catalog_ingest.AUDIO_CODEC_MP3)
+            self.assertEqual(record.audio.channels, 2)
+            self.assertEqual(record.audio.bits_per_sample, 16)
+            self.assertEqual(record.audio.sample_rate, 44100)
+            self.assertNotEqual(record.audio.asset, 0)
+            self.assertEqual(record.audio.asset, record.core_asset)
+
+    def test_pinned_none_fixture_is_v3_and_declares_none(self):
+        # The second committed fixture is the pre-provisioning refusal branch
+        # in v3 form: explicit NONE AUDIO frames and core audio_asset 0.
+        pack = (ROOT / "tests" / "host" / "fixtures" / "catalog.none.pack").read_bytes()
+        self.assertEqual(struct.unpack_from("<H", pack, 4)[0], 3)
+        self.assertEqual(
+            hashlib.sha256(pack).hexdigest(),
+            "fe62651a34806dfaab7e585e903e3bd2ad502375f12f9824010e8df4913194ee",
+        )
+        found = catalog_ingest.parse_pack_audio(pack)
+        self.assertEqual(len(found), 3)
+        for record in found:
+            self.assertIsNotNone(record.audio)
+            self.assertEqual(record.audio.codec, catalog_ingest.AUDIO_CODEC_NONE)
+            self.assertEqual(record.audio.channels, 0)
+            self.assertEqual(record.audio.bits_per_sample, 0)
+            self.assertEqual(record.audio.sample_rate, 0)
+            self.assertEqual(record.audio.asset, 0)
+            self.assertEqual(record.core_asset, 0)
 
 
 class AssetKeyTests(unittest.TestCase):

@@ -26,11 +26,12 @@
  * checked against a real image, not against a mock.
  *
  * PART B starts from the catalogue that actually ships:
- * tests/host/fixtures/catalog.audio.pack (676,888 B, sha256 6d614fa0...5488) is
- * mounted through src/catalog_mount.c, a record's AUDIO frame is read out of the
- * pack, and the 32-bit id that record declares is the id the store is then
- * asked to resolve. Nothing in part B invents an id: the ten ids, sizes and
- * digests are transcribed from kin-engines/pica/fixtures/catalog.assets.json,
+ * tests/host/fixtures/catalog.seed.pack (676,908 B, pica wire v3, sha256
+ * a3b960ea...d70b) is mounted through src/catalog_mount.c, a record's 12-byte
+ * AUDIO frame is read out of the pack, and the 32-bit id that record declares
+ * is the id the store is then asked to resolve. Nothing in part B invents an
+ * id: the ten ids, sizes and digests are transcribed from pica's
+ * fixtures/catalog.assets.json,
  * and every one of them is re-checked here — against the pack (core vs frame)
  * and against the id rule, id == int(sha256[0:8],16) — before it is used.
  * Three states are then proved on that real id: nothing provisioned
@@ -67,10 +68,11 @@
 #define AUDIO_DEV_BLOCKS ((uint32_t)1024)
 #define AUDIO_DEV_BYTES (AUDIO_DEV_BLOCKS * DEV_BLOCK_BYTES)
 
-/* The audio fixture, pinned. sha256 of the committed file: 6d614fa0...5488,
- * byte-identical to kin-engines/pica/fixtures/catalog.seed.pack. The size is
- * the pin, as it is for the seed pack: a swapped fixture fails here. */
-#define AUDIO_PACK_BYTES ((uint32_t)676888)
+/* The audio-carrying seed fixture, pinned. sha256 of the committed file:
+ * a3b960ea...d70b, a verbatim copy of pica 3.0.0's fixtures/catalog.seed.pack
+ * (pica wire v3, single 12-byte AUDIO frame). The size is the pin: a swapped
+ * fixture fails here. */
+#define AUDIO_PACK_BYTES ((uint32_t)676908)
 #define AUDIO_PACK_RECORDS ((uint32_t)10)
 #define AUDIO_MANIFEST_ENTRIES ((uint32_t)10)
 #define AUDIO_MANIFEST_BYTES                                                                       \
@@ -483,17 +485,18 @@ static int load_pack(const char *path, uint8_t *dst, uint32_t cap, uint32_t *siz
 }
 
 /* What one record says about its audio, read out of the pack: the core's
- * audio_asset (FORMAT_V2.md §6, +30) and the AUDIO frame's parameters (§7.6).
- * This helper stays on the pinned v2 fixture's legacy 10-byte AUDIO payload
- * until the device reader itself moves to the pica 3.0 v3 wire.
- * `has_frame == 0` with everything else 0 is the pre-audio state. */
+ * audio_asset (CATALOG.md §6, +30) and the single 12-byte v3 AUDIO frame's
+ * parameters (§7.6): codec u16 LE, channels u8, bits_per_sample u8,
+ * sample_rate u32 LE, asset u32 LE. `has_frame == 0` with everything else 0 is
+ * a record without an AUDIO frame (v3 reads that as MISSING/codec NONE). */
 typedef struct rec_audio {
     uint32_t core_asset;
     uint32_t frame_asset;
     uint32_t sample_rate;
     uint16_t frames;
-    uint8_t codec;
+    uint16_t codec;
     uint8_t channels;
+    uint8_t bits_per_sample;
     int has_frame;
 } rec_audio_t;
 
@@ -518,12 +521,13 @@ static void record_audio(const uint8_t *img, const kin_catalog_t *cat, rec_audio
         if (at + 4u + (uint32_t)size > cat->window_end) {
             return;
         }
-        if (id == 0x000Au && size == 10u) {
+        if (id == 0x000Au && size == 12u) {
             out->has_frame = 1;
-            out->codec = img[at + 4u];
-            out->channels = img[at + 5u];
-            out->sample_rate = le32(img + at + 6u);
-            out->frame_asset = le32(img + at + 10u);
+            out->codec = le16(img + at + 4u);
+            out->channels = img[at + 6u];
+            out->bits_per_sample = img[at + 7u];
+            out->sample_rate = le32(img + at + 8u);
+            out->frame_asset = le32(img + at + 12u);
         }
         at += 4u + (uint32_t)size;
     }
@@ -865,13 +869,13 @@ int main(void) {
     kin_lfs_unmount(&fs);
     check(disk.prog_refused == 0u, "littlefs never programmed over a programmed block");
 
-    /* ==== part B: the audio-carrying fixture, end to end ====
+    /* ==== part B: the audio-carrying seed fixture, end to end ====
      *
-     * Everything below reads its ids from tests/host/fixtures/catalog.audio.pack
-     * — the 676,888 B pack pica ships. Part A proved the format against two
-     * synthetic digests; this half proves the SAME code resolves a real one,
-     * and that the two ways a device can fail to have the bytes are named
-     * rather than silent. */
+     * Everything below reads its ids from tests/host/fixtures/catalog.seed.pack
+     * — the 676,908 B pica wire v3 pack pica 3.0.0 ships. Part A proved the
+     * format against two synthetic digests; this half proves the SAME code
+     * resolves a real one, and that the two ways a device can fail to have the
+     * bytes are named rather than silent. */
     {
         static uint8_t audio_mem[AUDIO_DEV_BYTES];
         static uint8_t asset_bytes[AUDIO_TEST_ASSET_SIZE];
@@ -906,13 +910,13 @@ int main(void) {
         int same = 1;
 
         /* 1. the fixture is the pinned pack, and the mount accepts it. */
-        check(load_pack(CATALOG_AUDIO_PACK_PATH, pack_bytes, (uint32_t)sizeof(pack_bytes),
+        check(load_pack(CATALOG_SEED_PACK_PATH, pack_bytes, (uint32_t)sizeof(pack_bytes),
                         &pack_size) != 0,
               "the audio fixture is readable");
         printf("asset_store: audio fixture %s, %u bytes (pinned: %u B, sha256 "
-               "6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488)\n",
-               CATALOG_AUDIO_PACK_PATH, (unsigned)pack_size, (unsigned)AUDIO_PACK_BYTES);
-        check(pack_size == AUDIO_PACK_BYTES, "the audio fixture is the pinned 676,888 B pack");
+               "a3b960ea810391a3520a70cfe535839f783cab0448122f60eb827ded7f62d70b)\n",
+               CATALOG_SEED_PACK_PATH, (unsigned)pack_size, (unsigned)AUDIO_PACK_BYTES);
+        check(pack_size == AUDIO_PACK_BYTES, "the audio fixture is the pinned 676,908 B pack");
         adev.base = pack_bytes;
         adev.size = pack_size;
         check_status(kin_catalog_mount(pack_io(&adev), 0u, &cat), KIN_CATALOG_OK,
@@ -944,7 +948,8 @@ int main(void) {
             if (ra.frame_asset == ra.core_asset) {
                 agree++;
             }
-            if (ra.codec == 1u && ra.channels == 2u && ra.sample_rate == 44100u) {
+            if (ra.codec == 1u && ra.channels == 2u && ra.bits_per_sample == 16u &&
+                ra.sample_rate == 44100u) {
                 mp3_stereo++;
             }
             /* the transcribed digest must name the id the pack declares */
@@ -975,7 +980,8 @@ int main(void) {
         check(with_frame == AUDIO_PACK_RECORDS, "every record carries an AUDIO frame");
         check(non_zero == AUDIO_PACK_RECORDS, "every record declares a non-zero audio id");
         check(agree == AUDIO_PACK_RECORDS, "the frame's asset equals the core's on all ten");
-        check(mp3_stereo == AUDIO_PACK_RECORDS, "all ten are MP3 44.1 kHz stereo");
+        check(mp3_stereo == AUDIO_PACK_RECORDS,
+              "all ten are MP3 16-bit 44.1 kHz stereo");
         check(named == AUDIO_PACK_RECORDS,
               "every declared id is int(sha256[0:8],16) for the manifest's digest");
 

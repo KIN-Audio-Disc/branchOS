@@ -313,7 +313,7 @@ codec (mp3→`mp3`, wav→`wav`, flac→`flac`, aac→`aac`, opus→`opus`, vorb
 alac→`m4a`); `audio_player_load()` accepts that extension set against
 `KIN_ASSET_PATH_MAX` 76, and the asset store probes the set because the frozen
 `/audio.index` entry has no extension. Decode is still dr_mp3 in this stage —
-no codec cutover — so MP3 playback and the existing fixtures are unchanged.
+no codec cutover — so MP3 playback and the shipped MP3 catalogue are unchanged.
 
 This is still register/wiring proof only: no board measurement of bit phase,
 channel order or DMA timing has been made.

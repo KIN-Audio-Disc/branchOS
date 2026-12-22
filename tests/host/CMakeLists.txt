@@ -298,15 +298,15 @@ if(AP510_PICA_INCLUDE_DIR)
     target_include_directories(test_catalog_mount PRIVATE
         "${AP510_PICA_INCLUDE_DIR}")
 endif()
-# The seeded pack is committed DATA (pica's shipped 16-release image), not
-# toolchain output: the test needs its path at compile time because CTest runs
-# from the build directory. The audio pack is the same kind of committed DATA —
-# a verbatim copy of pica's current pack, which is the one that declares audio
-# asset ids — and it is a SECOND fixture, never a replacement: the two exercise
-# different branches (docs/CATALOG.md §1).
+# Both packs are committed DATA, not toolchain output: the test needs their
+# paths at compile time because CTest runs from the build directory. The seed
+# pack is a verbatim copy of pica 3.0.0's shipped wire-v3 pack (single 12-byte
+# AUDIO frame, ten non-zero audio ids); the none pack is the pre-provisioning
+# refusal branch in v3 form (explicit NONE AUDIO frame + core audio_asset 0).
+# The two exercise different branches (docs/CATALOG.md §1).
 target_compile_definitions(test_catalog_mount PRIVATE
     CATALOG_SEED_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.seed.pack"
-    CATALOG_AUDIO_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.audio.pack"
+    CATALOG_NONE_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.none.pack"
 )
 
 add_executable(test_kin_input
@@ -431,7 +431,7 @@ target_include_directories(test_id3 PRIVATE "${PROJECT_ROOT}/src")
 
 # test_kin_catalog_format was retired with the KINCAT dialect it tested
 # (src/kin_catalog_format.c + tools/catalog_format.py). The catalogue wire this
-# repository reads is pica v2, covered by test_catalog_mount against two real
+# repository reads is pica v3, covered by test_catalog_mount against two real
 # images; nothing regenerates a KINCAT header any more.
 add_executable(test_miniBLE
     "${PROJECT_ROOT}/ports/miniBLE/hci_mini.c"
@@ -915,17 +915,17 @@ add_executable(test_asset_store
 )
 target_link_libraries(test_asset_store PRIVATE host_littlefs)
 # Part B of the asset test starts where a device starts: it mounts the
-# audio-carrying fixture, reads a record's AUDIO frame and takes the asset id
-# from the pack, then asks the store to resolve that id. That is why the mount
-# is linked here and why the fixture path is baked in — the id under test is the
-# catalogue's own, not one the test invented.
+# audio-carrying seed fixture, reads a record's 12-byte v3 AUDIO frame and takes
+# the asset id from the pack, then asks the store to resolve that id. That is
+# why the mount is linked here and why the fixture path is baked in — the id
+# under test is the catalogue's own, not one the test invented.
 target_include_directories(test_asset_store PRIVATE "${PROJECT_ROOT}/src")
 if(AP510_PICA_INCLUDE_DIR)
     target_include_directories(test_asset_store PRIVATE
         "${AP510_PICA_INCLUDE_DIR}")
 endif()
 target_compile_definitions(test_asset_store PRIVATE
-    CATALOG_AUDIO_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.audio.pack"
+    CATALOG_SEED_PACK_PATH="${PROJECT_ROOT}/tests/host/fixtures/catalog.seed.pack"
 )
 
 # The port contract (docs/PORTS.md): every entry point the document names, in

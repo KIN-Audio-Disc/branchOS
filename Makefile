@@ -235,7 +235,7 @@ kdp-fixtures: dev-tools
 #
 # This is the surviving ingest path. It derives a picauthor master from the
 # FOLDER (the only part no tool in the pin can do), then hands every format
-# decision to the pin: picapack.py writes the pica v2 pack, audio_fetch.py
+# decision to the pin: picapack.py writes the pica v3 pack, audio_fetch.py
 # manifest writes catalog.assets.json, and tools/kin_provision.py writes the
 # littlefs image with the firmware's own formatter and writer. The KINCAT
 # reader/writer/format that used to be here is deleted; docs/CATALOG.md §9 has

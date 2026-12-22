@@ -209,10 +209,13 @@ int main(void) {
     check(strcmp(KIN_LFS_LOG_PATH, "/user.log") == 0, "storage: log path");
     check(kin_lfs_cache_size_for(256U) >= 256U, "storage: cache_size serves a 256-byte page");
 
-    /* §2: the format the document claims (pica v2), and a refusal's name. */
+    /* §2: the format the document claims (pica v3), and a refusal's name. */
     check_name(kin_catalog_status_name(KIN_CATALOG_ERR_MAGIC), "KIN_CATALOG_ERR_MAGIC",
                "catalog: a not-a-pack refusal is named");
-    check(KIN_CATALOG_VERSION == 2U, "catalog: version is the pica v2 it mirrors");
+    check(KIN_CATALOG_VERSION == 3U, "catalog: version is the pica v3 it mirrors");
+    check(KIN_CATALOG_FRAME_AUDIO == 0x000AU &&
+              KIN_CATALOG_AUDIO_PAYLOAD_SIZE == 12U,
+          "catalog: AUDIO is one 12-byte frame at 0x000A");
     check(KIN_CATALOG_MAGIC0 == (uint8_t)'P' && KIN_CATALOG_MAGIC3 == (uint8_t)'A',
           "catalog: magic spells the pack identity");
 

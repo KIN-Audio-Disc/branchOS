@@ -4,7 +4,7 @@
  * PUT / DEL / LIST / GET / TRACKS / COUNT / SCAN / RESCAN and PLAY <id> all went
  * through src/kin_catalog.c, whose format (src/kin_catalog_format.c +
  * tools/catalog_format.py) has been deleted. A catalogue in this repository is
- * now a pica v2 pack: tools/catalog_ingest.py builds one from a directory of
+ * now a pica 3.0 wire v3 pack: tools/catalog_ingest.py builds one from a directory of
  * audio and tools/kin_provision.py writes it to the eMMC, and the device reads
  * it through src/catalog_mount.c in the boot path. Nothing on the device writes
  * catalog rows any more, so a write command would have no store to write to.
@@ -239,8 +239,8 @@ static int handle_play(const char *line) {
 
     /* PLAY <id> used to resolve the id through the KINCAT catalog store
      * (kin_catalog_count/kin_catalog_get). That store is gone: a catalogue is
-     * a pica v2 pack read through src/catalog_mount.c, whose rows are addressed
-     * by index and are not CDC ids. So the id form is refused rather than
+     * a pica 3.0 wire v3 pack read through src/catalog_mount.c, whose rows are
+     * addressed by index and are not CDC ids. So the id form is refused rather than
      * answered from a store nobody writes. */
     send_err("PLAY by id needs a catalog; none is stored (pica pack is read-only)");
     return -1;

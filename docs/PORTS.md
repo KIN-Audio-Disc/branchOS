@@ -72,16 +72,16 @@ deliberate partition offset).
 
 ## 2. `catalog_mount` — the catalogue the device is given
 
-**What the platform offers.** A bounded, windowed reader for a pica v2 pack:
-`kin_catalog_io_t` (`src/catalog_mount.h:134-141` — read + capacity, and
-deliberately no write or erase, `:132-133`), `kin_catalog_mount`/`unmount`
-(`:172-175`), and row/string access by index (`:209-225`). The wire constants are
-mirrored from pica and `_Static_assert`ed against pica's own header whenever it
-is on the include path (`src/catalog_mount.h:65-98`); the host build puts
-`kin-engines/pica/include` there (`tests/host/CMakeLists.txt:122-136`), and the
-configure line reports it:
-
-    -- catalog_mount: cross-checking pica wire constants from .../kin-engines/pica/include
+**What the platform offers.** A bounded, windowed reader for a pica v3 pack
+(`KIN_CATALOG_VERSION` 3; v2 packs are refused with `KIN_CATALOG_ERR_VERSION`):
+`kin_catalog_io_t` (`src/catalog_mount.h:198-202` — read + capacity, and
+deliberately no write or erase), `kin_catalog_mount`/`unmount` (`:236`, `:239`),
+and row/string access by index (`:273-285`). The wire constants are mirrored
+from pica — including the single 12-byte `AUDIO` frame (`0x000A`) — and
+`_Static_assert`ed against pica's own header whenever it is on the include path
+(`src/catalog_mount.h:86-166`); the host build probes for it
+(`tests/host/CMakeLists.txt:243-260`), and when present the configure line
+reports it. Absent a pica header, the mirrored constants are the authority.
 
 Implementation: `src/catalog_mount.c` — the mount, the row decode and the string
 table, with no write path in it at all.
@@ -95,15 +95,16 @@ it.
 
 **The binding.** `kin_catalog_row_at` fills a `kin_catalog_row_t` with the
 record's element/label/art ids in the pack's own number space
-(`src/catalog_mount.h:187-209`); those ids are what a leafOS app would address.
+(`src/catalog_mount.h:251-262`); those ids are what a leafOS app would address.
 The audio half of the same pack is resolved by §3, so one pack yields both id
 spaces.
 
 **Proven by.** `catalog_mount` (`tests/host/test_catalog_mount.c` — two
-committed fixtures, the seeded 16-release pack and the audio-carrying pack, each
-exercising a different branch). Cross-checked by `asset_store` (which mounts the
-audio pack and takes an id from the pack rather than inventing one) and by
-`storage_emmc` (the boot-time mount of a real pack through the real reader).
+committed wire-v3 fixtures, the shipped seed pack with ten explicit 12-byte MP3
+`AUDIO` frames and the NONE pack with core `audio_asset` 0, each exercising a
+different branch). Cross-checked by `asset_store` (which mounts the seed pack
+and takes an id from the pack rather than inventing one) and by `storage_emmc`
+(the boot-time mount of a real pack through the real reader).
 
 ## 3. `asset_store` — the art/audio store
 
@@ -374,12 +375,13 @@ leafOS's closed segment is a port binding **that cannot be written before
 leafOS runs on the device**; recorded here so the two stay one decision.
 
 **8.4 `catalog_mount`'s pica cross-check is compile-time only.** The
-`_Static_assert`s (`src/catalog_mount.h:65-98`) are live exactly when pica's
-header is on the include path (`tests/host/CMakeLists.txt:122-136`). Today it
-resolves (the configure line above says so), but there is no runtime assertion
-that it did: a host build without the sibling repository silently falls back to
-the mirrored constants. Not fixed here — it is a build-configuration fact, not a
-port defect.
+`_Static_assert`s (`src/catalog_mount.h:86-166`) are live exactly when pica's
+header is on the include path (`tests/host/CMakeLists.txt:243-260`). In this
+tree the pinned `third_party/kin-audio/pica` header is pica 2.x and is not on
+that path, so the configure line reports `pica header not found; using the
+mirrored wire constants`; there is no runtime assertion, and a host build
+without a pica 3.0.0 header falls back to the mirrored constants. Not fixed
+here — it is a build-configuration fact, not a port defect.
 
 ## 9. What this contract does not cover
 

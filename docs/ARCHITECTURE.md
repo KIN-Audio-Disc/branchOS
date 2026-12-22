@@ -193,7 +193,7 @@ continuing with partially initialized state.
 | `src/cmsis_nn_result.c` | Pure result comparison logic suitable for host testing |
 | `src/storage_lfs.c` | littlefs on a block-device vtable: write-once `/catalog.pica`, append-only `/user.log`, no heap |
 | `src/storage_emmc.c` | Binds that vtable to the board's eMMC through `nsx-emmc`, derives the geometry, and runs the boot-time mount of the catalog |
-| `src/catalog_mount.c` | Bounded, windowed reader for a pica v2 pack (the read side of the catalog) |
+| `src/catalog_mount.c` | Bounded, windowed reader for a pica v3 pack (the read side of the catalog; v2 packs are refused by name) |
 | `src/stdio_itm.c` | `printf()` override into Ambiq's formatter -> the registered console callback (records no transport itself; stale name, kept) |
 | `src/debug.c` | Consolidated debug output: `printf()` → SEGGER RTT channel 0 |
 | `src/segger_rtt.c` | Minimal SEGGER RTT control-block + buffer implementation |

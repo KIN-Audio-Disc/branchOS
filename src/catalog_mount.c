@@ -1,9 +1,10 @@
-/* catalog_mount.c — open a pica v2 pack in place and read rows through a
+/* catalog_mount.c — open a pica v3 pack in place and read rows through a
  * storage vtable.
  *
- * Implements pica/docs/FORMAT_V2.md §2 (header), §5 (string table), §6 (fixed
- * core) and §7.5 (release art table geometry). Multi-byte fields are assembled
- * byte by byte (little-endian); no struct is ever cast over the image.
+ * Implements pica 3.0.0's pica/docs/CATALOG.md §2 (header), §5 (string table),
+ * §6 (fixed core) and §7.5 (release art table geometry). Multi-byte fields are
+ * assembled byte by byte (little-endian); no struct is ever cast over the
+ * image.
  *
  * Purity, stated so a reviewer can grep for it: this file contains no malloc,
  * no float or double, no RNG, no clock read, no stdio, and no libc call at all
@@ -44,7 +45,7 @@ static int bytes_eq(const uint8_t *a, const uint8_t *b, uint32_t n) {
 }
 
 /* CRC32, IEEE 802.3: poly 0xEDB88320 reflected, init/xor-out 0xFFFFFFFF
- * (FORMAT_V2.md §2). Bitwise, because a 1 KiB table would be 1 KiB of flash
+ * (pica/docs/CATALOG.md §2). Bitwise, because a 1 KiB table would be 1 KiB of flash
  * for a check that runs once per mount. */
 static uint32_t crc32_ieee(const uint8_t *data, uint32_t len) {
     uint32_t crc = 0xFFFFFFFFu;
@@ -95,7 +96,7 @@ static int dev_read(const kin_catalog_t *cat, uint32_t off, uint8_t *out, uint32
     return KIN_CATALOG_OK;
 }
 
-/* Walk the string table (§5) and record its real length in `cat`.
+/* Walk the string table (CATALOG.md §5) and record its real length in `cat`.
  *
  * The header's string_count is checked against the table's own u32 count
  * prefix, and every entry is walked to its end, so a header that lies about a
@@ -148,9 +149,11 @@ static int strings_measure(kin_catalog_t *cat) {
     return KIN_CATALOG_OK;
 }
 
-/* Skip `n` frames starting at `*at` (§7: `id u16, size u16, payload[size]`).
- * An unknown id is skipped by its size like any other — that is the frame
- * rule, and it is why the reader never rejects a well-formed record. */
+/* Skip `n` frames starting at `*at` (CATALOG.md §7: `id u16, size u16,
+ * payload[size]`). An unknown id is skipped by its size like any other — that
+ * is the frame rule, and it is why the reader never rejects a well-formed
+ * record. AUDIO (0x000A) is a frame like any other here: this mount exposes
+ * row fields, not frame payloads. */
 static int skip_frames(const kin_catalog_t *cat, uint32_t *at, uint32_t n) {
     uint8_t fh[4];
     uint32_t i;
@@ -269,8 +272,8 @@ int kin_catalog_mount(kin_catalog_io_t io, uint32_t base, kin_catalog_t *cat) {
     tmp.records_off = rd32(h + 32);
     tmp.total_size = rd32(h + 36);
 
-    /* §1: the vocabulary table starts right after the header, and the sections
-     * appear in order, contiguously, inside the image. */
+    /* CATALOG.md §1: the vocabulary table starts right after the header, and
+     * the sections appear in order, contiguously, inside the image. */
     if (vocab_off != KIN_CATALOG_HEADER_SIZE) {
         return KIN_CATALOG_ERR_BOUNDS;
     }
@@ -294,9 +297,9 @@ int kin_catalog_mount(kin_catalog_io_t io, uint32_t base, kin_catalog_t *cat) {
         return rc;
     }
 
-    /* §7.5: the release art section has no header field — it is exactly the gap
-     * between the end of the string table and the record section. A zero-length
-     * gap means "no release carries art". */
+    /* CATALOG.md §7.5: the release art section has no header field — it is
+     * exactly the gap between the end of the string table and the record
+     * section. A zero-length gap means "no release carries art". */
     art_at = tmp.strings_off + tmp.strings_bytes;
     if (art_at < tmp.strings_off || art_at > tmp.records_off) {
         return KIN_CATALOG_ERR_BOUNDS;

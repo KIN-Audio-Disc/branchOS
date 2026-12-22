@@ -1,29 +1,34 @@
 /* test_catalog_mount.c — host test for src/catalog_mount.c.
  *
  * Two devices, one mount: a RAM fake bound through the vtable (with a byte
- * counter, so "bounded reads" is a measurement and not a claim) and the real
- * seeded pack committed as tests/host/fixtures/catalog.seed.pack.
+ * counter, so "bounded reads" is a measurement and not a claim) and two real
+ * packs committed under tests/host/fixtures/.
  *
- * The pack is pica's seeded 16-release / 165-record image, packed elsewhere by
- * pica's packer. This repo never generates one; it is committed DATA, like
- * tests/vectors/kdp_v8_core.hex, so the mount is tested against the wire and
- * not against a re-implementation of it.
+ * The packs are packed elsewhere by pica's packer. This repo never generates
+ * one; both are committed DATA, like tests/vectors/kdp_v8_core.hex, so the
+ * mount is tested against the wire and not against a re-implementation of it.
  *
- * Pinned image (see docs/CATALOG.md "Provenance and ordering"): 1,103,671 B,
- * sha256 1224dbc812bcdc496295d8f5ebd610d9859b05f78d711662bb8afdb636a91277.
- * This is pica's seeded pack from the ART AMENDMENT working tree, not pica's
- * committed pack (364,241 B, sha256 a1623ba1...4570, no art section). The size
- * check below is the pin: a swapped fixture fails here instead of quietly
- * changing what the reported counts mean.
+ * FIXTURE A — tests/host/fixtures/catalog.seed.pack, the catalogue that ships
+ * (see docs/CATALOG.md "Provenance and ordering"): a verbatim copy of pica
+ * 3.0.0's fixtures/catalog.seed.pack — 676,908 B, sha256
+ * a3b960ea810391a3520a70cfe535839f783cab0448122f60eb827ded7f62d70b. It is a
+ * pica wire v3 image: 10 releases / 10 records, 49 strings, 23 vocabulary
+ * entries, 2 credit roles, 10 release-art entries, 1,150 B of records. Every
+ * record carries the single non-repeatable 12-byte AUDIO frame (0x000A):
+ * codec 1 (MP3), channels 2, bits_per_sample 16, sample_rate 44100, asset
+ * non-zero and equal to the core's audio_asset. The size check below is the
+ * pin: a swapped fixture fails here instead of quietly changing what the
+ * reported counts mean.
  *
- * SECOND FIXTURE (section 8): tests/host/fixtures/catalog.audio.pack, a verbatim
- * copy of pica's current pack — 676,888 B, sha256 6d614fa0...5488, 10 releases /
- * 10 records, and ten NON-ZERO audio asset ids in both the core and the AUDIO
- * frame. The two fixtures exist because they exercise different branches:
- * the frozen golden has no AUDIO frame at all (codec NONE, audio_asset 0 — the
- * "refuse playback, nothing was provisioned" branch), and the audio pack is the
- * catalogue that actually ships (id -> bytes resolves). Neither is a live
- * catalogue: the device reads /catalog.pica, these are host-only.
+ * FIXTURE B — tests/host/fixtures/catalog.none.pack, the pre-provisioning
+ * refusal branch in v3 form: packed with pica 3.0.0's tools/picapack from the
+ * 3-record / 2-release master recorded in docs/CATALOG.md — 361 B, sha256
+ * fe62651a34806dfaab7e585e903e3bd2ad502375f12f9824010e8df4913194ee. Every
+ * record carries an explicit 12-byte NONE AUDIO frame (codec 0, channels 0,
+ * bits_per_sample 0, sample_rate 0, asset 0) and core audio_asset 0. v3 emits
+ * the frame even when a record states no audio metadata, so the old "no frame"
+ * branch is now "explicit NONE frame + core asset 0 refusal". Neither pack is
+ * a live catalogue: the device reads /catalog.pica, these are host-only.
  */
 #include "catalog_mount.h"
 
@@ -106,12 +111,16 @@ static void check_text(const uint8_t *got, uint32_t got_len, const char *want,
   }
 }
 
-/* ---- the AUDIO frame, read by the test (FORMAT_V2.md §6, §7.6) ----
+/* ---- the AUDIO frame, read by the test (CATALOG.md §6, §7.6, §11.1) ----
  *
  * The mount exposes where a record lives (window/window_end) and not its
  * frames: a frame walk belongs to whoever needs a frame. Reading it here, off
  * the pack bytes, is what makes "this image declares audio" a measurement of
- * the fixture rather than a claim borrowed from docs/CATALOG.md. */
+ * the fixture rather than a claim borrowed from docs/CATALOG.md.
+ *
+ * pica 3.0 wire v3: AUDIO is 0x000A, non-repeatable, size 12 with payload
+ * codec u16 LE, channels u8, bits_per_sample u8, sample_rate u32 LE, asset
+ * u32 LE. The retired 0x000B AUDIO2 frame does not exist. */
 
 static uint16_t le16(const uint8_t *p) {
   return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
@@ -123,14 +132,17 @@ static uint32_t le32(const uint8_t *p) {
 }
 
 /* What one record says about its audio. `has_frame` 0 and every other field 0
- * is the pre-audio state: no AUDIO frame, so codec NONE (AUDIO.md §4). */
+ * is a record without an AUDIO frame, which v3 reads as MISSING/codec NONE
+ * (CATALOG.md §7.6). */
 typedef struct rec_audio {
   uint32_t core_asset;  /* core +30 */
-  uint32_t frame_asset; /* AUDIO payload +6 */
-  uint32_t sample_rate; /* AUDIO payload +2 */
+  uint32_t frame_asset; /* AUDIO payload +8 */
+  uint32_t sample_rate; /* AUDIO payload +4 */
   uint16_t frames;
-  uint8_t codec;    /* 0 NONE, 1 MP3 */
-  uint8_t channels; /* 1 mono, 2 stereo */
+  uint16_t audio_frame_count; /* number of 0x000A frames seen */
+  uint16_t codec;             /* payload +0: 0 NONE, 1 MP3 .. 7 ALAC */
+  uint8_t channels;           /* payload +2 */
+  uint8_t bits_per_sample;    /* payload +3 */
   int has_frame;
 } rec_audio_t;
 
@@ -157,12 +169,16 @@ static void record_audio(const uint8_t *img, const kin_catalog_t *cat,
     if (at + 4u + size > cat->window_end) {
       return; /* a frame that does not fit its record: stop, do not clamp */
     }
-    if (id == 0x000Au && size == 10u) {
-      out->has_frame = 1;
-      out->codec = img[at + 4u];
-      out->channels = img[at + 5u];
-      out->sample_rate = le32(img + at + 6u);
-      out->frame_asset = le32(img + at + 10u);
+    if (id == KIN_CATALOG_FRAME_AUDIO) {
+      out->audio_frame_count++;
+      if (size == KIN_CATALOG_AUDIO_PAYLOAD_SIZE) {
+        out->has_frame = 1;
+        out->codec = le16(img + at + 4u);
+        out->channels = img[at + 6u];
+        out->bits_per_sample = img[at + 7u];
+        out->sample_rate = le32(img + at + 8u);
+        out->frame_asset = le32(img + at + 12u);
+      }
     }
     at += 4u + (uint32_t)size;
   }
@@ -239,10 +255,10 @@ int main(void) {
   pack = load_file(CATALOG_SEED_PACK_PATH, &pack_size);
   printf("catalog_mount: fixture %s, %" PRIu32 " bytes\n",
          CATALOG_SEED_PACK_PATH, pack_size);
-  check(pack_size == 1103671u,
-        "fixture is the pinned seeded pack (1,103,671 B, sha256 1224dbc8...)");
+  check(pack_size == 676908u,
+        "fixture is the pinned seed pack (676,908 B, sha256 a3b960ea...)");
   printf("catalog_mount: pinned image sha256 "
-         "1224dbc812bcdc496295d8f5ebd610d9859b05f78d711662bb8afdb636a91277\n");
+         "a3b960ea810391a3520a70cfe535839f783cab0448122f60eb827ded7f62d70b\n");
 
   dev.base = pack;
   dev.size = pack_size;
@@ -256,17 +272,17 @@ int main(void) {
          " vocab=%u roles=%u art=%" PRIu32 " total=%" PRIu32 "\n",
          cat.record_count, cat.string_count, (unsigned)cat.vocab_count,
          (unsigned)cat.role_count, cat.art_count, cat.total_size);
-  check(cat.record_count == 165u, "165 records");
-  check(cat.string_count == 261u, "261 strings");
-  check(cat.vocab_count == 29u, "29 vocabulary entries");
+  check(cat.record_count == 10u, "10 records");
+  check(cat.string_count == 49u, "49 strings");
+  check(cat.vocab_count == 23u, "23 vocabulary entries");
   check(cat.role_count == 2u, "2 credit roles");
-  check(cat.art_count == 16u, "16 release art entries (one per release)");
-  check(cat.total_size == 1103671u, "image size from the header");
-  check(cat.records_bytes == 16508u, "record section is 16,508 bytes");
+  check(cat.art_count == 10u, "10 release art entries (one per release)");
+  check(cat.total_size == 676908u, "image size from the header");
+  check(cat.records_bytes == 1150u, "record section is 1,150 bytes");
   check(cat.art_off > cat.strings_off && cat.art_off < cat.records_off,
         "art table sits in the gap before the records");
 
-  /* The mount is offsets, not bytes: a 1 MiB image costs a struct. */
+  /* The mount is offsets, not bytes: a 0.65 MiB image costs a struct. */
   printf("catalog_mount: mount state = %u bytes for a %" PRIu32
          "-byte pack\n",
          (unsigned)sizeof(kin_catalog_t), pack_size);
@@ -287,7 +303,7 @@ int main(void) {
          (const char *)line);
   check(row.id == 1u, "record 0 id is 1");
   check(row.track_no == 1u, "record 0 track number is 1");
-  check(row.duration_s == 459u, "record 0 duration is 459 s");
+  check(row.duration_s == 463u, "record 0 duration is 463 s");
   check(row.album_id == 1u, "record 0 album id is 1");
   check_text(title, row.title_len, "Part I - Acknowledgement",
              "record 0 title");
@@ -296,7 +312,7 @@ int main(void) {
   check(cat.window == cat.records_off, "window is the first record's offset");
   check(cat.window_end > cat.window, "window has a non-zero extent");
 
-  /* ---- 3. enumerate: the first three titles ---- */
+  /* ---- 3. enumerate: the next two titles ---- */
   {
     uint32_t i;
     for (i = 1u; i < 3u; i++) {
@@ -312,29 +328,37 @@ int main(void) {
              i, row.id, (unsigned)row.track_no, (int)row.title_len,
              (const char *)title, (int)row.line_len, (const char *)line);
       if (i == 1u) {
-        check_text(title, row.title_len, "Part II - Resolution", "row 1 title");
-        check(row.track_no == 2u, "row 1 track number is 2");
+        check(row.id == 25u, "row 1 id is 25");
+        check_text(title, row.title_len, "Miles Runs The Voodoo Down",
+                   "row 1 title");
+        check_text(line, row.line_len, "miles davis", "row 1 folded line");
+        check(row.track_no == 5u, "row 1 track number is 5");
       }
       if (i == 2u) {
-        check_text(title, row.title_len,
-                   "Part III - Pursuance / Part IV - Psalm", "row 2 title");
-        check(row.track_no == 3u, "row 2 track number is 3");
+        check(row.id == 45u, "row 2 id is 45");
+        check_text(title, row.title_len, "It Could Be Sweet", "row 2 title");
+        check_text(line, row.line_len, "portishead", "row 2 folded line");
+        check(row.track_no == 4u, "row 2 track number is 4");
       }
     }
   }
 
-  /* ---- 3b. the frozen golden's audio branch: pre-audio, and refused ----
+  /* ---- 3b. the shipped v3 seed pack's audio branch ----
    *
-   * This is the branch a device is in before kin_provision.py runs, and it is
-   * the reason the seed pack is kept: the refusal is tested against a real
-   * image. Measured, not assumed: the golden carries NO AUDIO frame at all, so
-   * the state is codec NONE (AUDIO.md §4), not "MP3 with asset 0" — and the
-   * core's audio_asset is 0 in every record, which is the id-0 refusal. */
+   * Every record carries exactly one explicit 12-byte AUDIO frame (0x000A)
+   * with codec 1 (MP3), 2 channels, 16 bits_per_sample and 44100 Hz, and a
+   * non-zero asset id equal to the record's core audio_asset. This is the
+   * catalogue that ships: id -> bytes resolves (the branch the asset store
+   * test runs against this same fixture). */
   {
     uint32_t with_frame = 0u;
+    uint32_t single_frame = 0u;
     uint32_t declares_audio = 0u;
+    uint32_t agree = 0u;
+    uint32_t mp3_stereo = 0u;
+    uint32_t ids[10];
     uint32_t i;
-    for (i = 0u; i < cat.record_count; i++) {
+    for (i = 0u; i < cat.record_count && i < 10u; i++) {
       rec_audio_t ra;
       memset(&row, 0, sizeof(row));
       row.title = title;
@@ -347,18 +371,48 @@ int main(void) {
       if (ra.has_frame != 0) {
         with_frame++;
       }
+      if (ra.audio_frame_count == 1u) {
+        single_frame++;
+      }
       if (ra.core_asset != 0u) {
         declares_audio++;
       }
+      if (ra.frame_asset == ra.core_asset) {
+        agree++;
+      }
+      if (ra.codec == KIN_CATALOG_AUDIO_CODEC_MP3 && ra.channels == 2u &&
+          ra.bits_per_sample == 16u && ra.sample_rate == 44100u) {
+        mp3_stereo++;
+      }
+      ids[i] = ra.core_asset;
     }
     printf("catalog_mount: seed pack audio census: %" PRIu32 " of %" PRIu32
            " records carry an AUDIO frame, %" PRIu32
            " declare a non-zero audio id\n",
            with_frame, cat.record_count, declares_audio);
-    check(with_frame == 0u,
-          "no record in the frozen golden carries an AUDIO frame (codec NONE)");
-    check(declares_audio == 0u,
-          "every record's core audio_asset is 0: the pre-provisioning refusal");
+    check(with_frame == 10u,
+          "every record carries the explicit 12-byte AUDIO frame");
+    check(single_frame == 10u,
+          "the AUDIO frame is non-repeatable: one per record");
+    check(declares_audio == 10u,
+          "every record's core audio_asset is non-zero");
+    check(agree == 10u,
+          "the AUDIO frame's asset equals the core's on all ten");
+    check(mp3_stereo == 10u,
+          "all ten are MP3, stereo, 16-bit, 44.1 kHz");
+    {
+      uint32_t a;
+      uint32_t b;
+      uint32_t same = 0u;
+      for (a = 0u; a < 10u; a++) {
+        for (b = a + 1u; b < 10u; b++) {
+          if (ids[a] == ids[b]) {
+            same++;
+          }
+        }
+      }
+      check(same == 0u, "the ten audio ids are distinct");
+    }
   }
 
   /* ---- 4. bounded reads: the mount never pulls the pack into RAM ---- */
@@ -377,7 +431,7 @@ int main(void) {
          " bytes in %" PRIu32 " vtable calls\n",
          dev.bytes_read, pack_size, dev.read_calls);
   check(dev.bytes_read < 4096u,
-        "mount+first_row reads fewer than 4 KiB of a 1.05 MiB pack");
+        "mount+first_row reads fewer than 4 KiB of a 0.65 MiB pack");
   check(dev.bytes_read < pack_size / 100u,
         "mount+first_row reads under 1% of the pack");
 
@@ -392,12 +446,19 @@ int main(void) {
   pack[0] = save;
 
   save = pack[4];
-  pack[4] = (uint8_t)3; /* version 3: a future pack this reader must refuse */
+  pack[4] = (uint8_t)2; /* a pica v2 pack header: refused by this v3 reader */
   check_status(kin_catalog_mount(ram_io(&dev), 0u, &cat),
-               KIN_CATALOG_ERR_VERSION, "bad version is refused");
-  printf("catalog_mount: refusal bad version -> %s\n",
+               KIN_CATALOG_ERR_VERSION, "v2 header is refused");
+  printf("catalog_mount: refusal v2 header -> %s\n",
          kin_catalog_status_name(KIN_CATALOG_ERR_VERSION));
-  check_refused_exposes_nothing(&cat, "bad version");
+  check_refused_exposes_nothing(&cat, "v2 header");
+  pack[4] = save;
+
+  save = pack[4];
+  pack[4] = (uint8_t)4; /* a future version: refused by name too */
+  check_status(kin_catalog_mount(ram_io(&dev), 0u, &cat),
+               KIN_CATALOG_ERR_VERSION, "future version is refused");
+  check_refused_exposes_nothing(&cat, "future version");
   pack[4] = save;
 
   save = pack[45]; /* header CRC covers [0, 44); byte 45 is inside it */
@@ -491,7 +552,7 @@ int main(void) {
       printf("catalog_mount: mount at base=4096 records=%" PRIu32
              " art=%" PRIu32 "\n",
              cat.record_count, cat.art_count);
-      check(cat.record_count == 165u, "offset mount finds 165 records");
+      check(cat.record_count == 10u, "offset mount finds 10 records");
       check(cat.base == 4096u, "offset mount records its base");
       /* Section 6 left `row` pointing at a 4-byte title buffer on purpose. */
       memset(&row, 0, sizeof(row));
@@ -507,113 +568,102 @@ int main(void) {
     }
   }
 
-  /* ---- 8. the second fixture: the audio-carrying pack ----
+  /* ---- 8. the second fixture: the explicit-NONE refusal pack ----
    *
-   * A verbatim copy of pica's current pack, committed next to the frozen
-   * golden. Same reader, different image: this one declares a non-zero audio
-   * asset id on every record, which is the catalogue that actually ships and
-   * the one an id-to-bytes test has to be run against. */
+   * Packed with pica 3.0.0's picapack from the 3-record / 2-release master
+   * recorded in docs/CATALOG.md §1: every track declares audio_codec NONE, so
+   * v3 emits an explicit 12-byte NONE AUDIO frame (all-zero fields) and core
+   * audio_asset 0 on every record. That is the "refuse playback, nothing was
+   * provisioned" branch in v3 form; the pack also has no art section. */
   {
-    uint8_t *audio_pack;
-    uint32_t audio_size = 0u;
-    ram_dev_t audio_dev;
-    kin_catalog_t acat;
-    uint32_t ids[10];
-    uint32_t i;
+    uint8_t *none_pack;
+    uint32_t none_size = 0u;
+    ram_dev_t none_dev;
+    kin_catalog_t ncat;
     uint32_t with_frame = 0u;
-    uint32_t non_zero = 0u;
+    uint32_t none_zero = 0u;
+    uint32_t core_zero = 0u;
     uint32_t agree = 0u;
-    uint32_t mp3_stereo = 0u;
+    uint32_t i;
 
-    audio_pack = load_file(CATALOG_AUDIO_PACK_PATH, &audio_size);
-    printf("catalog_mount: audio fixture %s, %" PRIu32 " bytes\n",
-           CATALOG_AUDIO_PACK_PATH, audio_size);
-    check(audio_size == 676888u,
-          "audio fixture is the pinned pack (676,888 B, sha256 6d614fa0...)");
-    printf("catalog_mount: pinned audio image sha256 "
-           "6d614fa0013e71f17923197dd34d224413d56566c8334e3c79d8cba0c6745488\n");
+    none_pack = load_file(CATALOG_NONE_PACK_PATH, &none_size);
+    printf("catalog_mount: none fixture %s, %" PRIu32 " bytes\n",
+           CATALOG_NONE_PACK_PATH, none_size);
+    check(none_size == 361u,
+          "none fixture is the pinned pack (361 B, sha256 fe62651a...)");
+    printf("catalog_mount: pinned none image sha256 "
+           "fe62651a34806dfaab7e585e903e3bd2ad502375f12f9824010e8df4913194ee\n");
 
-    audio_dev.base = audio_pack;
-    audio_dev.size = audio_size;
-    audio_dev.bytes_read = 0;
-    audio_dev.read_calls = 0;
-    check_status(kin_catalog_mount(ram_io(&audio_dev), 0u, &acat),
-                 KIN_CATALOG_OK, "mount the audio fixture");
-    printf("catalog_mount: audio pack records=%" PRIu32 " strings=%" PRIu32
+    none_dev.base = none_pack;
+    none_dev.size = none_size;
+    none_dev.bytes_read = 0;
+    none_dev.read_calls = 0;
+    check_status(kin_catalog_mount(ram_io(&none_dev), 0u, &ncat),
+                 KIN_CATALOG_OK, "mount the none fixture");
+    printf("catalog_mount: none pack records=%" PRIu32 " strings=%" PRIu32
            " vocab=%u roles=%u art=%" PRIu32 " total=%" PRIu32 "\n",
-           acat.record_count, acat.string_count, (unsigned)acat.vocab_count,
-           (unsigned)acat.role_count, acat.art_count, acat.total_size);
-    check(acat.record_count == 10u, "10 records");
-    check(acat.string_count == 49u, "49 strings");
-    check(acat.vocab_count == 23u, "23 vocabulary entries");
-    check(acat.role_count == 2u, "2 credit roles");
-    check(acat.art_count == 10u, "10 release art entries");
-    check(acat.total_size == 676888u, "image size from the header");
-    check(acat.records_bytes == 1130u, "record section is 1,130 bytes");
+           ncat.record_count, ncat.string_count, (unsigned)ncat.vocab_count,
+           (unsigned)ncat.role_count, ncat.art_count, ncat.total_size);
+    check(ncat.record_count == 3u, "3 records");
+    check(ncat.string_count == 5u, "5 strings");
+    check(ncat.vocab_count == 2u, "2 vocabulary entries");
+    check(ncat.role_count == 2u, "2 credit roles");
+    check(ncat.art_count == 0u, "0 release art entries");
+    check(ncat.art_off == 0u, "no art gap means art_off is 0");
+    check(ncat.total_size == 361u, "image size from the header");
+    check(ncat.records_bytes == 156u, "record section is 156 bytes");
 
     memset(&row, 0, sizeof(row));
     row.title = title;
     row.title_cap = (uint32_t)sizeof(title);
     row.line = line;
     row.line_cap = (uint32_t)sizeof(line);
-    check_status(kin_catalog_first_row(&acat, &row), KIN_CATALOG_OK,
-                 "audio pack first row");
+    check_status(kin_catalog_first_row(&ncat, &row), KIN_CATALOG_OK,
+                 "none pack first row");
     check(row.id == 1u && row.track_no == 1u, "record 0 is id 1, track 1");
-    check(row.duration_s == 463u, "record 0 duration is 463 s");
+    check(row.duration_s == 10u, "record 0 duration is 10 s");
     check(row.album_id == 1u, "record 0 album id is 1");
-    check_text(title, row.title_len, "Part I - Acknowledgement",
-               "record 0 title");
-    check_text(line, row.line_len, "john coltrane", "record 0 folded line");
+    check_text(title, row.title_len, "Nothing Yet", "record 0 title");
+    check_text(line, row.line_len, "no one", "record 0 folded line");
 
-    for (i = 0u; i < acat.record_count && i < 10u; i++) {
+    for (i = 0u; i < ncat.record_count; i++) {
       rec_audio_t ra;
       memset(&row, 0, sizeof(row));
       row.title = title;
       row.title_cap = (uint32_t)sizeof(title);
       row.line = line;
       row.line_cap = (uint32_t)sizeof(line);
-      check_status(kin_catalog_row_at(&acat, i, &row), KIN_CATALOG_OK,
-                   "audio pack row walk");
-      record_audio(audio_pack, &acat, &ra);
-      if (ra.has_frame != 0) {
+      check_status(kin_catalog_row_at(&ncat, i, &row), KIN_CATALOG_OK,
+                   "none pack row walk");
+      record_audio(none_pack, &ncat, &ra);
+      if (ra.has_frame != 0 && ra.audio_frame_count == 1u) {
         with_frame++;
       }
-      if (ra.core_asset != 0u) {
-        non_zero++;
+      if (ra.codec == 0u && ra.channels == 0u && ra.bits_per_sample == 0u &&
+          ra.sample_rate == 0u && ra.frame_asset == 0u) {
+        none_zero++;
+      }
+      if (ra.core_asset == 0u) {
+        core_zero++;
       }
       if (ra.frame_asset == ra.core_asset) {
         agree++;
       }
-      if (ra.codec == 1u && ra.channels == 2u && ra.sample_rate == 44100u) {
-        mp3_stereo++;
-      }
-      ids[i] = ra.core_asset;
-      printf("catalog_mount: audio rec[%" PRIu32 "] record id=%" PRIu32
-             " track=%u codec=%u channels=%u rate=%" PRIu32
+      printf("catalog_mount: none rec[%" PRIu32 "] record id=%" PRIu32
+             " track=%u codec=%u channels=%u bits=%u rate=%" PRIu32
              " asset=%" PRIu32 "\n",
              i, row.id, (unsigned)row.track_no, (unsigned)ra.codec,
-             (unsigned)ra.channels, ra.sample_rate, ra.core_asset);
+             (unsigned)ra.channels, (unsigned)ra.bits_per_sample,
+             ra.sample_rate, ra.core_asset);
     }
-    check(with_frame == 10u, "every record carries an AUDIO frame");
-    check(non_zero == 10u, "every record declares a NON-ZERO audio asset id");
-    check(agree == 10u, "the frame's asset agrees with the core's on all ten");
-    check(mp3_stereo == 10u, "all ten are MP3 44.1 kHz stereo");
-    {
-      uint32_t a;
-      uint32_t b;
-      uint32_t same = 0u;
-      for (a = 0u; a < 10u; a++) {
-        for (b = a + 1u; b < 10u; b++) {
-          if (ids[a] == ids[b]) {
-            same++;
-          }
-        }
-      }
-      check(same == 0u, "the ten audio ids are distinct");
-    }
-    printf("catalog_mount: the audio pack is the ten-id catalogue an id->bytes "
-           "test needs\n");
-    free(audio_pack);
+    check(with_frame == 3u,
+          "every record carries exactly one explicit 12-byte AUDIO frame");
+    check(none_zero == 3u,
+          "every AUDIO frame is codec NONE with all-zero fields");
+    check(core_zero == 3u,
+          "every record's core audio_asset is 0: the pre-provisioning refusal");
+    check(agree == 3u, "the NONE frame's asset agrees with the core's zero");
+    free(none_pack);
   }
 
   printf("catalog_mount: %d checks, %d failures\n", g_checks, g_failures);
