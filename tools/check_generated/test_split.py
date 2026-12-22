@@ -90,8 +90,10 @@ class SplitRegressionTests(unittest.TestCase):
             )
             # The fixture generator reports its own random temp dir; normalise it.
             import re
+
             outputs[tuple(arg)] = re.sub(
-                r"kdp-fixtures-check-[A-Za-z0-9_]+", "kdp-fixtures-check-XXX",
+                r"kdp-fixtures-check-[A-Za-z0-9_]+",
+                "kdp-fixtures-check-XXX",
                 result.stdout,
             )
         self.assertEqual(outputs[()], outputs[("--check",)])
@@ -110,8 +112,11 @@ class SplitRegressionTests(unittest.TestCase):
         self.assertIs(cg.RECORD_MACHINERY, record_machinery.RECORD_MACHINERY)
         self.assertEqual(
             record_machinery.RECORD_MACHINERY,
-            (record_machinery.pathlib.Path(record_machinery.__file__)
-             .with_name("record_machinery.inc").read_text(encoding="utf-8")),
+            (
+                record_machinery.pathlib.Path(record_machinery.__file__)
+                .with_name("record_machinery.inc")
+                .read_text(encoding="utf-8")
+            ),
         )
         self.assertTrue(cg._emit_record_machinery()[0].startswith("/* ---- TLV records"))
         self.assertIs(cg.PinUnusable, pins.PinUnusable)

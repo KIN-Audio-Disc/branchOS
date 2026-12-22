@@ -20,7 +20,6 @@ class PinUnusable(Exception):
     """The pinned inputs cannot produce the artefacts: report, never repair."""
 
 
-
 def pin_identity():
     """(commit, vendoredAt) for kin-graphics, straight from the pin manifest."""
     try:
@@ -40,4 +39,3 @@ def pin_text(relative):
         return path.read_text(encoding="utf-8")
     except OSError as error:
         raise PinUnusable(f"{path.relative_to(REPO_ROOT)}: cannot read the pin: {error}") from error
-

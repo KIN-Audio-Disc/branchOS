@@ -850,4 +850,3 @@ def derive_albatross_symbols():
             "",
         ]
     )
-

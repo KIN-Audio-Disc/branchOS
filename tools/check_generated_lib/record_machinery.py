@@ -9,8 +9,9 @@ no C change here.
 
 import pathlib
 
-RECORD_MACHINERY = (pathlib.Path(__file__).with_name("record_machinery.inc")
-                    .read_text(encoding="utf-8"))
+RECORD_MACHINERY = (
+    pathlib.Path(__file__).with_name("record_machinery.inc").read_text(encoding="utf-8")
+)
 
 
 def emit_record_machinery():

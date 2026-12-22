@@ -164,7 +164,6 @@ EXT_PAYLOAD_MAX = (1 << 8) - 1
 VARIABLE_WIDTH = 0
 
 
-
 class RecordField:
     """One field of a TLV record op, from an ops.json `record` entry.
 
@@ -260,7 +259,6 @@ ROW_RE = re.compile(
 )
 WIRE_DEFINE_RE = re.compile(r"#define\s+GFX_OP_(\w+)\s+0x([0-9A-Fa-f]+)U\s*$")
 FIELD_BYTES = {"u8": 1, "i16": 2, "u16": 2, "u32": 4, "i32": 4}
-
 
 
 def wire_constants():
