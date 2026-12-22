@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "lib-id3"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "lib-jpeg"
@@ -107,7 +107,7 @@ version = "0.3.0"
 
 [[package]]
 name = "lib-mp3"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "nb"

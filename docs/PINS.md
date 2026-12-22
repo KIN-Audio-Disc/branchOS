@@ -26,7 +26,7 @@ file. The prose around them is hand-written and stays.
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
 Tracked size: 38,642,552 bytes (36.85 MiB) — leafos 4,956,558, kin-graphics 2,462,159, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
-RTIC foundation: `rust/rtic/Cargo.lock` sha256 `9cc05701c35627ecef306d52fee324970178a139c0a3a27c6e91ce5cb8555b44` (rtic `2.4.0`).
+RTIC foundation: `rust/rtic/Cargo.lock` sha256 `d53697a0ace039be66b7c695d864dcc5891b3388fc131b666994e97c6928fadd` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
 The retired monorepo has been replaced by five public family repositories,
@@ -99,7 +99,7 @@ The MP3, ID3 and JPEG engines are not vendored trees: they are kin-lib's owned
 repository — with `default-features = false`, so the image still links one Rust
 archive (`libap510_rtic.a`). The host tests link kin-lib's `libkincapi.a`
 `lib-capi` facade from the same checkout. CI checks out kin-lib at the pinned
-commit `70306ed605794a612a6bb119c669acf997da970a`
+commit `838c89b368e9172c9ef751cabdf2e96ac67a826b`
 (`.github/workflows/ci.yml`, "Check out the pinned sibling kin-lib"); a missing
 kin-lib or cargo fails configure instead of falling back to a vendored codec.
 The retired in-tree `dr_mp3`, `src/id3.c` and `src/kdp_jpeg_{decode,encode}.c`

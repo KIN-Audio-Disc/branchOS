@@ -161,22 +161,11 @@ fn v1_key(frame_id: &str) -> Option<&'static str> {
 
 /// `lib-id3`'s strict ingest parser over a real on-disk ID3v2 tag.
 ///
-/// `lib-id3` strict selects its version from the header pair it calls
-/// `(2, major)` (its tests and `docs/ID3_ENGINE.md`: "strict admits exactly
-/// the header pairs `(2,2)`, `(2,3)`, `(2,4)`"), while the ID3v2 wire header is
-/// `ID3` + major + revision (`ID3\x03\x00` = v2.3). The two bytes are
-/// translated here — bytes 3/4 become `(2, major)` — so a real v2.2/v2.3/v2.4
-/// tag is walked by the owned engine with its named refusals; anything whose
-/// major byte is outside 2..=4 is handed to the engine untouched, so it still
-/// refuses with its own code (`UNSUPPORTED_VERSION` / `BAD_HEADER`).
+/// `lib-id3` 0.2.0 admits the ID3v2 wire header directly: `ID3` + major
+/// version + revision (`ID3\x02\x00` v2.2, `ID3\x03\x00` v2.3,
+/// `ID3\x04\x00` v2.4; any other pair is `UNSUPPORTED_VERSION`). No header
+/// translation sits between the file and the owned engine.
 fn parse_id3(blob: &[u8]) -> Result<id3::Document, id3::Refusal> {
-    if blob.len() >= 10 && &blob[0..3] == b"ID3" && blob[3] != 2 && (2..=4).contains(&blob[3]) {
-        let mut adapted = blob.to_vec();
-        let major = adapted[3];
-        adapted[3] = 2;
-        adapted[4] = major;
-        return id3::parse_id3(&adapted);
-    }
     id3::parse_id3(blob)
 }
 

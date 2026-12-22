@@ -40,7 +40,7 @@ jobs:
       - name: Check out the pinned sibling kin-lib (owned codec C ABI)
         run: |
           git clone https://github.com/KIN-Audio-Disc/kin-lib.git ../kin-lib
-          git -C ../kin-lib checkout --detach 70306ed605794a612a6bb119c669acf997da970a
+          git -C ../kin-lib checkout --detach 838c89b368e9172c9ef751cabdf2e96ac67a826b
           git -C ../kin-lib rev-parse HEAD
 
       # The quality job runs ~5 Arm cross builds + coverage from a cold cache

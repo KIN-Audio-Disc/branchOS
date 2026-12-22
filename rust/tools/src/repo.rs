@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use crate::{refuse, Res};
 
 /// The kin-lib pin CI checks out beside the repository (`.github/workflows/ci.yml`).
-pub const KIN_LIB_PIN: &str = "70306ed605794a612a6bb119c669acf997da970a";
+pub const KIN_LIB_PIN: &str = "838c89b368e9172c9ef751cabdf2e96ac67a826b";
 
 /// The repository root: `KIN_REPO_ROOT` when set, else the grandparent of the
 /// Cargo manifest directory (`rust/tools` → the checkout root).

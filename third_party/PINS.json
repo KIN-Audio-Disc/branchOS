@@ -2988,7 +2988,7 @@
   },
   "cargoLock": {
     "path": "rust/rtic/Cargo.lock",
-    "sha256": "9cc05701c35627ecef306d52fee324970178a139c0a3a27c6e91ce5cb8555b44",
+    "sha256": "d53697a0ace039be66b7c695d864dcc5891b3388fc131b666994e97c6928fadd",
     "rtic": "2.4.0",
     "note": "Resolved from crates.io for the RTIC foundation. Current RTIC 2 release with the thumbv8main-backend (Cortex-M55 BASEPRI ceilings) and no async executor; exact dependency bytes are pinned by the Cargo.lock digest in third_party/PINS.json, not by a second pin file."
   }
