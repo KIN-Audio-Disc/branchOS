@@ -56,7 +56,7 @@ Application runtime (`src/` + `rust/rtic/`)                ← THE SYSTEM OS
   ├─ NemaGFX 240x240 RGB565 renderer (the panel path; KDP mirrors the frame)
   ├─ audio and library service boundaries
   ├─ storage: eMMC via `nsx-emmc` → littlefs → pica catalog (docs/BOOT.md)
-  │    and `/audio.index` → `kin_asset_lookup` → bounded dr_mp3 decode
+  │    and `/audio.index` → `kin_asset_lookup` → bounded lib-mp3 decode
   ├─ NSX runtime API (`nsx_core_*`, delay, logging selection)
   ├─ miniBLE BLE host (GATT, SMP, KDP mirror, bond store) in this same image
   ├─ one `kdp_lock_*` owner (PRIMASK in `src/kdp_lock.c`)

@@ -59,7 +59,7 @@ entry point and one golden, so it is no longer two uncoordinated calls.
 | FIR smoke | `arm_fir_f32` (`cmsis_dsp_smoke.c:36-37`) | No identical primitive: noctilio has biquad (`noctilio_dsp.h:240-257`) | **Admitted as distinct CMSIS host smoke**, not an engine primitive; do not call FIR "biquad" |
 | INT8 clamp | `arm_clamp_s8` (`cmsis_nn_smoke.c:18`, called at `main.c:252`) | No noctilio equivalent | **Admitted as distinct CMSIS-NN boot smoke**, not an engine primitive; boot check stays |
 | Beat correlation | hand-rolled (`beat_sync.c:89`) | FFT/window primitives exist (`noctilio_dsp.h:94-211`) | Not a CMSIS call; re-place on the engine only with a differential golden |
-| Decode / pitch / resample | dr_mp3 + CMSIS gain | noctilio owns the primitives | Engine owns semantics; backend choice follows the device profile |
+| Decode / pitch / resample | lib-mp3 + CMSIS gain | noctilio owns the primitives; lib-mp3 is the owned MP3 codec C ABI (ADR 0005) | Engine owns semantics; backend choice follows the device profile |
 
 A backend is admitted **per primitive**: golden byte identity, or a named and
 reviewed bounded tolerance, otherwise a named refusal. `noctilio` already

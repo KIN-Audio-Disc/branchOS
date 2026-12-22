@@ -439,8 +439,9 @@ pack declares audio, the card has no `/audio.index`, and the answer is
 boot store to `audio_player_bind_asset_store()`. `audio_player_load()` parses
 the `audio/<64 hex>.<ext>` key (the ADR 0007 §2 extension set), passes its big-endian id to `kin_asset_lookup()`,
 and refuses playback unless the returned path matches and the file length is
-exact. dr_mp3 then streams through the one-page reader into the AIC3204 codec
-vtable and the I2S0 DMA ring — one bounded decode per native IRQ 92 hand-off.
+exact. The owned **lib-mp3** C ABI (`lib_mp3_*`, ADR 0005) then streams through
+the one-page reader into the AIC3204 codec vtable and the I2S0 DMA ring — one
+bounded decode per native IRQ 92 hand-off.
 `src/catalog_mount.h` still has no `audio_asset` field; the playback path reads
 the manifest directly rather than guessing a catalog row order.
 

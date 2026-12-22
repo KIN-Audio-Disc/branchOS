@@ -51,15 +51,17 @@ The following are architectural seams, not claims of working hardware support:
 - **PDM microphones:** bind the Ambiq PDM HAL/NSX audio module to confirmed
   pins and DMA buffers, then feed its half/full callbacks into
   `native_mailbox_push_from_isr()`.
-- **MP3 encode and DSP chain:** dr_mp3 decode is linked and driven one bounded
-  call per native hand-off from littlefs `/audio.index`; encoding, FIR/limiter/
-  mixer stages and device-cycle timing remain unproven hardware work.
+- **MP3 encode and DSP chain:** the owned lib-mp3 C ABI (ADR 0005) is linked
+  and driven one bounded call per native hand-off from littlefs `/audio.index`;
+  encoding, FIR/limiter/mixer stages and device-cycle timing remain unproven
+  hardware work.
 - **USB Audio Class:** the AmbiqSuite TinyUSB snapshot and Apollo5 device
   controller source are in `third_party/tinyusb`. UAC2 descriptors, isochronous
   feedback/clock policy, and board USB PHY validation are intentionally
   build-gated.
 - **Storage:** eMMC/littlefs and `/audio.index` are mounted at boot; ID3 parsing
-  and a persistent journal remain unproven.
+  (owned lib-id3 C ABI, ADR 0005, host-proven) and a persistent journal remain
+  unproven on hardware.
 - **Physical panel:** add the exact panel transport and timings after the
   240×240 part is selected. NemaGFX already renders the product-sized
   framebuffer independently of that choice.
@@ -70,7 +72,7 @@ The following are architectural seams, not claims of working hardware support:
 RTIC hardware tasks (run-to-completion, four sources only)
   +-- native mailbox hand-off (SOFTWARE0, IRQ 92)
   |      ISR producers -> fixed SPSC mailbox -> one bounded decode per hand-off
-  |      /audio.index -> kin_asset_lookup -> dr_mp3 -> codec vtable -> I2S0 DMA
+  |      /audio.index -> kin_asset_lookup -> lib-mp3 -> codec vtable -> I2S0 DMA
   +-- UI tick (SysTick, 30 Hz)
   |      UI source tick -> WAMR sketch -> capability API -> NemaGFX -> RGB565
   +-- library/housekeeping (STimer compare0, 4 Hz)
