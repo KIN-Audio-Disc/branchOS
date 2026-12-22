@@ -1299,7 +1299,7 @@ target_include_directories(test_creative_guest PRIVATE
     "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/include"
     "${PROJECT_ROOT}/third_party/kin-engines/gyrfalcon/ops/generated"
 )
-target_link_libraries(test_creative_guest PRIVATE gyrfalcon_color_host host_wamr)
+target_link_libraries(test_creative_guest PRIVATE gyrfalcon_color_host host_wamr m)
 kin_host_test(creative_guest test_creative_guest kdp)
 else()
   message(STATUS "creative guest host gate needs full vendored WAMR/leafOS trees; not registered in a filtered view")
