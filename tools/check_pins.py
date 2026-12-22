@@ -211,7 +211,7 @@ PINS = [
     Pin(
         name="kin-audio",
         repo="https://github.com/KIN-Audio-Disc/kin-audio.git",
-        commit="d1d4c52bb1e102ac71cd3578ca5069065d4e84ef",
+        commit="e586ec3af219ff30906ab9d2f813a8590b95f4f3",
         tag=None,
         vendored="third_party/kin-audio",
         from_tarball=True,

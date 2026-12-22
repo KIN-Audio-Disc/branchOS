@@ -13,7 +13,7 @@
  *
  * AUDIO (0x000A) lives in src/audio.c. It is registered here and nowhere
  * else, so `pica_frame_is_known` is the single statement of which ids this
- * reader understands (CATALOG.md §7.2, §7.6).
+ * reader understands (CATALOG.md §7.2, §7.6, §11.1).
  */
 #include "pica/pica.h"
 

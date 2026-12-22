@@ -4,10 +4,10 @@ Status: **live for authoring**; contract id `pica-cover-ingest/1`. This note
 owns the admission rules for user-supplied cover files. The implementation is
 `tools/picapack/cover_ingest.py`; `tools/picapack/picapack.py` calls it through
 `_decode_cover()` / `cover_source_bytes()` BEFORE Pillow decodes any pixel.
-`tests/test_cover_ingest.py` is the gate. **Pack format v2 is unchanged**:
-`docs/CATALOG.md` §7.5/§13 remain the wire authority; this contract decides
-which bytes may enter the existing crop → box → RGB444 pipeline. No new
-frame, artefact size or wire field is introduced.
+`tests/test_cover_ingest.py` is the gate. **The cover pipeline is unchanged by
+the v3 wire amendment**: `docs/CATALOG.md` §7.5/§13 remain the wire authority;
+this contract decides which bytes may enter the existing crop → box → RGB444
+pipeline. No new frame, artefact size or cover wire field is introduced.
 
 ## Why a separate admission step
 
@@ -73,10 +73,13 @@ second exact 2x2 box of the 352x352 source; panel level = `(3n+7)//15` packed
 | golden/valid-sample-webp.rgb444-176.bin | 61952 | `d69cdf425432e43b712e90584c57935a1554838575b6360d9973cf347ecf930f` |
 | golden/valid-sample-webp.rgb222-52.bin | 2704 | `3026984ea784980265dea10d6f2b1a5158c8dd74e9124b30e525062351318340` |
 
-The shipped `fixtures/catalog.seed.pack` stays
-`0220035df81bf2a1f3c526fd5fc1de9af76bf329525cec425ba5f4336b490b4a`;
-`test_catalog_seed_golden_did_not_move` asserts it. No existing golden moved,
-so no re-baseline of the ten vendored masters was needed.
+The shipped `fixtures/catalog.seed.pack` is
+`a3b960ea810391a3520a70cfe535839f783cab0448122f60eb827ded7f62d70b` (676,908 B);
+`test_catalog_seed_golden_did_not_move` asserts it. The cover-ingest goldens
+and the authoring pixel pipeline did not move; the pack digest changed only
+because the breaking v3 wire amendment replaces the v2 pair of audio frames
+with one 12-byte `AUDIO` frame per record, so no re-baseline of the ten
+vendored masters was needed.
 
 ## Pillow 13.0.0: role, footprint, decision
 
