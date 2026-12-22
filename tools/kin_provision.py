@@ -19,9 +19,11 @@ an MSC-style copy can drop onto a provisioned filesystem (``--mode tree``):
                           own writer (``kin_lfs_catalog_write``, which refuses a
                           second write);
   ``/audio.index``         the manifest in the pinned 40-byte-per-entry format;
-  ``audio/<sha256>.mp3``   the bytes, named by the FULL digest — the same key
-                          the website fetches from R2, so no mapping table sits
-                          between the two media.
+  ``audio/<sha256>.<ext>`` the bytes, named by the FULL digest plus the
+                          codec's extension (ADR 0007 §2: mp3, wav, flac, aac,
+                          opus, ogg, m4a) — the same key the website fetches
+                          from R2, so no mapping table sits between the two
+                          media.
 
 How the image is written
 ------------------------
@@ -40,7 +42,8 @@ Each of these stops the run with a named reason and a nonzero exit:
     ``total_size`` is not the file's size;
   * the manifest is not the documented JSON, or an entry's ``id`` is not the
     first four bytes of its own ``sha256``, or ``id == 0``, or two entries share
-    an id or a digest, or a ``key`` disagrees with the digest;
+    an id or a digest, or a ``key`` is not ``audio/<sha256>.<ext>`` with a
+    digest matching its own ``sha256`` and an extension from the codec set;
   * an asset the manifest names is missing from ``--audio``, has a different
     size, or hashes to a different digest;
   * the image is too small for what was asked to be written (littlefs returns
@@ -89,11 +92,41 @@ BLOCK_BYTES = 4096
 ERASE_BYTES = 4096
 COPY_CHUNK = 1 << 16
 
-ASSET_KEY = "audio/{sha256}.mp3"
+ASSET_KEY_PREFIX = "audio/"
+# ADR 0007 §2 / pica CATALOG.md §7.7: codec value -> asset key extension.
+# The manifest may use any of these; MP3 stays the default for a keyless
+# legacy manifest and existing fixtures.
+AUDIO_EXT_BY_CODEC = {
+    1: "mp3",
+    2: "wav",
+    3: "flac",
+    4: "aac",
+    5: "opus",
+    6: "ogg",
+    7: "m4a",
+}
+AUDIO_EXTENSIONS = frozenset(AUDIO_EXT_BY_CODEC.values())
+DEFAULT_ASSET_EXT = "mp3"
 
 
 class ProvisionError(Exception):
     """A refusal: the input is not something this tool will write."""
+
+
+def validate_asset_key(key: str, digest: str) -> str:
+    """Require ``audio/<sha256>.<ext>`` with ext from the ADR 0007 set.
+
+    Returns the extension. The digest must be the entry's own sha256, so a
+    mislabelled key cannot make a host read one asset's bytes for another id.
+    """
+    if not isinstance(key, str) or not key.startswith(ASSET_KEY_PREFIX):
+        refuse(f"key {key!r} is not 'audio/<sha256>.<ext>'")
+    rest = key[len(ASSET_KEY_PREFIX) :]
+    stem, dot, ext = rest.rpartition(".")
+    if not dot or stem != digest or ext not in AUDIO_EXTENSIONS:
+        allowed = ", ".join(sorted(AUDIO_EXTENSIONS))
+        refuse(f"key {key!r} is not 'audio/<sha256>.<ext>' (ext one of {allowed})")
+    return ext
 
 
 @dataclass(frozen=True)
@@ -101,10 +134,15 @@ class Asset:
     id: int
     size: int
     sha256: str
+    key: str
 
     @property
-    def key(self) -> str:
-        return ASSET_KEY.format(sha256=self.sha256)
+    def ext(self) -> str:
+        return self.key.rsplit(".", 1)[1]
+
+    @property
+    def filename(self) -> str:
+        return self.key[len(ASSET_KEY_PREFIX) :]
 
 
 def refuse(message: str) -> None:
@@ -170,8 +208,10 @@ def load_manifest(path: pathlib.Path) -> list[Asset]:
             refuse(f"assets[{index}]: bytes must be a positive integer")
 
         key = entry.get("key")
-        if key is not None and key != ASSET_KEY.format(sha256=digest):
-            refuse(f"assets[{index}]: key {key!r} is not 'audio/<sha256>.mp3'")
+        if key is None:
+            key = f"audio/{digest}.{DEFAULT_ASSET_EXT}"
+        else:
+            validate_asset_key(key, digest)
 
         if declared_id in seen_ids:
             refuse(f"assets[{index}]: id {declared_id} is used twice")
@@ -179,7 +219,7 @@ def load_manifest(path: pathlib.Path) -> list[Asset]:
             refuse(f"assets[{index}]: sha256 {digest} appears twice")
         seen_ids[declared_id] = digest
         seen_digests.add(digest)
-        assets.append(Asset(id=declared_id, size=size, sha256=digest))
+        assets.append(Asset(id=declared_id, size=size, sha256=digest, key=key))
 
     if not assets:
         refuse(f"manifest declares no assets: {path}")
@@ -257,7 +297,7 @@ def collect_audio(
         refuse(f"audio directory not found: {audio_dir}")
     sources: dict[str, pathlib.Path] = {}
     for asset in assets:
-        candidate = audio_dir / f"{asset.sha256}.mp3"
+        candidate = audio_dir / asset.filename
         if not candidate.is_file():
             refuse(
                 f"asset {asset.id} ({asset.key}) is missing from {audio_dir}: "
@@ -299,7 +339,7 @@ def write_tree(
     (out_dir / "catalog.pica").write_bytes(pack)
     (out_dir / "audio.index").write_bytes(index)
     for asset in assets:
-        shutil.copyfile(sources[asset.sha256], audio_out / f"{asset.sha256}.mp3")
+        shutil.copyfile(sources[asset.sha256], audio_out / asset.filename)
 
 
 def verify_tree(out_dir: pathlib.Path, pack: bytes, index: bytes, assets: list[Asset]) -> int:
@@ -312,7 +352,7 @@ def verify_tree(out_dir: pathlib.Path, pack: bytes, index: bytes, assets: list[A
     if not index_path.is_file() or index_path.read_bytes() != index:
         refuse(f"read-back: {index_path} does not reproduce the manifest")
     for asset in assets:
-        path = out_dir / "audio" / f"{asset.sha256}.mp3"
+        path = out_dir / asset.key
         if not path.is_file():
             refuse(f"read-back: {path} is missing")
         digest = hashlib.sha256()
@@ -705,7 +745,7 @@ def write_image(
 ) -> int:
     """Write the image with the compiled helper, then read every file back out."""
     order = ["/catalog.pica", "/audio.index"]
-    order += [f"audio/{asset.sha256}.mp3" for asset in assets]
+    order += [asset.key for asset in assets]
     list_path = work_dir / "image.list"
     list_path.write_text(
         "".join(f"{lfs_path}\t{_staging_source(staging, lfs_path)}\n" for lfs_path in order),
@@ -789,7 +829,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--manifest", required=True, type=pathlib.Path, help="assets manifest (catalog.assets.json)"
     )
     parser.add_argument(
-        "--audio", required=True, type=pathlib.Path, help="directory of <sha256>.mp3 files"
+        "--audio",
+        required=True,
+        type=pathlib.Path,
+        help="directory of <sha256>.<ext> files "
+        "(ext per codec: mp3, wav, flac, aac, opus, ogg, m4a)",
     )
     parser.add_argument("--out", required=True, type=pathlib.Path, help="image file or tree root")
     parser.add_argument(

@@ -903,8 +903,9 @@ add_executable(test_storage_nand_geometry
 )
 target_link_libraries(test_storage_nand_geometry PRIVATE host_littlefs)
 
-# The asset store (src/asset_store.c): id -> audio/<sha256>.mp3 through the
-# manifest and the littlefs stream primitive. It is compiled here rather than
+# The asset store (src/asset_store.c): id -> audio/<sha256>.<ext> (ADR 0007
+# §2 ext set: mp3/wav/flac/aac/opus/ogg/m4a) through the manifest and the
+# littlefs stream primitive. It is compiled here rather than
 # into host_littlefs because the firmware binary does not carry it yet on the
 # host side; the ARM target does (CMakeLists.txt, branchos).
 add_executable(test_asset_store

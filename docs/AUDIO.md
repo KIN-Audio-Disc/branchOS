@@ -296,9 +296,20 @@ The gap recorded here has since been closed by the RTIC one-image integrations:
 `src/system_tasks.c`, and `config/image-symbols.json` requires `aic3204_i2c_init`,
 `i2s_out_init` and the `am_hal_i2s` anchor. Playback runs littlefs `/audio.index`
 → `kin_asset_lookup` → bounded dr_mp3 decode → the codec vtable → I2S0 DMA,
-one bounded decode per native IRQ 92 hand-off. This is still register/wiring
-proof only: no board measurement of bit phase, channel order or DMA timing has
-been made.
+one bounded decode per native IRQ 92 hand-off.
+
+The catalog's audio declaration is pica's `AUDIO` (`0x000A`, frozen MP3) with
+the additive `AUDIO2` (`0x000B`) frame of ADR 0007 §2 carrying codec (1..7),
+channels, `bits_per_sample`, bare-Hz `sample_rate` and asset id. Asset bytes
+live at `audio/<sha256>.<ext>` with ext mapped per codec
+(mp3→`mp3`, wav→`wav`, flac→`flac`, aac→`aac`, opus→`opus`, vorbis→`ogg`,
+alac→`m4a`); `audio_player_load()` accepts that extension set against
+`KIN_ASSET_PATH_MAX` 76, and the asset store probes the set because the frozen
+`/audio.index` entry has no extension. Decode is still dr_mp3 in this stage —
+no codec cutover — so MP3 playback and the existing fixtures are unchanged.
+
+This is still register/wiring proof only: no board measurement of bit phase,
+channel order or DMA timing has been made.
 
 ## Not proven without hardware
 

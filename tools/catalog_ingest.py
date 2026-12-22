@@ -7,7 +7,9 @@ What it produces, and who makes the bytes
 -----------------------------------------
     <out>/catalog.pica            the pica v2 pack, written by the PIN's packer
     <out>/catalog.assets.json     the assets manifest, written by the PIN's exporter
-    <out>/audio/<sha256>.mp3      the bytes, named by their own digest
+    <out>/audio/<sha256>.<ext>    the bytes, named by their own digest and
+                                  the codec's extension (ADR 0007 §2: mp3,
+                                  wav, flac, aac, opus, ogg, m4a)
     <out>/catalog.img             a littlefs image, written by tools/kin_provision.py
 
 None of those formats is re-implemented here. This tool's only job is the part
@@ -73,9 +75,11 @@ import importlib.util
 import json
 import pathlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 
 # ---- where things live -----------------------------------------------------
 
@@ -95,6 +99,110 @@ BITRATE = "128k"
 # with --transcode. Anything else in the folder is not audio and is skipped.
 MP3_SUFFIX = {".mp3"}
 TRANSCODE_SUFFIX = {".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".aiff", ".aif", ".wma"}
+
+# ---- pica wire: AUDIO / AUDIO2 frames and the asset key (ADR 0007 §2) ----
+PICA_MAGIC = b"PICA"
+PICA_VERSION = 2
+PICA_HEADER_SIZE = 48
+PICA_CORE_SIZE = 36
+PICA_RECORD_COUNT_OFF = 16
+PICA_RECORDS_OFF = 32
+PICA_TOTAL_SIZE_OFF = 36
+
+FRAME_AUDIO = 0x000A
+FRAME_AUDIO2 = 0x000B
+AUDIO_PAYLOAD_LEN = 10
+AUDIO2_PAYLOAD_LEN = 12
+
+AUDIO_CODEC_NONE = 0
+AUDIO_CODEC_MP3 = 1
+AUDIO_CODEC_WAV = 2
+AUDIO_CODEC_FLAC = 3
+AUDIO_CODEC_AAC = 4
+AUDIO_CODEC_OPUS = 5
+AUDIO_CODEC_VORBIS = 6
+AUDIO_CODEC_ALAC = 7
+
+# ADR 0007 §2 ext map; vorbis uses .ogg and alac .m4a.
+AUDIO_EXT_BY_CODEC = {
+    AUDIO_CODEC_MP3: "mp3",
+    AUDIO_CODEC_WAV: "wav",
+    AUDIO_CODEC_FLAC: "flac",
+    AUDIO_CODEC_AAC: "aac",
+    AUDIO_CODEC_OPUS: "opus",
+    AUDIO_CODEC_VORBIS: "ogg",
+    AUDIO_CODEC_ALAC: "m4a",
+}
+AUDIO_EXTENSIONS = frozenset(AUDIO_EXT_BY_CODEC.values())
+AUDIO_BITS_BY_CODEC = {
+    AUDIO_CODEC_MP3: (16,),
+    AUDIO_CODEC_WAV: (8, 16, 24, 32),
+    AUDIO_CODEC_FLAC: (8, 16, 24),
+    AUDIO_CODEC_AAC: (16,),
+    AUDIO_CODEC_OPUS: (16,),
+    AUDIO_CODEC_VORBIS: (16,),
+    AUDIO_CODEC_ALAC: (16, 24, 32),
+}
+AUDIO_CODEC_NAMES = {
+    v: k
+    for k, v in {
+        "NONE": AUDIO_CODEC_NONE,
+        "MP3": AUDIO_CODEC_MP3,
+        "WAV": AUDIO_CODEC_WAV,
+        "FLAC": AUDIO_CODEC_FLAC,
+        "AAC": AUDIO_CODEC_AAC,
+        "OPUS": AUDIO_CODEC_OPUS,
+        "VORBIS": AUDIO_CODEC_VORBIS,
+        "ALAC": AUDIO_CODEC_ALAC,
+    }.items()
+}
+
+ASSET_KEY_PREFIX = "audio/"
+
+
+def asset_key_for(codec: int, sha256: str) -> str:
+    """The content-addressed key audio/<sha256>.<ext> for a codec value."""
+    if codec not in AUDIO_EXT_BY_CODEC:
+        refuse(f"codec {codec!r} has no audio asset extension")
+    return f"{ASSET_KEY_PREFIX}{sha256}.{AUDIO_EXT_BY_CODEC[codec]}"
+
+
+def validate_asset_key(key, sha256: str, codec: int | None = None) -> str:
+    """Accept audio/<sha256>.<ext>, and ext agrees with `codec` when given."""
+    if not isinstance(key, str) or not key.startswith(ASSET_KEY_PREFIX):
+        refuse(f"manifest key {key!r} is not 'audio/<sha256>.<ext>'")
+    rest = key[len(ASSET_KEY_PREFIX) :]
+    stem, dot, ext = rest.rpartition(".")
+    if not dot or stem != sha256 or ext not in AUDIO_EXTENSIONS:
+        allowed = ", ".join(sorted(AUDIO_EXTENSIONS))
+        refuse(f"manifest key {key!r} is not 'audio/<sha256>.<ext>' (ext one of {allowed})")
+    if codec is not None:
+        want = AUDIO_EXT_BY_CODEC.get(codec)
+        if want is None:
+            refuse(f"codec {codec!r} has no audio asset extension")
+        if ext != want:
+            refuse(
+                f"manifest key {key!r} has extension .{ext} but codec "
+                f"{AUDIO_CODEC_NAMES.get(codec, codec)} uses .{want}"
+            )
+    return ext
+
+
+@dataclass(frozen=True)
+class AudioParams:
+    codec: int
+    channels: int
+    bits_per_sample: int
+    sample_rate: int
+    asset: int
+
+
+@dataclass
+class PackRecordAudio:
+    record_id: int
+    core_asset: int
+    audio: AudioParams | None
+
 
 # Layer III sample tables (ISO/IEC 11172-3 / 13818-3). MP3 means Layer III; a
 # file whose first frame says otherwise is refused rather than guessed at.
@@ -450,7 +558,19 @@ def transcode(source: pathlib.Path, target: pathlib.Path) -> None:
 
 class Track:
     def __init__(
-        self, source, staged, digest, size, duration, rate, channels, tags, number, source_of_number
+        self,
+        source,
+        staged,
+        digest,
+        size,
+        duration,
+        rate,
+        channels,
+        tags,
+        number,
+        source_of_number,
+        codec=AUDIO_CODEC_MP3,
+        bits_per_sample=16,
     ):
         self.source = source
         self.staged = staged
@@ -462,10 +582,16 @@ class Track:
         self.tags = tags
         self.number = number
         self.number_source = source_of_number
+        self.codec = codec
+        self.bits_per_sample = bits_per_sample
 
     @property
     def asset_id(self) -> int:
         return int(self.digest[:8], 16)
+
+    @property
+    def asset_key(self) -> str:
+        return asset_key_for(self.codec, self.digest)
 
     @property
     def title(self) -> str:
@@ -631,7 +757,7 @@ def rows_for(releases: list[dict]) -> list[dict]:
                     "table": "asset",
                     "row": {
                         "sha256": track.digest,
-                        "path": f"audio/{track.digest}.mp3",
+                        "path": track.asset_key,
                         "bytes": track.size,
                     },
                 }
@@ -651,7 +777,7 @@ def rows_for(releases: list[dict]) -> list[dict]:
                         "title": track.title,
                         "duration_s": track.duration,
                         "audio_sha256": track.digest,
-                        "audio_codec": CODEC,
+                        "audio_codec": AUDIO_CODEC_NAMES[track.codec],
                         "audio_sample_rate": track.rate,
                         "audio_channels": track.channels,
                     },
@@ -676,6 +802,160 @@ def write_rows(path: pathlib.Path, rows: list[dict]) -> None:
         handle.write(json.dumps({"format": "pica-master-jsonl", "version": 1}) + "\n")
         for row in rows:
             handle.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+# ---- the pica pack frame walk (AUDIO / AUDIO2) ---------------------------
+
+
+def _parse_audio_frames(record_id: int, core_asset: int, audio, audio2) -> AudioParams | None:
+    """Resolve one record's frames per ADR 0007 §2.
+
+    Prefer AUDIO2, fall back to AUDIO. Both present must agree on codec 1/MP3
+    and the shared fields (channels, sample_rate, asset), else refuse. A
+    malformed AUDIO2 is refused and NEVER hidden by falling back. Repeated
+    frames are refused by the walker before this is called.
+    """
+    a = None
+    a2 = None
+    if audio is not None:
+        size, payload = audio
+        if size != AUDIO_PAYLOAD_LEN:
+            refuse(
+                f"record {record_id} carries an AUDIO frame of {size} payload "
+                f"bytes, want {AUDIO_PAYLOAD_LEN}"
+            )
+        codec, channels, rate, asset = struct.unpack("<BBII", payload)
+        if codec not in (AUDIO_CODEC_NONE, AUDIO_CODEC_MP3):
+            refuse(f"record {record_id}: AUDIO codec {codec} is not NONE/MP3")
+        if codec == AUDIO_CODEC_NONE:
+            if rate != 0 or channels != 0:
+                refuse(
+                    f"record {record_id}: AUDIO NONE carries rate={rate} "
+                    f"channels={channels}; NONE states no audio metadata"
+                )
+        else:
+            if rate == 0 or channels not in (1, 2):
+                refuse(f"record {record_id}: AUDIO MP3 states channels={channels} rate={rate}")
+        if asset != core_asset:
+            refuse(f"record {record_id}: AUDIO asset {asset} != core audio_asset {core_asset}")
+        a = AudioParams(
+            codec,
+            channels,
+            0 if codec == AUDIO_CODEC_NONE else 16,
+            rate,
+            asset,
+        )
+
+    if audio2 is not None:
+        size, payload = audio2
+        if size != AUDIO2_PAYLOAD_LEN:
+            refuse(
+                f"record {record_id} carries an AUDIO2 frame of {size} payload "
+                f"bytes, want {AUDIO2_PAYLOAD_LEN}"
+            )
+        codec, channels, bits, rate, asset = struct.unpack("<HBBII", payload)
+        if codec not in AUDIO_EXT_BY_CODEC:
+            refuse(f"record {record_id}: AUDIO2 codec {codec} is outside 1..7")
+        if channels not in (1, 2):
+            refuse(f"record {record_id}: AUDIO2 channels {channels} is not 1 or 2")
+        legal_bits = AUDIO_BITS_BY_CODEC[codec]
+        if bits not in legal_bits:
+            refuse(
+                f"record {record_id}: AUDIO2 bits_per_sample {bits} is illegal "
+                f"for codec {AUDIO_CODEC_NAMES.get(codec, codec)} "
+                f"(want {'/'.join(str(b) for b in legal_bits)})"
+            )
+        if rate == 0:
+            refuse(f"record {record_id}: AUDIO2 sample_rate is 0")
+        if asset == 0:
+            refuse(f"record {record_id}: AUDIO2 asset 0 is not allowed")
+        if asset != core_asset:
+            refuse(f"record {record_id}: AUDIO2 asset {asset} != core audio_asset {core_asset}")
+        a2 = AudioParams(codec, channels, bits, rate, asset)
+
+    if a is not None and a2 is not None:
+        if a.codec != AUDIO_CODEC_MP3 or a2.codec != AUDIO_CODEC_MP3:
+            refuse(
+                f"record {record_id}: AUDIO codec {a.codec} and AUDIO2 codec "
+                f"{a2.codec} must both be MP3 when both frames are present"
+            )
+        if (a.channels, a.sample_rate, a.asset) != (
+            a2.channels,
+            a2.sample_rate,
+            a2.asset,
+        ):
+            refuse(
+                f"record {record_id}: AUDIO and AUDIO2 disagree on the shared "
+                f"fields (channels {a.channels}/{a2.channels}, rate "
+                f"{a.sample_rate}/{a2.sample_rate}, asset {a.asset}/{a2.asset})"
+            )
+    if a2 is not None:
+        return a2
+    return a
+
+
+def parse_pack_audio(image: bytes) -> list[PackRecordAudio]:
+    """Walk a pica v2 pack's records and resolve AUDIO / AUDIO2 per record.
+
+    Mirrors the pica reader contract (ADR 0007 §2): prefer AUDIO2, fall back
+    to AUDIO, repeated AUDIO2 (or AUDIO) is refused, a malformed AUDIO2 never
+    falls back, both present must agree on MP3 and the shared fields, and a
+    non-MP3 record carries only AUDIO2. Unknown frames are skipped by size.
+    """
+    if len(image) < PICA_HEADER_SIZE:
+        refuse(f"not a pica pack: {len(image)} bytes is shorter than the header")
+    if image[:4] != PICA_MAGIC:
+        refuse("not a pica pack: magic is not PICA")
+    version, header_size = struct.unpack_from("<HH", image, 4)
+    if version != PICA_VERSION or header_size != PICA_HEADER_SIZE:
+        refuse(f"not a pica v2 pack: version {version}, header size {header_size}")
+    record_count = struct.unpack_from("<I", image, PICA_RECORD_COUNT_OFF)[0]
+    records_off = struct.unpack_from("<I", image, PICA_RECORDS_OFF)[0]
+    total_size = struct.unpack_from("<I", image, PICA_TOTAL_SIZE_OFF)[0]
+    if total_size > len(image) or total_size < PICA_HEADER_SIZE or records_off > total_size:
+        refuse(
+            f"pica pack header states total_size {total_size} / records_off "
+            f"{records_off}, outside the {len(image)}-byte image"
+        )
+
+    out: list[PackRecordAudio] = []
+    at = records_off
+    for _ in range(record_count):
+        if at + PICA_CORE_SIZE > total_size:
+            refuse(f"record section ends at {at + PICA_CORE_SIZE}, past {total_size}")
+        record_id = struct.unpack_from("<I", image, at)[0]
+        core_asset = struct.unpack_from("<I", image, at + 30)[0]
+        frame_count = struct.unpack_from("<H", image, at + 34)[0]
+        at += PICA_CORE_SIZE
+        audio = None
+        audio2 = None
+        for _ in range(frame_count):
+            if at + 4 > total_size:
+                refuse(f"record {record_id}: frame header runs past the pack end")
+            frame_id, size = struct.unpack_from("<HH", image, at)
+            payload_at = at + 4
+            if payload_at + size > total_size:
+                refuse(
+                    f"record {record_id}: frame 0x{frame_id:04X} size {size} runs past the pack end"
+                )
+            payload = image[payload_at : payload_at + size]
+            if frame_id == FRAME_AUDIO:
+                if audio is not None:
+                    refuse(f"record {record_id} carries more than one AUDIO frame")
+                audio = (size, payload)
+            elif frame_id == FRAME_AUDIO2:
+                if audio2 is not None:
+                    refuse(f"record {record_id} carries more than one AUDIO2 frame")
+                audio2 = (size, payload)
+            at = payload_at + size
+        out.append(
+            PackRecordAudio(
+                record_id=record_id,
+                core_asset=core_asset,
+                audio=_parse_audio_frames(record_id, core_asset, audio, audio2),
+            )
+        )
+    return out
 
 
 # ---- the pin -------------------------------------------------------------
@@ -731,14 +1011,6 @@ class Pin:
             argv += ["--allow-missing-art", ",".join(str(n) for n in artless)]
         return run(argv, "audio_fetch manifest (master -> catalog.assets.json)")
 
-    def record_audio(self, image: bytes):
-        """The pin's own wire walker, so the check is not a second reader."""
-        spec = importlib.util.spec_from_file_location("kin_picapack", self.picapack)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["kin_picapack"] = module
-        spec.loader.exec_module(module)
-        return module.record_audio(image)
-
 
 # ---- the command ---------------------------------------------------------
 
@@ -748,7 +1020,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="catalog_ingest",
         description=(
             "Ingest a directory of audio into the three inputs provisioning needs: "
-            "a pica v2 pack, catalog.assets.json and audio/<sha256>.mp3."
+            "a pica v2 pack, catalog.assets.json and audio/<sha256>.<ext>."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -848,9 +1120,9 @@ def main(argv: list[str]) -> int:
 
         audio_dir = staging / "audio"
         for track in tracks:
-            track.staged.replace(audio_dir / f"{track.digest}.mp3")
+            track.staged.replace(audio_dir / f"{track.digest}.{AUDIO_EXT_BY_CODEC[track.codec]}")
 
-        _check_pack(pin, pack, tracks)
+        _check_pack(pack, tracks)
         _check_manifest(manifest, tracks)
 
         image: pathlib.Path | None = None
@@ -911,28 +1183,44 @@ def _default_budget(pin: Pin) -> int:
     return int(module.DEFAULT_BUDGET)
 
 
-def _check_pack(pin: Pin, pack: pathlib.Path, tracks: list[Track]) -> None:
-    """Read the pack back with the PIN's wire walker and require every id."""
+def _check_pack(pack: pathlib.Path, tracks: list[Track]) -> None:
+    """Walk the pack's AUDIO / AUDIO2 frames and require every ingested id."""
     image = pack.read_bytes()
-    found = pin.record_audio(image)
+    found = parse_pack_audio(image)
     if len(found) != len(tracks):
         refuse(
             f"the pack holds {len(found)} record(s) but {len(tracks)} track(s) were "
             "ingested; a partial catalogue is never published"
         )
-    declared = {track.asset_id for track in tracks}
-    for record_id, core_asset, frames in found:
+    by_id = {track.asset_id: track for track in tracks}
+    seen: set[int] = set()
+    for record in found:
+        record_id = record.record_id
+        core_asset = record.core_asset
+        audio = record.audio
         if core_asset == 0:
             refuse(f"record {record_id} carries audio id 0 ('no audio') after ingest")
-        if core_asset not in declared:
+        if core_asset not in by_id:
             refuse(f"record {record_id} names asset {core_asset}, which was not ingested")
-        if len(frames) != 1:
-            refuse(f"record {record_id} carries {len(frames)} AUDIO frame(s), want 1")
-        codec, channels, rate, asset = frames[0]
-        if asset != core_asset:
-            refuse(f"record {record_id}: AUDIO frame id {asset} != core id {core_asset}")
-        if channels not in (1, 2) or rate <= 0:
-            refuse(f"record {record_id}: AUDIO frame states {channels} ch at {rate} Hz")
+        if core_asset in seen:
+            refuse(f"record {record_id} repeats asset id {core_asset}")
+        seen.add(core_asset)
+        track = by_id[core_asset]
+        if audio is None or audio.codec == AUDIO_CODEC_NONE:
+            refuse(f"record {record_id} carries no AUDIO or AUDIO2 parameters")
+        if audio.codec != track.codec:
+            refuse(
+                f"record {record_id}: pack states codec "
+                f"{AUDIO_CODEC_NAMES.get(audio.codec, audio.codec)} but the track "
+                f"is {AUDIO_CODEC_NAMES.get(track.codec, track.codec)}"
+            )
+        if audio.asset != core_asset:
+            refuse(f"record {record_id}: audio frame asset {audio.asset} != core id {core_asset}")
+        if audio.channels not in (1, 2) or audio.sample_rate <= 0:
+            refuse(
+                f"record {record_id}: audio frame states {audio.channels} ch at "
+                f"{audio.sample_rate} Hz"
+            )
 
 
 def _check_manifest(manifest: pathlib.Path, tracks: list[Track]) -> None:
@@ -951,8 +1239,7 @@ def _check_manifest(manifest: pathlib.Path, tracks: list[Track]) -> None:
         entry = described[digest]
         if int(entry["id"]) != track.asset_id:
             refuse(f"{digest[:12]}: manifest id {entry['id']} != {track.asset_id}")
-        if entry.get("key") != f"audio/{digest}.mp3":
-            refuse(f"{digest[:12]}: manifest key {entry.get('key')!r} is not audio/<sha256>.mp3")
+        validate_asset_key(entry.get("key"), digest, track.codec)
 
 
 def _publish(staging: pathlib.Path, out: pathlib.Path, image: str | None, keep: bool) -> None:

@@ -1,8 +1,13 @@
 /* asset_store.c — id -> file, over the littlefs stream primitive.
  *
  * Implements `src/asset_store.h`: the `/audio.index` manifest format, the
- * binary search that resolves a 32-bit id to `audio/<sha256>.mp3`, the size
+ * binary search that resolves a 32-bit id to `audio/<sha256>.<ext>`, the size
  * check against the manifest, and a streaming read through the caller's buffer.
+ *
+ * The manifest entry carries no extension, so resolution probes the frozen
+ * ADR 0007 §2 extension set in codec order (mp3, wav, flac, aac, opus, ogg,
+ * m4a) and takes the first file present; the manifest key's extension is
+ * where the provisioner put the bytes.
  *
  * No littlefs call appears in this file. Every byte of media comes through
  * `kin_lfs_stream_*` / `kin_lfs_file_size` (src/storage_lfs.c), which is where
@@ -52,11 +57,18 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *data, uint32_t len) {
  *
  * AUDIO.md §4: `asset = int(sha256[0:8], 16)`, i.e. the first four digest bytes
  * read big-endian, with 0 reserved. The path is the FULL digest in lowercase
- * hex, because that is the key both media use (one key, two media). */
+ * hex plus the codec's extension, because that is the key both media use (one
+ * key, two media). The extension set is ADR 0007 §2; order matches the codec
+ * enum so a digest has one deterministic probe order. */
 static uint32_t id_from_digest(const uint8_t *digest) {
     return ((uint32_t)digest[0] << 24) | ((uint32_t)digest[1] << 16) | ((uint32_t)digest[2] << 8) |
            (uint32_t)digest[3];
 }
+
+static const char *const s_asset_exts[] = {"mp3", "wav", "flac", "aac", "opus", "ogg", "m4a"};
+#define KIN_ASSET_EXT_COUNT ((uint32_t)(sizeof(s_asset_exts) / sizeof(s_asset_exts[0])))
+
+static int from_lfs(int status);
 
 static void hex_digest(const uint8_t *digest, char *out) {
     static const char digits[16] = {'0', '1', '2', '3', '4', '5', '6', '7',
@@ -69,19 +81,60 @@ static void hex_digest(const uint8_t *digest, char *out) {
     out[2u * KIN_ASSET_SHA256_BYTES] = '\0';
 }
 
-/* "audio/" + 64 hex + ".mp3" -> KIN_ASSET_PATH_MAX bytes, NUL included. */
-static void build_path(const uint8_t *digest, char *out) {
+/* "audio/" + 64 hex + "." + ext -> KIN_ASSET_PATH_MAX bytes, NUL included. */
+static void build_path_ext(const uint8_t *digest, const char *ext, char *out) {
     uint32_t i;
+    uint32_t at;
     static const char prefix[] = KIN_ASSET_DIR_PREFIX;
-    for (i = 0; prefix[i] != '\0'; i++) {
-        out[i] = prefix[i];
+    for (at = 0u; prefix[at] != '\0'; at++) {
+        out[at] = prefix[at];
     }
-    hex_digest(digest, out + i);
-    out[i + 2u * KIN_ASSET_SHA256_BYTES] = '.';
-    out[i + 2u * KIN_ASSET_SHA256_BYTES + 1u] = 'm';
-    out[i + 2u * KIN_ASSET_SHA256_BYTES + 2u] = 'p';
-    out[i + 2u * KIN_ASSET_SHA256_BYTES + 3u] = '3';
-    out[i + 2u * KIN_ASSET_SHA256_BYTES + 4u] = '\0';
+    hex_digest(digest, out + at);
+    at += 2u * KIN_ASSET_SHA256_BYTES;
+    out[at++] = '.';
+    for (i = 0u; ext[i] != '\0'; i++) {
+        out[at++] = ext[i];
+    }
+    out[at] = '\0';
+}
+
+/* Resolve a digest to its file by probing the frozen extension set in order.
+ *
+ * The manifest entry names {id, size, digest} only, so the extension comes
+ * from the key on the media. The first file present is this digest's asset;
+ * its length must be the manifest's, else SIZE (same rule the MP3-only path
+ * had). Returns KIN_ASSET_ERR_NOENT when none of the seven names exists. */
+static int resolve_asset_path(const kin_asset_store_t *store, const uint8_t *digest,
+                              uint32_t declared_size, char *out_path) {
+    char path[KIN_ASSET_PATH_MAX];
+    uint32_t i;
+    uint32_t j;
+    uint32_t stored;
+    int rc;
+
+    for (i = 0u; i < KIN_ASSET_EXT_COUNT; i++) {
+        build_path_ext(digest, s_asset_exts[i], path);
+        rc = kin_lfs_file_size(store->fs, path, &stored);
+        if (rc == KIN_LFS_ERR_NOENT || rc == KIN_LFS_ERR_TYPE) {
+            continue;
+        }
+        if (rc != KIN_LFS_OK) {
+            return from_lfs(rc);
+        }
+        if (stored != declared_size) {
+            return KIN_ASSET_ERR_SIZE;
+        }
+        if (out_path != NULL) {
+            for (j = 0u; j < KIN_ASSET_PATH_MAX; j++) {
+                out_path[j] = path[j];
+                if (path[j] == '\0') {
+                    break;
+                }
+            }
+        }
+        return KIN_ASSET_OK;
+    }
+    return KIN_ASSET_ERR_NOENT;
 }
 
 /* ---- status translation ----
@@ -303,7 +356,6 @@ int kin_asset_lookup(const kin_asset_store_t *store, uint32_t id, kin_asset_t *o
     uint32_t lo;
     uint32_t hi;
     uint32_t size;
-    uint32_t stored;
     uint32_t i;
     int rc;
 
@@ -331,16 +383,9 @@ int kin_asset_lookup(const kin_asset_store_t *store, uint32_t id, kin_asset_t *o
              * they are the length the manifest declared — is the media's
              * answer, asked before anything is promised to a caller. */
             size = rd32(&entry[4]);
-            build_path(&entry[8], path);
-            rc = kin_lfs_file_size(store->fs, path, &stored);
-            if (rc == KIN_LFS_ERR_NOENT || rc == KIN_LFS_ERR_TYPE) {
-                return KIN_ASSET_ERR_NOENT;
-            }
-            if (rc != KIN_LFS_OK) {
-                return from_lfs(rc);
-            }
-            if (stored != size) {
-                return KIN_ASSET_ERR_SIZE;
+            rc = resolve_asset_path(store, &entry[8], size, path);
+            if (rc != KIN_ASSET_OK) {
+                return rc;
             }
             out->id = id;
             out->size = size;
@@ -365,11 +410,9 @@ int kin_asset_lookup(const kin_asset_store_t *store, uint32_t id, kin_asset_t *o
 
 int kin_asset_verify(const kin_asset_store_t *store, kin_asset_check_t *out) {
     uint8_t entry[KIN_ASSET_INDEX_ENTRY_SIZE];
-    char path[KIN_ASSET_PATH_MAX];
     kin_lfs_stream_t stream;
     uint32_t size;
     uint32_t i;
-    uint32_t stored;
     int rc;
 
     if (store == NULL || out == NULL || store->bound == 0) {
@@ -382,9 +425,9 @@ int kin_asset_verify(const kin_asset_store_t *store, kin_asset_check_t *out) {
     out->first_bad_status = KIN_ASSET_OK;
 
     /* The store's buffer is the open file's cache, so exactly one file is open
-     * here. `kin_lfs_file_size` below is a directory lookup, which uses
-     * littlefs' own read cache and not this buffer, so statting inside the walk
-     * needs no second buffer and no second pass. */
+     * here. `kin_lfs_file_size` inside the probe is a directory lookup, which
+     * uses littlefs' own read cache and not this buffer, so statting inside the
+     * walk needs no second buffer and no second pass. */
     rc = kin_lfs_stream_open(store->fs, KIN_LFS_ASSET_INDEX_PATH, &stream, store->buffer,
                              store->buffer_bytes, &size);
     if (rc == KIN_LFS_ERR_NOENT) {
@@ -401,7 +444,7 @@ int kin_asset_verify(const kin_asset_store_t *store, kin_asset_check_t *out) {
 
     for (i = 0; i < store->count; i++) {
         uint32_t id;
-        int status = KIN_ASSET_OK;
+        int status;
 
         rc = kin_lfs_stream_read(store->fs, &stream, entry, KIN_ASSET_INDEX_ENTRY_SIZE);
         if (rc != KIN_LFS_OK) {
@@ -412,15 +455,7 @@ int kin_asset_verify(const kin_asset_store_t *store, kin_asset_check_t *out) {
         if (i == 0u) {
             out->first_id = id;
         }
-        build_path(&entry[8], path);
-        rc = kin_lfs_file_size(store->fs, path, &stored);
-        if (rc == KIN_LFS_ERR_NOENT || rc == KIN_LFS_ERR_TYPE) {
-            status = KIN_ASSET_ERR_NOENT;
-        } else if (rc != KIN_LFS_OK) {
-            status = from_lfs(rc);
-        } else if (stored != rd32(&entry[4])) {
-            status = KIN_ASSET_ERR_SIZE;
-        }
+        status = resolve_asset_path(store, &entry[8], rd32(&entry[4]), NULL);
 
         out->checked++;
         if (status == KIN_ASSET_OK) {

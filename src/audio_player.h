@@ -49,7 +49,8 @@ void audio_player_meter_readout(audio_player_meter_readout_t *out);
 typedef enum {
     AUDIO_PLAYER_OK = 0,
     AUDIO_PLAYER_ERR_ARG,     /* NULL path, or no store where one is required */
-    AUDIO_PLAYER_ERR_PATH,    /* not `audio/<64 hex>.mp3`, or a different manifest path */
+    AUDIO_PLAYER_ERR_PATH,    /* not `audio/<64 hex>.<ext>` (ADR 0007 §2 ext set), or a different
+                                 manifest path */
     AUDIO_PLAYER_ERR_UNKNOWN, /* the manifest does not name the parsed id */
     AUDIO_PLAYER_ERR_NOENT,   /* the manifest names a file the image lacks */
     AUDIO_PLAYER_ERR_SIZE,    /* the file is not the size the manifest declared */

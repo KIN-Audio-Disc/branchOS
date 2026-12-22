@@ -663,6 +663,73 @@ static void test_image_asset_playback(void) {
 
     kin_lfs_unmount(&fs);
 }
+
+/* ADR 0007 §2: audio/<sha256>.<ext> with the codec extension set. The same
+ * stereo MP3 bytes are stored under each allowed extension in turn; the
+ * store resolves the file by probing the set and the player accepts the
+ * matching path. Uppercase hex, wrong prefixes, traversal, a bad/overlong
+ * extension and a path past KIN_ASSET_PATH_MAX are all PATH refusals. */
+static void test_image_asset_extensions(void) {
+    static const char *const exts[] = {"mp3", "wav", "flac", "aac", "opus", "ogg", "m4a"};
+    static const char *const bad_paths[] = {
+        "music/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.mp3",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.wma",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.MP3",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.flacx",
+        "audio/717152355582f71129DEA0F87B3E5950767DE5E549C5BB79B40520F916B5B464.mp3",
+        "audio/../717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.mp3",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.tar.mp3",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b46.mp3",
+        "/audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.mp3",
+        "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b4642.mp3",
+    };
+    static uint8_t mem[IMG_BYTES];
+    static uint8_t store_buffer[IMG_PAGE_BYTES];
+    img_disk_t disk;
+    kin_lfs_t fs;
+    kin_asset_store_t store;
+    kin_blockdev_io_t io;
+    char path[KIN_ASSET_PATH_MAX + 32];
+    size_t i;
+
+    assert(KIN_ASSET_PATH_MAX == 76u);
+    /* longest allowed key: audio/ + 64 hex + '.' + 4-char ext + NUL = 76 */
+    assert(strlen("audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.flac") +
+               1u ==
+           KIN_ASSET_PATH_MAX);
+
+    img_disk_init(&disk, mem);
+    io = img_io(&disk);
+    memset(&fs, 0, sizeof(fs));
+    assert(kin_lfs_format(&fs, io) == KIN_LFS_OK);
+    assert(kin_lfs_mount(&fs, io) == KIN_LFS_OK);
+    assert(lfs_mkdir(&fs.lfs, KIN_LFS_ASSET_DIR) == 0);
+    img_write_file(&fs, KIN_LFS_ASSET_INDEX_PATH, IMG_INDEX, (uint32_t)sizeof(IMG_INDEX));
+    bind_image_store(&store, &fs, store_buffer);
+
+    for (i = 0u; i < sizeof(exts) / sizeof(exts[0]); i++) {
+        snprintf(path, sizeof(path),
+                 "audio/717152355582f71129dea0f87b3e5950767de5e549c5bb79b40520f916b5b464.%s",
+                 exts[i]);
+        img_write_file(&fs, path, s_stereo_mp3, (uint32_t)sizeof(s_stereo_mp3));
+        bind_image_store(&store, &fs, store_buffer);
+        assert(audio_player_load(path));
+        status_is(AUDIO_PLAYER_OK, "image load with an allowed extension");
+        audio_player_init();
+        assert(lfs_remove(&fs.lfs, path) == 0);
+    }
+
+    for (i = 0u; i < sizeof(bad_paths) / sizeof(bad_paths[0]); i++) {
+        bind_image_store(&store, &fs, store_buffer);
+        assert(!audio_player_load(bad_paths[i]));
+        status_is(AUDIO_PLAYER_ERR_PATH, "bad asset path refused");
+    }
+    status_name_is("AUDIO_PLAYER_ERR_PATH");
+
+    kin_lfs_unmount(&fs);
+}
 #endif /* AP510_AUDIO_PLAYER_HOST_DUAL */
 
 /* The device call site is observational: the same decode/gain block that
@@ -713,6 +780,7 @@ int main(void) {
     test_meter_observation();
 #if defined(AP510_AUDIO_PLAYER_HOST_DUAL)
     test_image_asset_playback();
+    test_image_asset_extensions();
 #endif
     printf("test_audio_player: PASS\n");
     return 0;

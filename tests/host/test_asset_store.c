@@ -8,7 +8,8 @@
  * blocks — the same shape `test_storage_lfs.c` uses) is formatted with the
  * shipped storage layer, then provisioned the way `tools/kin_provision.py`
  * provisions a card: `/audio.index` in the pinned format, and each asset at
- * `audio/<sha256>.mp3`. Nothing here is a pica pack and nothing here is real
+ * `audio/<sha256>.<ext>` (ADR 0007 §2 extension set; the shipped fixture is
+ * `.mp3`). Nothing here is a pica pack and nothing here is real
  * audio: this layer is format-agnostic and stores bytes, and producing a pack is
  * pica's job (docs/CATALOG.md §1). The fixture digests are the sha256 of the
  * strings "asset-a" and "asset-b", so the ids in the test are honestly derived
@@ -1096,6 +1097,100 @@ int main(void) {
         kin_lfs_unmount(&afs);
         check(adisk.prog_refused == 0u,
               "littlefs never programmed over a programmed block on the second card");
+    }
+
+    /* ==== part C: the ADR 0007 §2 extension set on the media ====
+     *
+     * `/audio.index` carries no extension (the 40-byte entry is frozen), so the
+     * store probes the seven allowed extensions in order. Each one resolves to
+     * the manifest entry's digest and returns that exact path. */
+    {
+        static uint8_t ext_mem[DEV_BYTES];
+        static uint8_t ext_payload[ASSET_A_SIZE];
+        static const char *const exts[] = {"mp3", "wav", "flac", "aac", "opus", "ogg", "m4a"};
+        ram_disk_t edisk;
+        kin_lfs_t efs;
+        kin_asset_store_t estore;
+        kin_asset_t easset;
+        kin_asset_check_t ereport;
+        char path[KIN_ASSET_PATH_MAX + 8];
+        uint32_t i;
+
+        check(KIN_ASSET_PATH_MAX == 76u, "the path bound stays 76 bytes");
+        check(
+            strlen("audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.flac") +
+                    1u ==
+                KIN_ASSET_PATH_MAX,
+            "the longest allowed key fits KIN_ASSET_PATH_MAX with its NUL");
+        memset(&efs, 0, sizeof(efs));
+        disk_init(&edisk, ext_mem, DEV_BLOCKS);
+        mount_disk(&efs, &edisk, 1);
+        check_status(lfs_mkdir(&efs.lfs, KIN_LFS_ASSET_DIR), 0, "create audio dir for ext set");
+        check_status(
+            write_file(&efs, "/audio.index", GOLDEN_INDEX, (uint32_t)sizeof(GOLDEN_INDEX), 1),
+            KIN_LFS_OK, "write the golden manifest for ext set");
+        check_status(kin_asset_store_bind(&estore, &efs, store_buffer, sizeof(store_buffer)),
+                     KIN_ASSET_OK, "bind the ext-set manifest");
+        fill_pattern(ext_payload, ASSET_A_SIZE, 0x33u);
+
+        for (i = 0u; i < sizeof(exts) / sizeof(exts[0]); i++) {
+            snprintf(path, sizeof(path),
+                     "audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.%s",
+                     exts[i]);
+            check_status(write_file(&efs, path, ext_payload, ASSET_A_SIZE, 1), KIN_LFS_OK,
+                         "provision asset A under an allowed extension");
+            check_status(kin_asset_lookup(&estore, ASSET_A_ID, &easset), KIN_ASSET_OK,
+                         "resolve asset A under an allowed extension");
+            check(strcmp(easset.path, path) == 0, "the resolved path carries the key's extension");
+            check_status(kin_asset_verify(&estore, &ereport), KIN_ASSET_OK,
+                         "verify under an allowed extension");
+            check(ereport.resolved == 1u && ereport.first_bad_status == KIN_ASSET_ERR_NOENT,
+                  "verify resolves the ext-set asset and names the missing one");
+            check_status(lfs_remove(&efs.lfs, path), 0, "remove the ext-set asset");
+        }
+
+        /* Probe order: with both present, mp3 (codec 1) wins deterministically. */
+        check_status(
+            write_file(&efs,
+                       "audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.wav",
+                       ext_payload, ASSET_A_SIZE, 1),
+            KIN_LFS_OK, "write asset A as wav");
+        check_status(
+            write_file(&efs,
+                       "audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.mp3",
+                       ext_payload, ASSET_A_SIZE, 1),
+            KIN_LFS_OK, "write asset A as mp3 too");
+        check_status(kin_asset_lookup(&estore, ASSET_A_ID, &easset), KIN_ASSET_OK,
+                     "resolve with two extensions present");
+        check(strstr(easset.path, ".mp3") != NULL, "mp3 is first in the fixed probe order");
+
+        /* A present file of the wrong length is SIZE, exactly as before. */
+        check_status(
+            lfs_remove(
+                &efs.lfs,
+                "audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.mp3"),
+            0, "remove the mp3 copy");
+        check_status(
+            lfs_remove(
+                &efs.lfs,
+                "audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.wav"),
+            0, "remove the wav copy");
+        check_status(
+            write_file(&efs,
+                       "audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.wav",
+                       ext_payload, 100u, 1),
+            KIN_LFS_OK, "write a short wav asset");
+        check_status(kin_asset_lookup(&estore, ASSET_A_ID, &easset), KIN_ASSET_ERR_SIZE,
+                     "a non-mp3 asset at the wrong length is SIZE");
+        check_status(
+            lfs_remove(
+                &efs.lfs,
+                "audio/769b206a3f59eae2ed7455e4a9269121ce20f26534c06e32f9fa6085c7274a63.wav"),
+            0, "remove the short wav asset");
+        check_status(kin_asset_lookup(&estore, ASSET_A_ID, &easset), KIN_ASSET_ERR_NOENT,
+                     "no file under any allowed extension is NOENT");
+        kin_lfs_unmount(&efs);
+        check(edisk.prog_refused == 0u, "littlefs never programmed over a programmed block");
     }
 
     printf("asset_store: %d checks, %d failures\n", g_checks, g_failures);

@@ -59,6 +59,8 @@ import pathlib
 import subprocess
 import sys
 
+import kin_provision
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent
 KIN_PROVISION = HERE / "kin_provision.py"
@@ -151,6 +153,14 @@ def load_geometry(path):
 
 
 # ---- the image ----
+
+
+def validate_manifest(path):
+    """Validate the manifest's asset keys against the ADR 0007 §2 extension set."""
+    try:
+        return kin_provision.load_manifest(path)
+    except kin_provision.ProvisionError as exc:
+        refuse(f"manifest {path}: {exc}")
 
 
 def build_image(geometry, args):
@@ -321,7 +331,11 @@ def parse_args(argv):
         "--manifest", type=pathlib.Path, default=DEFAULT_MANIFEST, help="assets manifest"
     )
     parser.add_argument(
-        "--audio", type=pathlib.Path, default=DEFAULT_AUDIO, help="directory of <sha256>.mp3"
+        "--audio",
+        type=pathlib.Path,
+        default=DEFAULT_AUDIO,
+        help="directory of <sha256>.<ext> files "
+        "(ext per codec: mp3, wav, flac, aac, opus, ogg, m4a)",
     )
     parser.add_argument(
         "--expect-pack-bytes",
@@ -351,6 +365,7 @@ def main(argv):
     args = parse_args(argv)
 
     geometry = load_geometry(args.geometry)
+    validate_manifest(args.manifest)
     page = geometry["medium_block_bytes"]
     block = geometry["lfs_block_bytes"]
     offset = geometry["partition_offset_bytes"]

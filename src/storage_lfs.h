@@ -113,11 +113,12 @@ int kin_lfs_status_from_lfs(int lfs_status);
  * re-hashing anything on the device. Its layout is pinned in `src/asset_store.h`
  * and written by `tools/kin_provision.py`; nothing else in this tree writes it.
  *
- * `audio/` holds the bytes, named by the FULL digest:
- * `audio/<64 lowercase hex>.mp3`. The key is the same string on the board's eMMC
- * and on R2 (one key, two media — docs/ASSETS.md §2), so neither side needs a
- * mapping table. That name is 6 + 64 + 4 = 74 bytes, and `KIN_LFS_PATH_MAX`
- * bounds every path this module will build or open.
+ * `audio/` holds the bytes, named by the FULL digest plus the codec's
+ * extension (`audio/<64 lowercase hex>.<ext>`, ADR 0007 §2: mp3, wav, flac,
+ * aac, opus, ogg, m4a). The key is the same string on the board's eMMC and on
+ * R2 (one key, two media — docs/ASSETS.md §2), so neither side needs a mapping
+ * table. The longest name is 6 + 64 + 1 + 4 = 75 bytes, and
+ * `KIN_LFS_PATH_MAX` bounds every path this module will build or open.
  *
  * Both are read-only on the device: there is no writer for either, exactly as
  * there is no writer for `/catalog.pica`. Provisioning is a host pass

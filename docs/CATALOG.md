@@ -30,7 +30,7 @@ master.db (picauthor schema)
    |-- picapack.py pack            -> catalog.pica        (pica v2, the wire)
    |-- audio_fetch.py manifest     -> catalog.assets.json (the manifest)
    v
-audio/<sha256>.mp3                 (the bytes, named by their own digest)
+audio/<sha256>.<ext>               (the bytes, named by digest + codec ext)
    |  tools/kin_provision.py --mode image
    v
 catalog.img (littlefs)  ->  MSC copy  ->  eMMC partition  ->  kin_catalog_mount
@@ -102,7 +102,7 @@ record's `AUDIO` frame, and asks the store to resolve the id that record declare
 Why two fixtures and not one: the branches are different and both matter.
 Fixture A proves the pre-provisioning refusal (`codec NONE`, `asset 0` → refuse
 playback, `KIN_ASSET_ERR_ID_ZERO`); fixture B proves a real id resolves to
-`audio/<sha256>.mp3`. Replacing A with B would delete the refusal's only
+`audio/<sha256>.mp3` (the legacy fallback key; the extension set is ADR 0007 §2). Replacing A with B would delete the refusal's only
 real-image test; keeping only A would leave resolution untested against the
 catalogue that ships.
 
@@ -142,7 +142,7 @@ worse than no golden:
 | release art (`FORMAT_V2.md` §7.5) | present, 16 entries | present, 10 entries |
 | audio: `AUDIO` frame | none (no frame at all) | one per record, all ten |
 | audio: asset ids | all `0` (pre-audio era) | **10 non-zero**, content-addressed |
-| audio bytes | none | 56.7 MB, referenced as `audio/<sha256>.mp3` |
+| audio bytes | none | 56.7 MB, referenced as `audio/<sha256>.mp3` (AUDIO-only fixture; AUDIO2 + ext map per ADR 0007 §2) |
 
 The seed fixture predates the audio work: measured, it carries no `AUDIO` frame
 at all, so its records state `codec = NONE` and `audio_asset = 0` — the "refuse

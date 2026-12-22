@@ -129,24 +129,37 @@ static drmp3_bool32 on_tell(void *ctx, drmp3_int64 *cursor) {
 #endif /* AUDIO_PLAYER_HAS_FATFS_BACKEND */
 
 #if defined(AUDIO_PLAYER_HAS_ASSET_BACKEND)
-/* `audio/<64 lowercase hex>.mp3` is the provisioner's key; AUDIO.md §4 says
- * the id is the first four digest bytes, big-endian. The manifest, not a guess
- * about the file order, decides which asset that id names; the whole path is
- * compared again after the lookup so an id collision cannot play another
- * asset. No hashing on the device. */
+/* `audio/<64 lowercase hex>.<ext>` is the provisioner's key; AUDIO.md §4 says
+ * the id is the first four digest bytes, big-endian. The extension set is
+ * ADR 0007 §2's codec map (mp3, wav, flac, aac, opus, ogg, m4a); the manifest,
+ * not a guess about the file order, decides which asset that id names, and the
+ * whole path is compared again after the lookup so an id collision or a
+ * different extension cannot play another asset. No hashing on the device. */
+static bool asset_ext_allowed(const char *ext) {
+    static const char *const exts[] = {"mp3", "wav", "flac", "aac", "opus", "ogg", "m4a"};
+    uint32_t i;
+    for (i = 0u; i < (uint32_t)(sizeof(exts) / sizeof(exts[0])); i++) {
+        if (strcmp(ext, exts[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool asset_id_from_path(const char *path, uint32_t *out_id) {
-    static const char hex[] = "0123456789abcdefABCDEF";
+    static const char hex[] = "0123456789abcdef";
     uint32_t id = 0u;
     uint32_t i;
     uint32_t digit;
-    uint32_t nibble;
+    uint32_t len;
 
     if (path == NULL || out_id == NULL ||
         strncmp(path, KIN_ASSET_DIR_PREFIX, sizeof(KIN_ASSET_DIR_PREFIX) - 1u) != 0) {
         return false;
     }
-    if (strlen(path) != sizeof(KIN_ASSET_DIR_PREFIX) - 1u + 64u + 4u) {
-        return false;
+    len = (uint32_t)strlen(path);
+    if (len < sizeof(KIN_ASSET_DIR_PREFIX) - 1u + 64u + 1u + 1u || len >= KIN_ASSET_PATH_MAX) {
+        return false; /* too short, or past the 76-byte path bound */
     }
     for (i = 0u; i < 64u; i++) {
         const char c = path[sizeof(KIN_ASSET_DIR_PREFIX) - 1u + i];
@@ -154,16 +167,17 @@ static bool asset_id_from_path(const char *path, uint32_t *out_id) {
         while (hex[digit] != '\0' && hex[digit] != c) {
             digit++;
         }
-        if (hex[digit] == '\0') {
-            return false;
+        if (digit == 16u) {
+            return false; /* not 64 lowercase hex digits */
         }
         if (i < 8u) {
-            /* lowercase a-f are 10..15, uppercase A-F are 16..21. */
-            nibble = (digit < 16u) ? digit : digit - 6u;
-            id = (id << 4) | nibble;
+            id = (id << 4) | digit;
         }
     }
-    if (strcmp(path + sizeof(KIN_ASSET_DIR_PREFIX) - 1u + 64u, ".mp3") != 0) {
+    if (path[sizeof(KIN_ASSET_DIR_PREFIX) - 1u + 64u] != '.') {
+        return false;
+    }
+    if (!asset_ext_allowed(path + sizeof(KIN_ASSET_DIR_PREFIX) - 1u + 64u + 1u)) {
         return false;
     }
     *out_id = id;

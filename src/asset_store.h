@@ -1,12 +1,20 @@
 /* asset_store.h — resolve a 32-bit audio asset id to bytes on the eMMC.
  *
  * The pack carries an id and nothing else. `audio_asset` in a record's fixed
- * core (and again in its AUDIO frame) is a `u32`, and pica's rule for that
- * number is a content address: the first four bytes of the audio's sha256,
- * big-endian, with 0 reserved for "no audio"
+ * core (and again in its AUDIO / AUDIO2 frame) is a `u32`, and pica's rule
+ * for that number is a content address: the first four bytes of the audio's
+ * sha256, big-endian, with 0 reserved for "no audio"
  * (kin-engines/pica/docs/AUDIO.md §4). The bytes live at
- * `audio/<sha256>.mp3` — the same key on the board's eMMC and on R2, so neither
- * side needs a mapping table (docs/ASSETS.md §2).
+ * `audio/<sha256>.<ext>` — the manifest key, with the extension set by the
+ * codec (ADR 0007 §2: mp3→`mp3`, wav→`wav`, flac→`flac`, aac→`aac`,
+ * opus→`opus`, vorbis→`ogg`, alac→`m4a`) — the same key on the board's eMMC
+ * and on R2, so neither side needs a mapping table (docs/ASSETS.md §2).
+ *
+ * `/audio.index` carries `{id, size, sha256}` and no extension (the 40-byte
+ * entry format is frozen). The store therefore probes the seven allowed
+ * extensions in their fixed codec order; the first file present is the asset
+ * for that digest, and its length must be the manifest's. A non-MP3 key is
+ * provisioned at the manifest's extension and resolved by that probe.
  *
  * An id is 4 bytes and a path is 64 hex characters, so something has to say
  * which path an id names. That something is `/audio.index`, a 40-byte-per-entry
@@ -111,9 +119,11 @@ const char *kin_asset_status_name(int status);
 #define KIN_ASSET_INDEX_MAX_ENTRIES ((uint32_t)512)
 #define KIN_ASSET_SHA256_BYTES ((uint32_t)32)
 
-/* "audio/" (6) + 64 hex digits + ".mp3" (4) + NUL = 75, kept at 76. Every path
- * this module builds fits; `kin_lfs_stream_open` refuses anything longer. */
+/* "audio/" (6) + 64 hex digits + "." (1) + extension (up to 4: flac/opus)
+ * + NUL = 76. Every path this module builds fits; `kin_lfs_stream_open`
+ * refuses anything longer. The frozen extension set is the ADR 0007 §2 map. */
 #define KIN_ASSET_PATH_MAX ((uint32_t)76)
+#define KIN_ASSET_EXT_MAX ((uint32_t)4)
 #define KIN_ASSET_DIR_PREFIX "audio/"
 
 /* Compile-time pinning of the wire format: the header and the entry are
@@ -121,7 +131,8 @@ const char *kin_asset_status_name(int status);
  * every image a provisioner wrote. */
 _Static_assert(KIN_ASSET_INDEX_HEADER_SIZE == 16u, "audio index header is 16 bytes");
 _Static_assert(KIN_ASSET_INDEX_ENTRY_SIZE == 40u, "audio index entry is 40 bytes");
-_Static_assert(KIN_ASSET_PATH_MAX == 76u, "audio path is audio/<64 hex>.mp3 plus NUL");
+_Static_assert(KIN_ASSET_PATH_MAX == 6u + 64u + 1u + KIN_ASSET_EXT_MAX + 1u,
+               "audio path is audio/<64 hex>.<ext> plus NUL (longest ext 4)");
 
 /* ---- the store ----
  *

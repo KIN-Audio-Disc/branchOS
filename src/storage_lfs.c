@@ -860,8 +860,8 @@ int kin_lfs_stream_open(kin_lfs_t *fs, const char *path, kin_lfs_stream_t *s, ui
     s->size = 0u;
     s->pos = 0u;
     /* Bounded name: this module builds every path it opens, and the longest is
-     * audio/<64 hex>.mp3 (KIN_LFS_PATH_MAX). A longer one is a caller bug, not
-     * a device condition. */
+     * audio/<64 hex>.<ext> (up to 75 bytes, under KIN_LFS_PATH_MAX). A longer
+     * one is a caller bug, not a device condition. */
     for (len = 0u; path[len] != '\0'; len++) {
         if (len >= KIN_LFS_PATH_MAX) {
             return KIN_LFS_ERR_ARG;

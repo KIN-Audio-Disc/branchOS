@@ -1,7 +1,7 @@
 # ASSETS — where the audio lives, and what resolves an id to it
 
 Status: **the device side is implemented and host-tested; nothing here has run on
-a board.** A 32-bit asset id resolves to `audio/<sha256>.mp3` on the eMMC, a
+a board.** A 32-bit asset id resolves to `audio/<sha256>.<ext>` on the eMMC, a
 missing asset is a named refusal, and a host tool now provisions the pack, the
 manifest and the bytes. What is *not* proven is the medium: real eMMC read
 timings, streaming latency and endurance are in §6, unmeasured.
@@ -9,7 +9,7 @@ timings, streaming latency and endurance are in §6, unmeasured.
 ## 1. The problem, in one line
 
 The pack carries an id and nothing else. `audio_asset` in a record's fixed core —
-and again in its `AUDIO` frame — is a `u32`, and pica's rule for it is a content
+and again in its `AUDIO` / `AUDIO2` frame — is a `u32`, and pica's rule for it is a content
 address, not a row number:
 
 ```
@@ -29,9 +29,17 @@ The key that names the bytes is the **same string** on the board's eMMC and in t
 website's R2 bucket:
 
 ```
-audio/<sha256>.mp3      # eMMC: a path under /, in littlefs
+audio/<sha256>.<ext>    # eMMC: a path under /, in littlefs
                         # R2:   an object key, fetched over HTTPS
 ```
+
+The extension is the codec's (ADR 0007 §2 / pica `CATALOG.md` §7.7):
+mp3→`mp3`, wav→`wav`, flac→`flac`, aac→`aac`, opus→`opus`, vorbis→`ogg`,
+alac→`m4a`. The manifest `key` stays the authority: the provisioner writes and
+reads the file at that key, and the device probes the allowed extension set in
+that fixed order because the frozen 40-byte `/audio.index` entry carries
+`{id, size, sha256}` and no extension. `KIN_ASSET_PATH_MAX` remains 76
+(`audio/` 6 + 64 hex + `.` + longest ext 4 + NUL).
 
 Nothing maps one to the other. The id becomes that string through
 `/audio.index`, and both sides derive it from the same manifest
@@ -41,7 +49,7 @@ itself):
 | On the device | On R2 |
 |---|---|
 | `/audio.index` entry `{id, size, sha256}` | the manifest entry |
-| littlefs path `audio/<64 hex>.mp3` | object key `audio/<64 hex>.mp3` |
+| littlefs path `audio/<64 hex>.<ext>` | object key `audio/<64 hex>.<ext>` |
 | `src/asset_store.c` resolves id → path (`kin_asset_lookup`) | the store's catalogue resolves id → signed URL |
 
 That is the whole reason the id is a digest prefix rather than a row number: a
@@ -60,7 +68,20 @@ data (docs/CATALOG.md §1):
 | Fixture | What it is | What it proves here |
 |---|---|---|
 | `tests/host/fixtures/catalog.seed.pack` (1,103,671 B, sha `1224dbc8…`) | frozen 16-release golden, no `AUDIO` frame at all | `audio_asset == 0` in all 165 records: the "no audio" / nothing-provisioned branch, answered with `KIN_ASSET_ERR_ID_ZERO` |
-| `tests/host/fixtures/catalog.audio.pack` (676,888 B, sha `6d614fa0…`) | verbatim copy of pica's current pack | ten **non-zero** ids that resolve to `audio/<sha256>.mp3`: the catalogue that actually ships |
+| `tests/host/fixtures/catalog.audio.pack` (676,888 B, sha `6d614fa0…`) | verbatim copy of pica's pre-AUDIO2 pack (`AUDIO` frame only) | ten **non-zero** ids that resolve to `audio/<sha256>.mp3` by the legacy fallback: the catalogue that actually ships |
+
+### AUDIO and AUDIO2 frames
+
+A record's decoder parameters come from pica's registered frames (ADR 0007 §2):
+`AUDIO` (`0x000A`, 10 payload bytes) stays frozen at codec 0/1 for MP3, and
+`AUDIO2` (`0x000B`, 12 payload bytes) adds `bits_per_sample` and the codec enum
+1..7 (MP3, WAV, FLAC, AAC, Opus, Vorbis, ALAC). New readers prefer `AUDIO2` and
+fall back to `AUDIO`; both present must agree on codec 1/MP3 and the shared
+fields (channels, rate, asset), a repeated frame is refused, and a malformed
+`AUDIO2` is never hidden by falling back. Non-MP3 records carry only `AUDIO2`;
+an old reader skips the unknown frame by size and refuses playback safely. The
+pica/catalog amplifier schema landed with the minor wire amendment (2.1.0); this
+repository's `catalog_ingest.py` frame walk and tests understand both frames.
 
 ## 3. `/audio.index` — the device-side manifest
 
@@ -207,8 +228,8 @@ board:
  pica fixtures            tools/kin_provision.py --mode image       the MSC LUN
  catalog.seed.pack   ->   littlefs image, formatted and written  ->  raw blocks at
  catalog.assets.json      by the firmware's own kin_lfs_format /      partition offset 0
- audio/mp3/*.mp3          kin_lfs_catalog_write, for the exact        (/dev/rdiskN)
- /catalog.pica, /audio.index, audio/<sha256>.mp3   geometry the build mounts
+ audio/<sha256>.<ext>     kin_lfs_catalog_write, for the exact        (/dev/rdiskN)
+ /catalog.pica, /audio.index, audio/<sha256>.<ext> geometry the build mounts
 ```
 
 Those three inputs also come from your OWN folder of music, which is the ingest
@@ -216,7 +237,7 @@ path (§4.1.1):
 
 ```
 music/**.mp3  ->  tools/catalog_ingest.py  ->  catalog.pica + catalog.assets.json
-                  audio/<sha256>.mp3       ->  kin_provision --mode image
+                  audio/<sha256>.<ext>    ->  kin_provision --mode image
 ```
 
 The geometry is one number, in one place. `src/storage_emmc.h` owns it
@@ -283,13 +304,13 @@ tools** — it writes no second packer and no second manifest:
 | master rows (JSONL) -> `master.db` | `../kin-engines/pica/tools/picauthor/picauthor.py --db M import` |
 | `master.db` -> `catalog.pica` | `../kin-engines/pica/tools/picapack/picapack.py pack M -o catalog.pica` |
 | `master.db` -> `catalog.assets.json` | `../kin-engines/pica/tools/picauthor/audio_fetch.py manifest --db M` |
-| `audio/<sha256>.mp3` | a copy (or an ffmpeg transcode) of the source bytes, named by their digest |
+| `audio/<sha256>.<ext>` | a copy (or an ffmpeg transcode) of the source bytes, named by their digest and the codec's extension |
 | pack + manifest + audio -> `catalog.img` | `tools/kin_provision.py --mode image` |
 
 The manifest is **generated, not invented**: `audio_fetch.py:549` derives it from
 the master (the writer is at `:629-634`), and the pack comes from the same master
 through `picapack.py:870 load_master_any`. One master, two consumers, so a
-record's `AUDIO` frame id and the manifest's asset id cannot disagree — both are
+record's `AUDIO`/`AUDIO2` frame id and the manifest's asset id cannot disagree — both are
 `int(sha256[0:8], 16)` (`picauthor.content_asset_id`, pica `docs/AUDIO.md` §4).
 
 What it refuses, by name, leaving `--out` exactly as it found it (everything is
@@ -392,7 +413,7 @@ pack declares audio, the card has no `/audio.index`, and the answer is
 **The playback stage now makes that call.** `main.c` mounts littlefs and binds
 `/audio.index` before the RTIC runtime starts; `system_tasks_start()` hands the
 boot store to `audio_player_bind_asset_store()`. `audio_player_load()` parses
-the `audio/<64 hex>.mp3` key, passes its big-endian id to `kin_asset_lookup()`,
+the `audio/<64 hex>.<ext>` key (the ADR 0007 §2 extension set), passes its big-endian id to `kin_asset_lookup()`,
 and refuses playback unless the returned path matches and the file length is
 exact. dr_mp3 then streams through the one-page reader into the AIC3204 codec
 vtable and the I2S0 DMA ring — one bounded decode per native IRQ 92 hand-off.
