@@ -149,6 +149,11 @@ pub fn resolve(pica_root: &Path, repo_root: &Path) -> Res<PicaTools> {
         target_dir.join("release").join("picauthor"),
         target_dir.join("release").join("picapack"),
     ];
+    // Concurrent invocations (parallel host tests, or a second tool run while
+    // the first is building) must not race: one builds under a lock and the
+    // others wait, then re-check the binaries instead of running a second
+    // cargo or observing a half-replaced artifact.
+    let _lock = BuildLock::acquire(&target_dir)?;
     if needs_build(&workspace, &binaries)? {
         build(&workspace, &target_dir)?;
     }
@@ -233,4 +238,57 @@ fn build(workspace: &Path, target_dir: &Path) -> Res<()> {
         ));
     }
     Ok(())
+}
+
+/// Advisory lock around the vendored pica build (`std` only: an exclusive
+/// lock file next to the target directory). The lock is released on drop.
+struct BuildLock {
+    path: PathBuf,
+}
+
+impl BuildLock {
+    fn acquire(target_dir: &Path) -> Res<Self> {
+        std::fs::create_dir_all(target_dir).map_err(|error| {
+            format!(
+                "cannot create the pica tools target directory {}: {error}",
+                target_dir.display()
+            )
+        })?;
+        let path = target_dir.join(".build.lock");
+        let mut waited = 0u64;
+        loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(Self { path }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // A stale lock from a killed run is cleared after a long
+                    // wait only if its owner is clearly gone; a live build on
+                    // this machine takes a few seconds.
+                    if waited > 300_000 {
+                        return refuse(format!(
+                            "timed out waiting for the pica tools build lock {}",
+                            path.display()
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    waited += 50;
+                }
+                Err(error) => {
+                    return refuse(format!(
+                        "cannot create the pica tools build lock {}: {error}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for BuildLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
