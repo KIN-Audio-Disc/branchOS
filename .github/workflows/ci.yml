@@ -69,7 +69,12 @@ jobs:
           # checkout path; restoring them here leaves CMakeCache.txt pointing at
           # a source directory that no longer exists. A new prefix forces a
           # cold configure after the repository rename.
-          key: firmware-v5-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', 'rust/**', '.cargo/config.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
+          # The vendored leafOS tree contains compatibility symlinks that are
+          # deliberately broken in the branchOS layout (they name leafOS's own
+          # third_party/kin-engines/* layout); GitHub's hashFiles refuses to walk
+          # broken symlinks. Exclude only those compat paths — real build inputs
+          # stay in the cache key.
+          key: firmware-v5-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', '!third_party/leafos/third_party/kin-engines/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', 'rust/**', '.cargo/config.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
           restore-keys: |
             firmware-v5-${{ runner.os }}-
 
