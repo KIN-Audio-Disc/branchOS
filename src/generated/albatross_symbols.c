@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
- * Provenance: assets/creative/leafos-adopt.pin.json, the adopted guest
- * of two1zero3/leafOS v0.40.1; sha256 7d70ea0d190a453159b5deeb4916422ec93dae4c09dc760feed6c6b32ec6bf6c.
+ * Provenance: third_party/leafos/dist/leafos-creative.pin.json, the adopted guest
+ * of two1zero3/leafOS v0.41.0; sha256 3d23ab4c307cfc28370f481d4c9c24b8e011851fa3a6684e174b43944ed70e4f.
  * The doors below are the guest's ONLY imports outside module
  * "leafos". Their C answers are declared in src/creative_guest.h and
  * implemented there as named refusals, not as a device transport.

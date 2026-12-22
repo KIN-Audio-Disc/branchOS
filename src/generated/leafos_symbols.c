@@ -2,20 +2,21 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: third_party/leafos/tools/sketch-api.json, the door surface of
- * leafos v0.40.1 at commit 1e5a97f58f4d40ac027d235bebd25696bebf2d2f
+ * leafos v0.41.0 at commit 8f2e4fdcdafe9bfb95cdf9ab6bbd36ce34852758
  * (third_party/PINS.json), with every signature cross-checked against
  * third_party/leafos/src/generated/sketch.generated.ts (what the guest
- * compiled against) and third_party/leafos/include/leafos/leafos_wasm.h
- * (the C function WAMR calls).
+ * compiled against), third_party/leafos/include/leafos/leafos_wasm.h (the
+ * declared result kind) and the published exports of
+ * third_party/leafos/dist/leafos-core.wasm.
  *
- * 85 doors: 79 core imports (leafos's own lk_wasm_* wire doors,
- * compiled into leafos_core) plus
- * 6 HOST HELPERS this device implements (src/creative_guest.c),
- * because a guest cannot read the core's memory: the two copy-out doors and
- * the three recorder doors a sketch calls to read the core's state and the
+ * 86 doors: 79 core doors (leafos's own lk_wasm_* wire
+ * doors, bridged to the core wasm exports by src/creative_guest.c)
+ * plus 7 HOST HELPERS this device implements (src/creative_guest.c),
+ * because a guest cannot read the core's memory: the copy-out doors and
+ * the recorder doors a sketch calls to read the core's state and the
  * frame it just drew.
  *
- * abi 524373: the low half IS this count, so a door added or removed
+ * abi 524374: the low half IS this count, so a door added or removed
  * moves the handshake number in the same edit.
  *
  * ONE WRAPPER PER DOOR. WAMR's native ABI puts the exec_env pointer first
@@ -37,522 +38,605 @@
 
 #include <wasm_export.h>
 
-#include <leafos/leafos_wasm.h>
-
 #include "creative_guest.h"
 
 #define LEAFOS_DOOR_MODULE "leafos"
-#define LEAFOS_DOOR_COUNT 85U
+#define LEAFOS_DOOR_COUNT 86U
 #define LEAFOS_REFUSED_COUNT 9U
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_style(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8, uint32_t arg9, uint32_t arg10, uint32_t arg11, uint32_t arg12, uint32_t arg13, uint32_t arg14, uint32_t arg15, uint32_t arg16, uint32_t arg17) {
     (void)exec_env;
-    return lk_wasm_style((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8, (int32_t)arg9, (int32_t)arg10, (int32_t)arg11, (int32_t)arg12, (int32_t)arg13, (int32_t)arg14, (int32_t)arg15, (int32_t)arg16, (int32_t)arg17);
+    uint32_t argv[18] = {arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17};
+    return (int32_t)creative_guest_core_door(0U, "lk_wasm_style", 18U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_box(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_box((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(1U, "lk_wasm_box", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_sketch_flush(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_sketch_flush();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(2U, "lk_wasm_sketch_flush", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static uint32_t wasm_door_lk_wasm_sketch_color(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_sketch_color((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (uint32_t)creative_guest_core_door(3U, "lk_wasm_sketch_color", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_rect_mode(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_rect_mode((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(4U, "lk_wasm_rect_mode", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_ellipse_mode(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_ellipse_mode((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(5U, "lk_wasm_ellipse_mode", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_image_mode(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_image_mode((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(6U, "lk_wasm_image_mode", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_colour_mode(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_colour_mode((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(7U, "lk_wasm_colour_mode", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_text_font(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_text_font((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(8U, "lk_wasm_text_font", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_text_size(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_text_size((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(9U, "lk_wasm_text_size", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_text_align(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_text_align((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(10U, "lk_wasm_text_align", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_text_slot(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_text_slot((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(11U, "lk_wasm_text_slot", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_tint(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_tint((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(12U, "lk_wasm_tint", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_push(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_push();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(13U, "lk_wasm_push", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_pop(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_pop();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(14U, "lk_wasm_pop", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_transform(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
-    return lk_wasm_transform((int32_t)arg0, (int32_t)arg1);
+    uint32_t argv[2] = {arg0, arg1};
+    return (int32_t)creative_guest_core_door(15U, "lk_wasm_transform", 2U, argv, 1);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_transform_reset(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_transform_reset();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(16U, "lk_wasm_transform_reset", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_ring(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
     (void)exec_env;
-    return lk_wasm_ring((int32_t)arg0, (int32_t)arg1, (int32_t)arg2);
+    uint32_t argv[3] = {arg0, arg1, arg2};
+    return (int32_t)creative_guest_core_door(17U, "lk_wasm_ring", 3U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_arc(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4) {
     (void)exec_env;
-    return lk_wasm_arc((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4);
+    uint32_t argv[5] = {arg0, arg1, arg2, arg3, arg4};
+    return (int32_t)creative_guest_core_door(18U, "lk_wasm_arc", 5U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_arc_p5(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5) {
     (void)exec_env;
-    return lk_wasm_arc_p5((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5);
+    uint32_t argv[6] = {arg0, arg1, arg2, arg3, arg4, arg5};
+    return (int32_t)creative_guest_core_door(19U, "lk_wasm_arc_p5", 6U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_ellipse(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_ellipse((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(20U, "lk_wasm_ellipse", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_circle(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
     (void)exec_env;
-    return lk_wasm_circle((int32_t)arg0, (int32_t)arg1, (int32_t)arg2);
+    uint32_t argv[3] = {arg0, arg1, arg2};
+    return (int32_t)creative_guest_core_door(21U, "lk_wasm_circle", 3U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_rect(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4) {
     (void)exec_env;
-    return lk_wasm_rect((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4);
+    uint32_t argv[5] = {arg0, arg1, arg2, arg3, arg4};
+    return (int32_t)creative_guest_core_door(22U, "lk_wasm_rect", 5U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_line(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_line((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(23U, "lk_wasm_line", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_triangle(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5) {
     (void)exec_env;
-    return lk_wasm_triangle((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5);
+    uint32_t argv[6] = {arg0, arg1, arg2, arg3, arg4, arg5};
+    return (int32_t)creative_guest_core_door(24U, "lk_wasm_triangle", 6U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_clear(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_clear((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(25U, "lk_wasm_clear", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_line_rgba(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7) {
     (void)exec_env;
-    return lk_wasm_line_rgba((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7);
+    uint32_t argv[8] = {arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7};
+    return (int32_t)creative_guest_core_door(26U, "lk_wasm_line_rgba", 8U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_point(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5) {
     (void)exec_env;
-    return lk_wasm_point((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5);
+    uint32_t argv[6] = {arg0, arg1, arg2, arg3, arg4, arg5};
+    return (int32_t)creative_guest_core_door(27U, "lk_wasm_point", 6U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_rect_outline(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4) {
     (void)exec_env;
-    return lk_wasm_rect_outline((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4);
+    uint32_t argv[5] = {arg0, arg1, arg2, arg3, arg4};
+    return (int32_t)creative_guest_core_door(28U, "lk_wasm_rect_outline", 5U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_coverage(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8, uint32_t arg9, uint32_t arg10, uint32_t arg11) {
     (void)exec_env;
-    return lk_wasm_coverage((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8, (int32_t)arg9, (int32_t)arg10, (int32_t)arg11);
+    uint32_t argv[12] = {arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11};
+    return (int32_t)creative_guest_core_door(29U, "lk_wasm_coverage", 12U, argv, 1);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_text_p5(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8, uint32_t arg9, uint32_t arg10, uint32_t arg11, uint32_t arg12) {
     (void)exec_env;
-    return lk_wasm_text_p5((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8, (int32_t)arg9, (int32_t)arg10, (int32_t)arg11, (int32_t)arg12);
+    uint32_t argv[13] = {arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12};
+    return (int32_t)creative_guest_core_door(30U, "lk_wasm_text_p5", 13U, argv, 1);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_font_face(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5) {
     (void)exec_env;
-    return lk_wasm_font_face((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5);
+    uint32_t argv[6] = {arg0, arg1, arg2, arg3, arg4, arg5};
+    return (int32_t)creative_guest_core_door(31U, "lk_wasm_font_face", 6U, argv, 1);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_res_declare(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6) {
     (void)exec_env;
-    return lk_wasm_res_declare((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6);
+    uint32_t argv[7] = {arg0, arg1, arg2, arg3, arg4, arg5, arg6};
+    return (int32_t)creative_guest_core_door(32U, "lk_wasm_res_declare", 7U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_res_chunk(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_res_chunk((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(33U, "lk_wasm_res_chunk", 4U, argv, 1);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_res_commit(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
-    return lk_wasm_res_commit((int32_t)arg0, (int32_t)arg1);
+    uint32_t argv[2] = {arg0, arg1};
+    return (int32_t)creative_guest_core_door(34U, "lk_wasm_res_commit", 2U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_res_evict(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_res_evict((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(35U, "lk_wasm_res_evict", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_shape_begin(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_shape_begin();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(36U, "lk_wasm_shape_begin", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_shape_vertex(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
-    return lk_wasm_shape_vertex((int32_t)arg0, (int32_t)arg1);
+    uint32_t argv[2] = {arg0, arg1};
+    return (int32_t)creative_guest_core_door(37U, "lk_wasm_shape_vertex", 2U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_shape_end(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_shape_end((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(38U, "lk_wasm_shape_end", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_image(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6, uint32_t arg7, uint32_t arg8) {
     (void)exec_env;
-    return lk_wasm_image((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6, (int32_t)arg7, (int32_t)arg8);
+    uint32_t argv[9] = {arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8};
+    return (int32_t)creative_guest_core_door(39U, "lk_wasm_image", 9U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_nav_event(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_nav_event((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(40U, "lk_wasm_nav_event", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static void wasm_door_lk_wasm_event(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    lk_wasm_event((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    (void)creative_guest_core_door(41U, "lk_wasm_event", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_liked_toggle(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_liked_toggle((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(42U, "lk_wasm_liked_toggle", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static void wasm_door_lk_wasm_seek_set(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    lk_wasm_seek_set((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    (void)creative_guest_core_door(43U, "lk_wasm_seek_set", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_seek(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_seek();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(44U, "lk_wasm_seek", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_selection(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_selection();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(45U, "lk_wasm_selection", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_playing(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_playing();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(46U, "lk_wasm_playing", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_motion_ease(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4) {
     (void)exec_env;
-    return lk_wasm_motion_ease((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4);
+    uint32_t argv[5] = {arg0, arg1, arg2, arg3, arg4};
+    return (int32_t)creative_guest_core_door(47U, "lk_wasm_motion_ease", 5U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_motion_to(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_motion_to((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(48U, "lk_wasm_motion_to", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_motion_spring(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3) {
     (void)exec_env;
-    return lk_wasm_motion_spring((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3);
+    uint32_t argv[4] = {arg0, arg1, arg2, arg3};
+    return (int32_t)creative_guest_core_door(49U, "lk_wasm_motion_spring", 4U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_motion_cancel(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_motion_cancel((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(50U, "lk_wasm_motion_cancel", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_volume(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_volume();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(51U, "lk_wasm_volume", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static void wasm_door_lk_wasm_volume_set(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    lk_wasm_volume_set((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    (void)creative_guest_core_door(52U, "lk_wasm_volume_set", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static void wasm_door_lk_wasm_media_set(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
-    lk_wasm_media_set((int32_t)arg0, (int32_t)arg1);
+    uint32_t argv[2] = {arg0, arg1};
+    (void)creative_guest_core_door(53U, "lk_wasm_media_set", 2U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_media_duration(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_media_duration();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(54U, "lk_wasm_media_duration", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_media_position(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_media_position();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(55U, "lk_wasm_media_position", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_playback_advance(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
-    return lk_wasm_playback_advance((int32_t)arg0, (int32_t)arg1);
+    uint32_t argv[2] = {arg0, arg1};
+    return (int32_t)creative_guest_core_door(56U, "lk_wasm_playback_advance", 2U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_record_current(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_record_current();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(57U, "lk_wasm_record_current", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_playing_liked(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_playing_liked((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(58U, "lk_wasm_playing_liked", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static uint32_t wasm_door_lk_wasm_playing_liked_mask(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_playing_liked_mask();
+    uint32_t argv[1] = {0U};
+    return (uint32_t)creative_guest_core_door(59U, "lk_wasm_playing_liked_mask", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_screen(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_screen();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(60U, "lk_wasm_screen", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_last_reason(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_last_reason();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(61U, "lk_wasm_last_reason", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_audio_asset(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_audio_asset();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(62U, "lk_wasm_audio_asset", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_queue_count(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_queue_count();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(63U, "lk_wasm_queue_count", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_queue_index(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_queue_index();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(64U, "lk_wasm_queue_index", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_queue_track(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_queue_track();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(65U, "lk_wasm_queue_track", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_queue_release(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_queue_release();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(66U, "lk_wasm_queue_release", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_queue_next(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_queue_next();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(67U, "lk_wasm_queue_next", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_queue_prev(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_queue_prev();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(68U, "lk_wasm_queue_prev", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_queue_repeat(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_queue_repeat();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(69U, "lk_wasm_queue_repeat", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static void wasm_door_lk_wasm_queue_set_repeat(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    lk_wasm_queue_set_repeat((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    (void)creative_guest_core_door(70U, "lk_wasm_queue_set_repeat", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_playing_scrub(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_playing_scrub();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(71U, "lk_wasm_playing_scrub", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_seek_take(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_seek_take();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(72U, "lk_wasm_seek_take", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_toggle_play(wasm_exec_env_t exec_env) {
     (void)exec_env;
-    return lk_wasm_toggle_play();
+    uint32_t argv[1] = {0U};
+    return (int32_t)creative_guest_core_door(73U, "lk_wasm_toggle_play", 0U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_screen_req(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_screen_req((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(74U, "lk_wasm_screen_req", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_text_shadow_set(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, uint32_t arg6) {
     (void)exec_env;
-    return lk_wasm_text_shadow_set((int32_t)arg0, (int32_t)arg1, (int32_t)arg2, (int32_t)arg3, (int32_t)arg4, (int32_t)arg5, (int32_t)arg6);
+    uint32_t argv[7] = {arg0, arg1, arg2, arg3, arg4, arg5, arg6};
+    return (int32_t)creative_guest_core_door(75U, "lk_wasm_text_shadow_set", 7U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_text_shadow_get(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_text_shadow_get((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(76U, "lk_wasm_text_shadow_get", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_setting_get(wasm_exec_env_t exec_env, uint32_t arg0) {
     (void)exec_env;
-    return lk_wasm_setting_get((int32_t)arg0);
+    uint32_t argv[1] = {arg0};
+    return (int32_t)creative_guest_core_door(77U, "lk_wasm_setting_get", 1U, argv, 0);
 }
 
-/* leafos_wasm.h */
+/* core door: bridged to the pinned leafos-core.wasm export */
 static int32_t wasm_door_lk_wasm_setting_set(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
-    return lk_wasm_setting_set((int32_t)arg0, (int32_t)arg1);
+    uint32_t argv[2] = {arg0, arg1};
+    return (int32_t)creative_guest_core_door(78U, "lk_wasm_setting_set", 2U, argv, 0);
 }
 
-/* src/creative_guest.c */
+/* host helper: src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_sketch_begin(wasm_exec_env_t exec_env) {
     (void)exec_env;
     return lk_wasm_sketch_begin();
 }
 
-/* src/creative_guest.c */
+/* host helper: src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_sketch_frame(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
     return lk_wasm_sketch_frame((int32_t)arg0, (int32_t)arg1);
 }
 
-/* src/creative_guest.c */
+/* host helper: src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_sketch_capture_open(wasm_exec_env_t exec_env) {
     (void)exec_env;
     return lk_wasm_sketch_capture_open();
 }
 
-/* src/creative_guest.c */
+/* host helper: src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_sketch_stream(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
     return lk_wasm_sketch_stream((int32_t)arg0, (int32_t)arg1);
 }
 
-/* src/creative_guest.c */
+/* host helper: src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_state_read(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1) {
     (void)exec_env;
     return lk_wasm_state_read((int32_t)arg0, (int32_t)arg1);
 }
 
-/* src/creative_guest.c */
+/* host helper: src/creative_guest.c */
 static int32_t wasm_door_lk_wasm_state_read_lane(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
     (void)exec_env;
     return lk_wasm_state_read_lane((int32_t)arg0, (int32_t)arg1, (int32_t)arg2);
+}
+
+/* host helper: src/creative_guest.c */
+static int32_t wasm_door_lk_wasm_world_authored(wasm_exec_env_t exec_env, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
+    (void)exec_env;
+    return lk_wasm_world_authored((int32_t)arg0, (int32_t)arg1, (int32_t)arg2);
 }
 
 /* One row per door, in the pin's own order so a diff shows a door moving.
@@ -651,15 +735,17 @@ static NativeSymbol g_leafos_doors[LEAFOS_DOOR_COUNT] = {
     {"lk_wasm_sketch_stream", (void *)(uintptr_t)wasm_door_lk_wasm_sketch_stream, "(ii)i", NULL},
     {"lk_wasm_state_read", (void *)(uintptr_t)wasm_door_lk_wasm_state_read, "(ii)i", NULL},
     {"lk_wasm_state_read_lane", (void *)(uintptr_t)wasm_door_lk_wasm_state_read_lane, "(iii)i", NULL},
+    {"lk_wasm_world_authored", (void *)(uintptr_t)wasm_door_lk_wasm_world_authored, "(iii)i", NULL},
 };
 /* NOLINTEND(performance-no-int-to-ptr) */
 
 /* LK_WASM_EXPORT C symbols a guest must NOT be handed. Four RETAIN a guest
  * offset (cover_bind, text_bind, atlas_bind, pack_bind) and WAMR may move
  * linear memory on growth, so the offset can go stale; sketch_capture_set
- * stages into bridge statics and has no device consumer. Refusing them by
- * name BEFORE instantiate is what keeps a device-incompatible guest out of
- * the image instead of drawing a wrong picture. */
+ * stages into bridge statics, and the retired fill/stroke doors are
+ * refused by the pin. Refusing them by name BEFORE instantiate is what
+ * keeps a device-incompatible guest out of the image instead of drawing
+ * a wrong picture. */
 static const char *const g_leafos_refused[LEAFOS_REFUSED_COUNT] = {
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -681,7 +767,7 @@ NativeSymbol *leafos_door_table(size_t *count) {
 
 const char *leafos_door_module(void) { return LEAFOS_DOOR_MODULE; }
 
-int32_t leafos_door_abi(void) { return 524373; }
+int32_t leafos_door_abi(void) { return 524374; }
 
 size_t leafos_refused_count(void) { return (size_t)LEAFOS_REFUSED_COUNT; }
 

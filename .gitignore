@@ -119,8 +119,3 @@ desktop/build/
 !/third_party/kin-wireless/**
 !/third_party/kin-system/**
 !/third_party/wamr/**
-
-# The pinned creative guest module is template-owned INPUT (not a `make sketch`
-# output): assets/creative/leafos-adopt.pin.json records its bytes, hash and
-# exports, and both the generated C bytes and the host tests derive from it.
-!/assets/creative/**

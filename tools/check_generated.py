@@ -19,9 +19,14 @@ now derived, never edited:
         copied verbatim, with this template's additions spliced in from the
         hand-written `platform/wasm/player_api.local.inc`.
   * src/generated/guest_wasm.inc
-        The pinned leafOS v0.37.1 creative guest as C bytes, derived from
-        assets/creative/leafos-adopt.wasm and its pin JSON. The device flash
-        and the host WAMR test must instantiate the same 42,329 B.
+        The pinned leafOS v0.41.0 creative guest as C bytes, derived from
+        third_party/leafos/dist/leafos-creative.wasm and its pin JSON. The
+        device flash and the host WAMR test instantiate the same 55,725 B.
+  * src/generated/leafos_core_wasm.inc
+        The pinned leafOS v0.41.0 core wasm as C bytes, derived from
+        third_party/leafos/dist/leafos-core.wasm and its pin JSON. It has zero
+        imports; the host instantiates it in WAMR and bridges the guest's
+        `leafos` imports to its exports.
   * tests/fixtures/kdp/ (frames, streams, .dump, .json)
         The KDP conformance corpus, rendered by tools/kdp_fixtures.py from
         the real C encoder/transport. check_generated runs that generator's
@@ -95,10 +100,10 @@ VECTORS = (
     REPO_ROOT / "tests" / "vectors" / "kdp_v8_core.hex",
     REPO_ROOT / "tests" / "vectors" / "kdp_v8_scene.hex",
 )
-# The pinned creative GUEST module is template-owned INPUT, not a build output.
-# Its pin JSON records the bytes, hash and exports; the generated C array below
-# is derived from BOTH, so a swapped wasm or a stale pin fails this gate by name.
-CREATIVE_DIR = REPO_ROOT / "assets" / "creative"
+# The pinned creative GUEST and CORE modules live in the vendored leafOS tree
+# (third_party/leafos/dist/): both pin JSONs record the bytes, hash, imports
+# and exports, and the generated C arrays below are derived from BOTH, so a
+# swapped wasm or a stale pin fails this gate by name.
 
 # The power budget documents are schemas, not pin derivatives: no measured
 # values are ever committed. Their single authority is power_report.py's
@@ -1729,13 +1734,17 @@ SKETCH_API = LEAFOS_DIR / "tools" / "sketch-api.json"
 SKETCH_FACADE = LEAFOS_DIR / "src" / "generated" / "sketch.generated.ts"
 LEAFOS_WASM_H = LEAFOS_DIR / "include" / "leafos" / "leafos_wasm.h"
 LEAFOS_ABI_H = LEAFOS_DIR / "include" / "leafos" / "leafos_abi.generated.h"
-ADOPT_WASM = CREATIVE_DIR / "leafos-adopt.wasm"
-ADOPT_PIN = CREATIVE_DIR / "leafos-adopt.pin.json"
+ADOPT_WASM = LEAFOS_DIR / "dist" / "leafos-creative.wasm"
+ADOPT_PIN = LEAFOS_DIR / "dist" / "leafos-creative.pin.json"
+CORE_WASM = LEAFOS_DIR / "dist" / "leafos-core.wasm"
+CORE_PIN = LEAFOS_DIR / "dist" / "leafos-core.pin.json"
 ADOPT_INC = REPO_ROOT / "src" / "generated" / "guest_wasm.inc"
+CORE_INC = REPO_ROOT / "src" / "generated" / "leafos_core_wasm.inc"
 SYMBOLS_C = REPO_ROOT / "src" / "generated" / "leafos_symbols.c"
 ALBATROSS_SYMBOLS_C = REPO_ROOT / "src" / "generated" / "albatross_symbols.c"
-# This template's own header: it declares the five leafos host helpers and the
-# three albatross doors the guest imports, because leafos does not define them.
+# This template's own header: it declares the seven leafos host helpers, the
+# core-door bridge entry and the three albatross doors, because leafOS no
+# longer ships a C bridge of its own.
 CREATIVE_GUEST_H = REPO_ROOT / "src" / "creative_guest.h"
 
 # The ONLY non-leafos import module the device binds. The six names and their
@@ -1890,11 +1899,11 @@ def _adopted_guest():
         blob = ADOPT_WASM.read_bytes()
         pin = json.loads(ADOPT_PIN.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
-        raise PinUnusable(f"assets/creative: {error}") from error
+        raise PinUnusable(f"third_party/leafos/dist: {error}") from error
     digest = hashlib.sha256(blob).hexdigest()
     if len(blob) != pin.get("wasmBytes") or digest != pin.get("wasmSha256"):
         raise PinUnusable(
-            "assets/creative/leafos-adopt.wasm disagrees with its pin: "
+            "third_party/leafos/dist/leafos-creative.wasm disagrees with its pin: "
             f"{len(blob)} B / {digest}, pin says {pin.get('wasmBytes')} B / "
             f"{pin.get('wasmSha256')}"
         )
@@ -1903,18 +1912,18 @@ def _adopted_guest():
     actual = sorted(f"{module}.{name}" for module, name, _signature in facts["imports"])
     if declared != actual:
         raise PinUnusable(
-            "leafos-adopt.pin.json: the pin's import list is not the module's "
+            "leafos-creative.pin.json: the pin's import list is not the module's "
             f"(pin {len(declared)}, module {len(actual)})"
         )
     if sorted(pin.get("exports") or []) != sorted(facts["exports"]):
-        raise PinUnusable("leafos-adopt.pin.json: the pin's export list is not the module's")
+        raise PinUnusable("leafos-creative.pin.json: the pin's export list is not the module's")
     pinned_memory = pin.get("memory") or {}
     if facts["memory"] is None:
         raise PinUnusable("guest wasm: the module declares no memory")
     initial, maximum = facts["memory"]
     if (initial, maximum) != (pinned_memory.get("initialPages"), pinned_memory.get("maximumPages")):
         raise PinUnusable(
-            "leafos-adopt.pin.json: the pin's memory limits are not the module's "
+            "leafos-creative.pin.json: the pin's memory limits are not the module's "
             f"({initial}/{maximum} in the bytes)"
         )
     if maximum != initial or pinned_memory.get("fixed") is not True:
@@ -1925,6 +1934,39 @@ def _adopted_guest():
             f"guest wasm: memory is {initial}/{maximum} pages and not FIXED; a guest "
             "whose linear memory may move cannot be adopted"
         )
+    return blob, pin, facts
+
+
+def _adopted_core():
+    """The pinned core wasm bytes, its pin, and the facts read out of the bytes.
+
+    The core module is the freestanding leafOS core: zero imports, one memory,
+    and the published export surface the guest's doors are bridged to. Both
+    the size/sha256 and the import list are re-derived from the bytes, so a
+    swapped module or a hand-edited pin fails here by name.
+    """
+    try:
+        blob = CORE_WASM.read_bytes()
+        pin = json.loads(CORE_PIN.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise PinUnusable(f"third_party/leafos/dist: {error}") from error
+    digest = hashlib.sha256(blob).hexdigest()
+    if len(blob) != pin.get("wasmBytes") or digest != pin.get("wasmSha256"):
+        raise PinUnusable(
+            "third_party/leafos/dist/leafos-core.wasm disagrees with its pin: "
+            f"{len(blob)} B / {digest}, pin says {pin.get('wasmBytes')} B / "
+            f"{pin.get('wasmSha256')}"
+        )
+    facts = _guest_wasm_facts(blob)
+    if facts["imports"]:
+        raise PinUnusable(
+            "leafos-core.wasm: the core must stay freestanding (zero imports); the module "
+            f"imports {sorted(f'{m}.{n}' for m, n, _s in facts['imports'])}"
+        )
+    if sorted(pin.get("exports") or []) != sorted(facts["exports"]):
+        raise PinUnusable("leafos-core.pin.json: the pin's export list is not the module's")
+    if facts["memory"] is None:
+        raise PinUnusable("leafos-core.wasm: the module declares no memory")
     return blob, pin, facts
 
 
@@ -1993,16 +2035,19 @@ def _c_door_declarations(path, exported):
 
 
 def _leafos_door_table():
-    """The 81-door table and the refused names, cross-checked against the pin.
+    """The 86-door table and the refused names, cross-checked against the pin.
 
     Three authorities, and a disagreement between any two is a refusal:
 
-      sketch-api.json      the door surface: names, parameters, cArity, the
-                           refused list, the abi and the module name.
-      sketch.generated.ts  the wasm signature of every door (see
-                           _sketch_facade_signatures).
-      leafos_wasm.h        the C declaration of every core door -- the function
-                           pointer the NativeSymbol hands WAMR.
+      sketch-api.json            the door surface: names, parameters, cArity,
+                                 the blob marker, the refused list, the abi and
+                                 the module name.
+      sketch.generated.ts        the wasm signature of every door (see
+                                 _sketch_facade_signatures).
+      leafos-core.wasm + its pin every core door must be a published export of
+                                 the freestanding core, and no host helper may
+                                 be one. leafos_wasm.h still names the door's
+                                 declared result kind (i32/u32/void).
     """
     try:
         api = json.loads(SKETCH_API.read_text(encoding="utf-8"))
@@ -2022,6 +2067,8 @@ def _leafos_door_table():
     facade = _sketch_facade_signatures()
     declarations = _c_door_declarations(LEAFOS_WASM_H, exported=True)
     host_declarations = _c_door_declarations(CREATIVE_GUEST_H, exported=False)
+    _core_blob, _core_pin, core_facts = _adopted_core()
+    published = set(core_facts["exports"])
 
     doors = []
     for kind, rows in (("core", core_rows), ("host", host_rows)):
@@ -2039,11 +2086,22 @@ def _leafos_door_table():
                     f"{name}: sketch-api.json declares {len(params)} parameter(s), the "
                     f"facade's signature {signature} is not that many"
                 )
+            blob = row.get("kind") == "blob"
+            if blob and [p[0] for p in params[:2]] != ["ptr", "len"]:
+                raise PinUnusable(
+                    f"{name}: a blob door must lead with (ptr, len), pin declares "
+                    f"{[p[0] for p in params[:2]]}"
+                )
             if kind == "core":
                 if name not in declarations:
                     raise PinUnusable(
                         f"{name}: a core door must be an LK_WASM_EXPORT in leafos_wasm.h "
-                        "(the function WAMR calls)"
+                        "(the published core export it is bridged to)"
+                    )
+                if name not in published:
+                    raise PinUnusable(
+                        f"{name}: a core door must be a published export of "
+                        "third_party/leafos/dist/leafos-core.wasm"
                     )
                 result, args = declarations[name]
                 if len(args) != len(params):
@@ -2052,7 +2110,7 @@ def _leafos_door_table():
                         f"table {len(params)}"
                     )
                 for arg in args:
-                    if arg.split()[0] not in ("int32_t", "uint32_t"):
+                    if arg.split()[0] not in ("int32_t", "uint32_t", "void", "int"):
                         raise PinUnusable(
                             f"{name}: leafos_wasm.h parameter {arg!r} is not a 32-bit word; "
                             "WAMR passes i32 and nothing else here"
@@ -2065,8 +2123,10 @@ def _leafos_door_table():
                         f"{signature} disagrees about the result"
                     )
             else:
-                if name in declarations:
-                    raise PinUnusable(f"{name}: a host helper must not also be a leafos export")
+                if name in declarations or name in published:
+                    raise PinUnusable(
+                        f"{name}: a host helper must not also be a leafos core export"
+                    )
                 if name not in host_declarations:
                     raise PinUnusable(
                         f"{name}: a host helper must be declared in creative_guest.h "
@@ -2078,9 +2138,9 @@ def _leafos_door_table():
                         f"{name}: creative_guest.h declares {len(args)} parameter(s), the "
                         f"door table {len(params)}"
                     )
-            doors.append((name, signature, kind, result))
+            doors.append((name, signature, kind, result, blob))
 
-    names = [name for name, _signature, _kind, _result in doors]
+    names = [row[0] for row in doors]
     if len(set(names)) != len(names):
         raise PinUnusable("sketch-api.json: one door is declared twice")
     if len(set(refused)) != len(refused):
@@ -2092,6 +2152,8 @@ def _leafos_door_table():
             raise PinUnusable(
                 f"{name}: refusedDoors must name a real LK_WASM_EXPORT in leafos_wasm.h"
             )
+        if name not in published:
+            raise PinUnusable(f"{name}: refusedDoors must name a real export in leafos-core.wasm")
     # LK_WASM_ABI carries the door COUNT in its low half: a door added or removed
     # without bumping it is an arithmetic disagreement, not a guest discovering it
     # at the first call.
@@ -2112,6 +2174,21 @@ def _leafos_door_table():
         raise PinUnusable(
             f"leafos_abi.generated.h: LK_WASM_ABI is {declared_abi.group(1)}, "
             f"sketch-api.json says {abi}"
+        )
+    # The slot count the host caches bridged core doors in (creative_guest.h).
+    try:
+        guest_header = CREATIVE_GUEST_H.read_text(encoding="utf-8")
+    except OSError as error:
+        raise PinUnusable(f"{CREATIVE_GUEST_H.relative_to(REPO_ROOT)}: {error}") from error
+    slots = re.search(r"#define\s+CREATIVE_GUEST_CORE_DOOR_SLOTS\s+(\d+)U?", guest_header)
+    if not slots:
+        raise PinUnusable(
+            "creative_guest.h: no CREATIVE_GUEST_CORE_DOOR_SLOTS to bound the bridge cache"
+        )
+    core_count = sum(1 for row in doors if row[2] == "core")
+    if core_count > int(slots.group(1)):
+        raise PinUnusable(
+            f"creative_guest.h: {core_count} core doors exceed the {slots.group(1)} bridge slots"
         )
     return {
         "module": module,
@@ -2135,14 +2212,14 @@ def derive_guest_wasm():
     digest = hashlib.sha256(blob).hexdigest()
     if pin.get("abi") != table["abi"]:
         raise PinUnusable(
-            f"leafos-adopt.pin.json: abi {pin.get('abi')} is not the door table's {table['abi']}"
+            f"leafos-creative.pin.json: abi {pin.get('abi')} is not the door table's {table['abi']}"
         )
     if pin.get("module") != table["module"]:
         raise PinUnusable(
-            f"leafos-adopt.pin.json: module {pin.get('module')!r} is not the door table's "
+            f"leafos-creative.pin.json: module {pin.get('module')!r} is not the door table's "
             f"{table['module']!r}"
         )
-    by_name = {name: signature for name, signature, _kind, _result in table["doors"]}
+    by_name = {name: signature for name, signature, _kind, _result, _blob in table["doors"]}
     refused = set(table["refused"])
     albatross_seen = []
     for module, name, signature in facts["imports"]:
@@ -2187,12 +2264,13 @@ def derive_guest_wasm():
         rows.append("    " + ", ".join(f"0x{byte:02X}U" for byte in blob[at : at + 16]) + ",")
     header = [
         "/* GENERATED from tools/check_generated.py - do not edit by hand. */",
-        "/* Provenance: assets/creative/leafos-adopt.pin.json, the",
+        "/* Provenance: third_party/leafos/dist/leafos-creative.pin.json, the",
         f" * {pin.get('artefact')} of {pin.get('repo')} {pin.get('tag')}; sha256 {digest}.",
         " *",
-        " * The v8 creative GUEST: it draws by CALLING DOORS on an adopted core, so",
-        " * this array is instantiated (src/creative_guest.c), not replayed. It is",
-        " * the DEFAULT UI's module (src/ui_source_as.c) since the E6 cutover.",
+        " * The creative GUEST: it draws by CALLING DOORS on the core wasm, so this",
+        " * array is instantiated (src/creative_guest.c) beside the pinned core",
+        " * module (src/generated/leafos_core_wasm.inc), not replayed. It is the",
+        " * DEFAULT UI's module (src/ui_source_as.c).",
         " *",
         " * The abi, the page count and the import count below are re-derived from",
         " * these bytes on every check_generated run, so a swapped module and a",
@@ -2220,6 +2298,59 @@ def derive_guest_wasm():
     return "\n".join(header)
 
 
+def derive_core_wasm():
+    """src/generated/leafos_core_wasm.inc: the pinned core wasm as C bytes.
+
+    The core module is the freestanding leafOS state machine. The device cannot
+    open a file and must not fetch an unpinned module at boot, so the bytes the
+    host test instantiates are the bytes flashed in the image. The import count,
+    export count and memory pages beside them are re-derived from these bytes.
+    """
+    blob, pin, facts = _adopted_core()
+    table = _leafos_door_table()
+    digest = hashlib.sha256(blob).hexdigest()
+    initial, maximum = facts["memory"]
+    rows = []
+    for at in range(0, len(blob), 16):
+        rows.append("    " + ", ".join(f"0x{byte:02X}U" for byte in blob[at : at + 16]) + ",")
+    header = [
+        "/* GENERATED from tools/check_generated.py - do not edit by hand. */",
+        "/* Provenance: third_party/leafos/dist/leafos-core.pin.json, the",
+        f" * leafos-core.wasm of {pin.get('repo')} {pin.get('tag')}; sha256 {digest}.",
+        " *",
+        " * The freestanding leafOS CORE wasm: zero imports, one linear memory, the",
+        " * published export surface the guest's `leafos` imports are bridged to by",
+        " * src/creative_guest.c. The core wasm carries no lk_wasm_abi export: the",
+        " * handshake number is the door table's ABI (tools/sketch-api.json, 524374),",
+        " * emitted below as LEAFOS_CORE_ABI.",
+        " *",
+        " * The import count, export count and memory pages below are re-derived",
+        " * from these bytes on every check_generated run, so a swapped module and",
+        " * a matching-looking pin fail this gate by name.",
+        " */",
+        "#ifndef AP510_GENERATED_LEAFOS_CORE_WASM_INC",
+        "#define AP510_GENERATED_LEAFOS_CORE_WASM_INC",
+        "",
+        "#include <stdint.h>",
+        "",
+        f"#define LEAFOS_CORE_WASM_BYTES {len(blob)}U",
+        f'#define LEAFOS_CORE_WASM_SHA256 "{digest}"',
+        f"#define LEAFOS_CORE_ABI {table['abi']}U",
+        f"#define LEAFOS_CORE_WASM_IMPORT_COUNT {len(facts['imports'])}U",
+        f"#define LEAFOS_CORE_WASM_EXPORT_COUNT {len(facts['exports'])}U",
+        f"#define LEAFOS_CORE_WASM_MEMORY_PAGES {initial}U",
+        f"#define LEAFOS_CORE_WASM_MEMORY_MAX_PAGES {maximum if maximum is not None else 0}U",
+        "",
+        "static const uint8_t g_leafos_core_wasm[LEAFOS_CORE_WASM_BYTES] = {",
+        *rows,
+        "};",
+        "",
+        "#endif /* AP510_GENERATED_LEAFOS_CORE_WASM_INC */",
+        "",
+    ]
+    return "\n".join(header)
+
+
 def _leafos_pin_identity():
     """(commit, tag) of the vendored leafos tree, from the generated manifest."""
     try:
@@ -2237,8 +2368,13 @@ def _leafos_pin_identity():
 def derive_leafos_symbols():
     """src/generated/leafos_symbols.c: the NativeSymbol[] for module "leafos".
 
-    The table is the FULL 79-door surface (74 core imports + 5 host helpers),
-    not the 23 the shipped guest happens to import: WAMR resolves what the
+    The pure-WAMR host is C-free: every CORE door is a thin wrapper forwarding
+    to the pinned leafos-core.wasm export through creative_guest_core_door()
+    (the host owns the core instance; a blob door's guest bytes are staged into
+    the core's own scratch first), and every HOST HELPER is the C function
+    src/creative_guest.c implements because a guest cannot read the core's
+    memory. The table is the FULL 86-door surface (79 core doors + 7 host
+    helpers), not the 34 the shipped guest imports: WAMR resolves what the
     module asks for and a guest built against a narrower surface must not need
     a second table here. `.symbol` is the pin's `export` (lk_wasm_*), never the
     AS name -- WAMR resolves an import by its wasm field name.
@@ -2246,21 +2382,19 @@ def derive_leafos_symbols():
     table = _leafos_door_table()
     commit, tag = _leafos_pin_identity()
     doors = table["doors"]
-    core_count = sum(1 for _name, _signature, kind, _result in doors if kind == "core")
+    core_count = sum(1 for _n, _s, kind, _r, _b in doors if kind == "core")
     host_count = len(doors) - core_count
 
     # ONE WRAPPER PER DOOR, and the wrapper is not optional. WAMR's native
-    # calling convention puts the exec_env pointer FIRST (wasm_runtime_common.c
-    # wasm_runtime_invoke_native: "argv1[j++] = exec_env" before the wasm
-    # parameters) and the signature string describes the WASM parameters only.
-    # A door registered bare would therefore be handed exec_env as its first
-    # argument and every parameter one place to the left -- a wrong picture, not
-    # a compile error. The wrapper is the translation, and it is generated so it
-    # cannot be forgotten for a door added later.
+    # calling convention puts the exec_env pointer FIRST
+    # (wasm_runtime_common.c wasm_runtime_invoke_native: "argv1[j++] = exec_env"
+    # before the wasm parameters) and the signature string describes the WASM
+    # parameters only. A door registered bare would therefore be handed
+    # exec_env as its first argument and every parameter one place to the left.
     wrappers = []
     rows = []
-    for name, signature, kind, declared_result in doors:
-        source = "leafos_wasm.h" if kind == "core" else "src/creative_guest.c"
+    slot = -1
+    for name, signature, kind, declared_result, blob in doors:
         letters = signature[1 : signature.index(")")]
         result = signature[signature.index(")") + 1 :]
         # The wrapper returns the DECLARED C type (int32_t or uint32_t), never a
@@ -2274,23 +2408,44 @@ def derive_leafos_symbols():
                 f"{name}: the C declaration returns {c_result} but the wasm signature "
                 f"{signature} disagrees"
             )
-        params = ", ".join(f"uint32_t arg{i}" for i in range(len(letters)))
-        args = ", ".join(f"(int32_t)arg{i}" for i in range(len(letters)))
-        forward = f"{name}({args})" if args else f"{name}()"
-        call = f"return {forward};" if c_result != "void" else f"{forward};"
+        n = len(letters)
+        params = ", ".join(f"uint32_t arg{i}" for i in range(n))
+        formals = "wasm_exec_env_t exec_env" + (f", {params}" if params else "")
         wrapper = f"wasm_door_{name}"
-        wrappers.extend(
-            [
+        if kind == "core":
+            slot += 1
+            inits = ", ".join(f"arg{i}" for i in range(n)) if n else "0U"
+            call = f'creative_guest_core_door({slot}U, "{name}", {n}U, argv, {1 if blob else 0})'
+            if c_result == "void":
+                body = f"(void){call};"
+            elif c_result == "uint32_t":
+                body = f"return (uint32_t){call};"
+            else:
+                body = f"return (int32_t){call};"
+            source = "core door: bridged to the pinned leafos-core.wasm export"
+            lines = [
                 f"/* {source} */",
-                f"static {c_result} {wrapper}(wasm_exec_env_t exec_env"
-                + (f", {params}" if params else "")
-                + ") {",
+                f"static {c_result} {wrapper}({formals}) {{",
                 "    (void)exec_env;",
-                f"    {call}",
+                f"    uint32_t argv[{max(n, 1)}] = {{{inits}}};",
+                f"    {body}",
                 "}",
                 "",
             ]
-        )
+        else:
+            args = ", ".join(f"(int32_t)arg{i}" for i in range(n))
+            forward = f"{name}({args})" if args else f"{name}()"
+            body = f"return {forward};" if c_result != "void" else f"{forward};"
+            source = "host helper: src/creative_guest.c"
+            lines = [
+                f"/* {source} */",
+                f"static {c_result} {wrapper}({formals}) {{",
+                "    (void)exec_env;",
+                f"    {body}",
+                "}",
+                "",
+            ]
+        wrappers.extend(lines)
         # The cast goes through uintptr_t: a direct function-pointer to
         # object-pointer conversion is not ISO C, and the device build compiles
         # with -Wpedantic -Werror. WAMR's own EXPORT_WASM_API macro does the
@@ -2307,14 +2462,15 @@ def derive_leafos_symbols():
             f" * leafos {tag} at commit {commit}",
             " * (third_party/PINS.json), with every signature cross-checked against",
             f" * {SKETCH_FACADE.relative_to(REPO_ROOT)} (what the guest",
-            f" * compiled against) and {LEAFOS_WASM_H.relative_to(REPO_ROOT)}",
-            " * (the C function WAMR calls).",
+            f" * compiled against), {LEAFOS_WASM_H.relative_to(REPO_ROOT)} (the",
+            " * declared result kind) and the published exports of",
+            " * third_party/leafos/dist/leafos-core.wasm.",
             " *",
-            f" * {count} doors: {core_count} core imports (leafos's own lk_wasm_* wire doors,",
-            " * compiled into leafos_core) plus",
-            f" * {host_count} HOST HELPERS this device implements (src/creative_guest.c),",
-            " * because a guest cannot read the core's memory: the two copy-out doors and",
-            " * the three recorder doors a sketch calls to read the core's state and the",
+            f" * {count} doors: {core_count} core doors (leafos's own lk_wasm_* wire",
+            " * doors, bridged to the core wasm exports by src/creative_guest.c)",
+            f" * plus {host_count} HOST HELPERS this device implements (src/creative_guest.c),",
+            " * because a guest cannot read the core's memory: the copy-out doors and",
+            " * the recorder doors a sketch calls to read the core's state and the",
             " * frame it just drew.",
             " *",
             f" * abi {table['abi']}: the low half IS this count, so a door added or removed",
@@ -2338,8 +2494,6 @@ def derive_leafos_symbols():
             "#include <string.h>",
             "",
             "#include <wasm_export.h>",
-            "",
-            "#include <leafos/leafos_wasm.h>",
             "",
             '#include "creative_guest.h"',
             "",
@@ -2366,9 +2520,10 @@ def derive_leafos_symbols():
             "/* LK_WASM_EXPORT C symbols a guest must NOT be handed. Four RETAIN a guest",
             " * offset (cover_bind, text_bind, atlas_bind, pack_bind) and WAMR may move",
             " * linear memory on growth, so the offset can go stale; sketch_capture_set",
-            " * stages into bridge statics and has no device consumer. Refusing them by",
-            " * name BEFORE instantiate is what keeps a device-incompatible guest out of",
-            " * the image instead of drawing a wrong picture. */",
+            " * stages into bridge statics, and the retired fill/stroke doors are",
+            " * refused by the pin. Refusing them by name BEFORE instantiate is what",
+            " * keeps a device-incompatible guest out of the image instead of drawing",
+            " * a wrong picture. */",
             "static const char *const g_leafos_refused[LEAFOS_REFUSED_COUNT] = {",
             *refused_rows,
             "};",
@@ -2431,7 +2586,7 @@ def _albatross_door_facts():
                 f"projection declares {ALBATROSS_SIGNATURES[name]}"
             )
     if not pin.get("repo") or not pin.get("tag"):
-        raise PinUnusable("leafos-adopt.pin.json: no repo or tag for the provenance header")
+        raise PinUnusable("leafos-creative.pin.json: no repo or tag for the provenance header")
     return blob, pin, sorted(found)
 
 
@@ -2475,7 +2630,7 @@ def derive_albatross_symbols():
             "/* SPDX-License-Identifier: BSD-3-Clause */",
             "/* GENERATED from tools/check_generated.py - do not edit by hand.",
             " *",
-            " * Provenance: assets/creative/leafos-adopt.pin.json, the adopted guest",
+            " * Provenance: third_party/leafos/dist/leafos-creative.pin.json, the adopted guest",
             f" * of {pin['repo']} {pin['tag']}; sha256 {digest}.",
             " * The doors below are the guest's ONLY imports outside module",
             ' * "leafos". Their C answers are declared in src/creative_guest.h and',
@@ -2574,6 +2729,7 @@ def derivations():
         (VECTORS[0], lambda: derive_vector(VECTORS[0])),
         (VECTORS[1], lambda: derive_vector(VECTORS[1])),
         (ADOPT_INC, derive_guest_wasm),
+        (CORE_INC, derive_core_wasm),
         (SYMBOLS_C, derive_leafos_symbols),
         (ALBATROSS_SYMBOLS_C, derive_albatross_symbols),
         (POWER_CSV, lambda: power_report.render_csv(power_report.schema_report())),
