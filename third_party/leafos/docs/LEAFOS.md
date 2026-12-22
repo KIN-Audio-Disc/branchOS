@@ -1,223 +1,172 @@
-# LeafOS — the KIN emulator (as built)
+# LeafOS — the AS-only guest (as authored)
 
-> As-built map of what runs on `/kin` today. The device emulator is a
-> freestanding C core compiled to wasm; the browser is one host, not the OS.
-> Machine model: [`KIN_SPEC.md`](./KIN_SPEC.md). The retired TypeScript
-> simulator (kept as porting reference): [`LEAFOS_SDK.md`](./LEAFOS_SDK.md).
-> Contract rows: [`STORE_CONTRACT.md`](./STORE_CONTRACT.md) §0 (`GET /kin`).
-> Every claim below cites a file that exists in the tree.
+> Authority: `docs/ADR/0001-the-wire-is-the-interface.md` — the wire is the
+> interface, and the C-free tree is one typed AssemblyScript OS. The AS guest
+> authors world state and drawing intent; gyrfalcon's `ops_exec.c` is the one
+> executor and the host owns bytes, clock, arena and presentation. The C
+> translation units left in `src/` are cutover legacy, not an authoring surface
+> and not a source of truth for anything below.
 
 ## 1. What this is
 
-LeafOS is one deterministic C core (`leafos`) plus its rasteriser
-(`gyrfalcon`), built two ways: native for the CI golden/parity runners,
-and `wasm32` for the browser. The core **calls Gyrfalcon directly**
-(`src/draw.c`): there is no command stream and no second
-interpreter. A frame is a number, reproducible from an input log.
+LeafOS is one authored World and six p5-style pages in AssemblyScript. Pages
+draw by emitting `ops.json` ops through `src/graphics.ts`; the host reads facts
+through generated doors and keeps no second copy. There is one seam at the
+branchOS↔leafOS boundary, one fill point for facts in `src/world_author.ts`,
+and one typed view over the state record in `src/world.ts`. The browser is a
+host, not a second renderer, and the mirror decodes the recorded op stream.
 
-Everything that paints the `/kin` device canvas is C in those two packages: the
-TypeScript simulator that once drove the medallion is retired, and
-`apps/store/src/lib/os/` and `apps/store/src/lib/cd/` are unmounted reference
-(module map in [`LEAFOS_SDK.md`](./LEAFOS_SDK.md)). The only `/kin` TypeScript
-that executes is the host adapter in §7.
+What this changes is authorship, not authority: `ops.json` still generates
+every view, and the pin still names the bytes the consumers verify. No C
+renderer, C page layer or C state lane is a live claim about this tree.
 
 ## 2. Module map
 
-| Path                                            | Job                                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `include/leafos/leafos_core.h`         | the only public core surface (+ `leafos_core_events.h`, `leafos_core_registry.h`)                 |
-| `src/`                          | tick, input, prng, registry, screens, layers, transition, ease_q16, draw, save, cost, wasm_bridge |
-| `src/playback.c`                | the transport state machine: `playing`, the entry step, the seek nudge, the media timeline (`src/playback.h`) |
-| `host/sim_input.h`              | header-only host shim: browser + IQS7222C input maps, seam unwrap                                 |
-| `tests/`                        | `scenes_core.c` + `test_core.c` — the 12-scene determinism runner                                 |
-| `tools/kin-emu-core/`           | lookable dump host + `--repl` driver (`--ppm` / `--ansi` / `--repl`)                              |
-| `gyrfalcon/include/leafos_gfx.h`       | the 1-bit draw API (`lk_paint`, `lk_canvas`, `gfx_stats`)                                         |
-| `gyrfalcon/include/leafos_gfx_color.h` | the V1 colour API (RGB888 working buffer → RGB222 frame)                                          |
-| `gyrfalcon/src/`                       | canvas, color, color_dither, paint, line, rect, disc, ring, bitmap, font_6x8, text, hash, support |
-| `gyrfalcon/tests/`                     | `scenes.c`/`scenes_color.c` + `test_main.c`/`test_color.c` golden runners                         |
-| `gyrfalcon/tools/kin-emu/`             | PNG/ANSI dumper for the 1-bit + colour scenes                                                     |
-| `apps/store/src/lib/leafos/panelHost.ts`        | the sole wasm owner: load, fixed-tick step, input, setters/getters, blob save/load                |
-| `apps/store/src/lib/leafos/panelView.ts`        | blits the work buffer at 2× + the cost overlay                                                    |
-| `apps/store/src/lib/leafos/osPanel.ts`          | the device console (Machine / Tokens / Cost / State / Disc)                                       |
-| `apps/store/src/routes/kin/+page.svelte`        | composition root: ring artwork, input wiring, the `panel` kernel task                             |
+| Path | Job |
+|---|---|
+| `src/entry.ts` | export surface only: `abi()`, pointer/cap doors, `present()` |
+| `src/runtime.ts` | presentation loop, `KestrelRouter`, page selection; no facts and no draws |
+| `src/world.ts` | the one typed view over the authored World and the state record |
+| `src/world_author.ts` | the one fill point: TLV + CRC encode of the authored facts |
+| `src/state_lane_io.ts` | the bounded state-lane copy buffers, one home for their capacity |
+| `src/pages/` | six named pages, their ring declarations and layers |
+| `src/graphics.ts` | the ops facade every page draws through |
+| `src/components.ts` | reusable widgets composed by pages |
+| `src/layers.ts` | the fixed presentation layer stack |
+| `src/nav.ts` | input facts, tap resolution and the AS-owned history stack |
+| `src/motion.ts` | tweens, springs and easing facts |
+| `src/sound/transport.ts` | pure leafOS transport machine: six states, pair, position/duration ms, named refusals |
+| `src/sound/queue.ts` | pure leafOS queue machine: bounded 64 entries, cursor, repeat, context |
+| `src/sound/playing-view.ts` | PLAYING view modes, 60-tick scrub window, progress latch and cursor-reset consumption |
+| `src/albatross.ts` | thin adapter feeding host facts into the leafOS machines and emitting the host intents |
+| `src/generated/` | generated ABI, sketch doors, state reader, pages and nav records |
+| `tools/sketch-api.json` | the door and ABI input; regenerated views are checked in `src/generated/` |
+| `tools/gen-sketch-bindings.mjs` | generates the sketch imports and doors |
+| `tools/gen-nav-registry.mjs` | derives the ring/nav registry from the page declarations |
+| `tools/gen-pins.mjs` | derives the pin views |
+| `tests/leafos-as-pages.test.mjs` | proves the page registry and draw contract |
+| `tests/leafos-as-world.test.mjs` | proves the one-store view and its defaults |
+| `tests/leafos-nav.test.mjs` | proves the AS nav/ring decisions |
 
-The module list names files, not policy owners. Output quantization belongs to
-gyrfalcon's single blue-noise quantizer (`site/docs/QUANTIZATION_AUTHORITY.md`);
-Bayer 4×4 is no longer live policy. leafOS keeps only the RGB888 work buffer,
-the RGB222 ABI view, the frame doors and the arena.
+The file list names homes, not policy owners. Output quantization belongs to
+gyrfalcon's one blue-noise policy (`site/docs/QUANTIZATION_AUTHORITY.md`); Bayer
+4×4 is no longer live policy. leafOS keeps facts and drawing intent, not a
+second quantizer.
 
-## 3. Determinism + integer-only constraints
+## 3. Determinism and integer-only constraints
 
-A frame is reproducible iff these hold; each is enforced by code or a test.
+A frame is reproducible iff these hold. They are carried forward from
+`AGENTS.md` §2 and the ADR's "Rules carried forward"; each has a gate.
 
-| #   | Rule                                                                                                                                              | Where                                                                  |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| D1  | No wall clock inside the core. Time is the tick index; the host quantises real time to whole ticks.                                               | `src/tick.c`, `apps/store/src/lib/leafos/panelHost.ts` |
-| D2  | No floating point in the core or Gyrfalcon. Geometry and animation are Q16.16. `-Werror=float-conversion` makes a float regression a build error. | `src/ease_q16.c`, `gyrfalcon/CMakeLists.txt`  |
-| D3  | No allocation during a tick. `lk_init` carves one arena (`LK_CORE_ARENA_BYTES`) and never grows it.                                               | `src/tick.c`, `include/leafos/leafos_core.h`  |
-| D4  | All randomness is the core-owned xorshift32 seeded at init. Never `rand()` / `Math.random()`.                                                     | `src/prng.c`                                           |
-| D5  | Identical `(registry, input log, tick count)` ⇒ byte-identical framebuffer, native and wasm.                                                      | `tests/release/leafos-wasm.test.mjs` (release), `tests/leafos-text-runs.test.mjs` |
-| D6  | The logical tick rate is fixed at 60 Hz (`LK_TICK_HZ`); panel refresh is a profile property, never a simulation input.                            | `include/leafos/leafos_core.h`                                |
+| # | Constraint | Where |
+|---|---|---|
+| D1 | No wall clock in the guest. Time is the tick index; the host quantises real time to ticks. | `src/runtime.ts` |
+| D2 | Integer only. Geometry is Q16.16/BAM16; no float in the authored path. | `AGENTS.md` §2, `src/types.ts` |
+| D3 | No allocation after init; buffers are bounded and reused. | `src/entry.ts`, `src/state_lane_io.ts` |
+| D4 | No RNG in the authored path (`AGENTS.md` §2); the retired C PRNG row has no live substitute. | `AGENTS.md` §2 |
+| D5 | Same `(facts, input log, tick count)` ⇒ a byte-identical frame and op stream. | `tests/leafos-as-wire-golden.test.mjs` |
+| D6 | The logical tick is 60 Hz; presentation cadence is a host/policy property. | `src/runtime.ts`, `docs/KERNEL.md` |
+| ADR | One authored store. A mirror may read; it may not write; no last-tick fallback. | `src/world.ts`, `src/world_author.ts` |
+| ADR | Every queue and buffer is bounded; overflow is sticky and readable. | `src/entry.ts`, `docs/KERNEL.md` |
+| ADR | Zero imports in the shipped artefact. | `tests/artifact/leafos-wasm.test.mjs` |
 
-`tests/leafos-text-runs.test.mjs` builds `leafos` and runs the native runner
-twice, asserting all 14 scenes, byte-identical runs, and the transfer identity
-per scene. `tests/release/leafos-wasm.test.mjs` asserts the same input log renders
-byte-identically native vs wasm, and runs only at release. The committed core scene hashes are live again
-(the HOME pie paints, so its hashes are the new baseline); the colour goldens
-still hold.
+`tests/leafos-single-writer.test.mjs` is the one-store proof;
+`tests/leafos-as-wire-golden.test.mjs` fixes the emitted bytes. Frame size,
+stride and the reserved RGB222 bits are ABI facts until an owner-gated wire
+change; the quantization authority does not move them.
 
 ## 4. ABI surface
 
-The core's public surface is `include/leafos/leafos_core.h`: `lk_init`,
-`lk_tick` (exactly one logical tick), `lk_save`/`lk_load`, the `lk_cost` accessor,
-the frame readers (`lk_frame`, `lk_frame_mono`, `lk_frame_hash`, `lk_frame_stats`)
-and the state readers. The wasm module exports a minimal subset, declared in
-`include/leafos/leafos_wasm.h` and listed in
-`CMakeLists.txt` (`LEAFOS_WASM_EXPORTS`): tick/input in;
-framebuffer/cost/state out; the C wheel (`lk_wasm_wheel_*`) and the HOME pie's
-absolute selection (`lk_wasm_radial_select`, v0.9.0) beside its grid-step input
-(`lk_wasm_radial_steps`, kept for the wheel's click cadence). Those radial host
-exports survive the C-page retirement: AS World owns the shipped picture, and
-the wasm bridge keeps the radial host API. The glyph-run text
-wire
-(`lk_wasm_text_*` / `lk_wasm_atlas_bind`); colour-scene + save/load for the
-parity gate. v0.7.0 adds the state readbacks the dashboard needs — token_get,
-token_dither_get, menu_polar_get, motion_pos, overflow/clear, transition,
-layer_visible(_get), cd_get, wheel_period/detents_cfg/reversal — all pure
-integer reads (no render, no tick, no allocation). See `LEAFOS_DASH.md`.
+`src/generated/abi.generated.ts` is the one home for the handshake number
+(local ABI 524374): the high half is the wire version and the low half the door
+count. A host compares it with `lk_wasm_abi()` before binding, so a guest built
+against another door surface is refused instead of drawing bad facts.
 
-`tests/leafos-abi.test.mjs` parses the header, the CMake export list, and the
-`WasmExports` interface in `apps/store/src/lib/leafos/panelHost.ts`, then asserts
-all three agree with the committed `dist/leafos-core.wasm` — a
-dead-stripped symbol or a stale artifact fails there, not at runtime.
-Frame size and stride, the reserved RGB222 bits, exact-level snap and this export
-list stay stable until an owner-gated wire/pin change; the quantization authority
-at `site/docs/QUANTIZATION_AUTHORITY.md` does not alter them.
+The generated sketch doors in `src/generated/sketch.generated.ts` are the only
+guest↔host calls. Facts arrive through the state reader in
+`src/generated/state.generated.ts`; absence is a named answer, never a zero a
+page would draw. The authored World goes back out through the single
+`worldAuthored` door as encoded TLV + CRC bytes, unchanged. Ids, widths and
+door lists come from `tools/sketch-api.json` and the pin; no consumer writes a
+hand-written binding.
 
-Gyrfalcon's public API is `gyrfalcon/include/leafos_gfx.h` (1-bit:
-`gfx_disc`, `gfx_ring`, `gfx_rect`, `gfx_line`, `gfx_text`, `gfx_bitmap_1bpp`,
-clip stack, `lk_paint` ON/OFF/PATTERN/DITHER) and
-`gyrfalcon/include/leafos_gfx_color.h` (colour: `c_rect`, `c_disc`,
-`c_text`, `c_blit`, `lk_cpaint` SOLID/TEXEL/GRADIENT, `c_quantize_frame`).
+`tests/leafos-abi.test.mjs` parses the generated surface and the artefact;
+`tests/leafos-doors.test.mjs` proves the door set. The published pin stays at
+the release's ABI; the local ABI bump is proven here and published by the
+owner-gated cascade, not by a hand edit.
 
 ## 5. Cost contract
 
-Every tick reports its cost (`src/cost.c`, type in
-`include/leafos/leafos_core.h`). The browser host displays it
-(`apps/store/src/lib/leafos/panelView.ts`).
-
-| Field            | Meaning                                                     | Source                                    |
-| ---------------- | ----------------------------------------------------------- | ----------------------------------------- |
-| `dirty_lines`    | panel lines changed this tick                               | `c_stats_get` / `gfx_stats_get`           |
-| `panel_bytes`    | `dirty_lines × stride` (line-only flusher, KIN_SPEC §3b)    | `src/cost.c`              |
-| `gfx_ops`        | draw calls this tick (both canvases summed)                 | `src/cost.c`              |
-| `touched_pixels` | pixels written this tick                                    | `src/cost.c`              |
-| `cycles_est`     | integer per-pixel + per-op estimate scaled by profile       | `src/cost.c`              |
-| `audio_margin`   | sketch headroom before the DMA deadline (no audio path yet) | `src/cost.c`              |
-| `power_est`      | **relative** score (dirty lines + playing); no bench data   | `src/cost.c`, KIN_SPEC §7 |
+Cost is read from the generated door surface; every value describes work that
+was actually emitted. `dirty_lines` and `panel_bytes` are the line-flush
+currency (KIN_SPEC §3b), `gfx_ops` and `touched_pixels` count emitted ops and
+pixels, `cycles_est` is an integer per-op estimate, and `audio_margin` /
+`power_est` remain labelled headroom and a *relative* score until measured
+coefficients exist. The host displays these numbers; it does not recompute a
+second copy.
 
 ## 6. Build + test matrix
 
-| Target    | Toolchain                                                                             | Command                                                                              |
-| --------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| native    | cmake + clang (`gyrfalcon/CMakeLists.txt`, `CMakeLists.txt`) | `npm run build && npm test` (cmake build + `ctest`)                                             |
-| `wasm32`  | the pinned wasm clang; toolchain `gyrfalcon/cmake/wasm32-toolchain.cmake`    | `npm run wasm` (`scripts/build-leafos-wasm.mjs`) → `dist/leafos-core.wasm` |
-| repo gate | cmake + ctest + node test runner                                                      | `./scripts/gate.sh --clean-first` and `npm test`                                     |
+| Target | Command | Proof |
+|---|---|---|
+| host gates | `npm test` | `node --test tests/*.test.mjs` — names its own totals |
+| gate | `scripts/gate.sh --clean-first` | clean host build, ctest, then the node suite |
+| artefact | pinned `dist/leafos-core.wasm` | the published C core is never rebuilt here: the AS World is the build authority; its pin stays a release product |
+| ABI / doors | `tests/leafos-abi.test.mjs`, `tests/leafos-doors.test.mjs` | generated surface agrees with the artefact |
+| release rehearsal | `node scripts/release.mjs --tag vX.Y.Z --dry-run` | asc guest rebuild, tree check, all three pins derived; commits and pushes nothing |
 
-`npm test` is `node --test tests/*.test.mjs` (defined in `package.json`). The
-C gates above are ctest rows run by `scripts/gate.sh`, which also runs the node
-suite and the generated-record checks. There is no `scripts/test.sh`, `pnpm
-check` or `pnpm test` in this repo. There is no `malloc` in the core, so the
-wasm module has no allocator and never grows.
+`package.json` defines `npm test`. The ctest rows and the design-goldens switch
+are described in `docs/SCREEN.md`; the gate prints both runners' skip counts.
+No pin or artefact is rebuilt as a side effect of a docs edit.
 
 ## 7. What `/kin` runs today
 
-`apps/store/src/routes/kin/+page.svelte` creates exactly one
-`PanelHost` (`apps/store/src/lib/leafos/panelHost.ts`) — the sole wasm owner — and
-steps it from a `panel` kernel task (`apps/store/src/lib/kernel.ts`, phase `sim`).
-The host accumulates `requestAnimationFrame` time and calls `lk_wasm_tick()` a
-whole number of times (capped at 5 catch-up steps/frame); wall-clock never crosses
-into the core.
+`src/entry.ts` exports `present()`; `src/runtime.ts` accepts a tick, presents on
+the policy cadence and refuses a repeated tick. `KestrelRouter` selects one of
+the six pages from `world.screen` through the registry in
+`src/generated/pages.ts`. Each page answers `drawLayer(g, world, tick, layer)`
+for the content it assigns to a fixed slot in `src/layers.ts`; a layer gate
+hides only that layer's provider ops, never the state read or the routing.
 
-- **View**: `panelView.ts` blits `lk_wasm_work()` — the 240×240 RGB888
-  working buffer — at 2× with smoothing off. The panel-bound RGB222 frame is
-  an ABI view, not a second renderer: dithering is gyrfalcon's policy at
-  `site/docs/QUANTIZATION_AUTHORITY.md`, and Bayer 4×4 is no longer live policy
-  (implementation and pin propagation remain pending).
-- **Input**: wheel and Touch-Ring drag both feed the host's 96-step wheel cursor
-  (`WheelCursor`, mirroring `host/sim_input.h`). The ring artwork is STATIC — it
-  is the PCB around the display, not a spinner. The ring is an ABSOLUTE slider
-  (v0.9.0): the HOME pie's sectors are fixed in panel space, so the page maps the
-  pointer angle to the sector under the finger and calls `lk_wasm_radial_select`
-  on pointerdown and on every drag sample. The wheel's grid steps
-  (`lk_wasm_radial_steps`) are the click CADENCE only — they are off the
-  selection path, which is what makes the first tap land on the touched slice.
-  The seam (0°/360°) is host-owned; the core only adds signed deltas.
-- **Console**: `osPanel.ts` binds the `PanelHost`, not the sim store — Machine
-  (screen request + radial HOME + input injection), Tokens (fg/bg/ac/dither),
-  Cost (live telemetry), State (blob save/restore), Disc (the legacy CD console,
-  mounted lazily and no longer auto-armed). It owns no timer; the page calls
-  `syncReadouts()`.
-- **Input defaults**: on HOME, TAP carries the sector (0 toggles the transport,
-  1 requests LIBRARY) or, with `b != 0`, the pointer angle the core maps to a
-  sector itself; on LIBRARY a TAP selects a crate row and enters PLAYING; on
-  PLAYING every TAP is a pointer into the quadrants (top back, right next,
-  bottom play/pause, left previous) around the 64 px dead zone. LONGPRESS is
-  the HOLD side of the same pointer on PLAYING only (fast-forward / like /
-  rewind) and elsewhere only clears the hold clock — back is the 12 o'clock
-  control (`lk_screen_back`), never a gesture. `P` / `1` / `2` / `M` in the page
-  map onto the transport and the screen requests. Hold timing is counted in
-  ticks (`LK_EV_TICK_HOLD`), matching `lk_iqs_hold`.
-- **The transport** is four facts and no enum — the `playing` byte, the queue
-  cursor, the media timeline (duration + position, from which the seek follows)
-  and the scrub window — owned by `src/playback.c`; `src/input.c` only routes a
-  gesture to one of its verbs. NEXT/PREV step the queue cursor and step the
-  RELEASE when the cursor cannot move; a FF/REWIND hold nudges the seek and arms
-  the scrub window; `lk_media_set` is the element's clock coming in and
-  `lk_wasm_seek` the tab's normalised position going out. There is no ENDED
-  state: nothing in the core advances on position reaching duration, so a host
-  that plays a track to its end leaves the cursor parked until a gesture moves
-  it.
+Input arrives as facts through generated doors. HOME's six sectors are
+declared in `src/pages/home.ts` and generated into the nav records in
+`src/generated/nav.generated.ts`; the wheel carries detent cadence, not a
+second selection model. The hub's refusal, back hint and clock are drawn from
+the same typed facts. The host owns the clock, the resource bytes, the audible
+player and persistence.
 
-The HOME pie menu and the rotation/tap/long-press meanings are **live**; the
-other three layer bodies still paint nothing (§9).
+## 8. Domains
 
-## 8. Slices — what is built
+| Domain | leafOS authors | Stays elsewhere |
+|---|---|---|
+| World / facts | one typed store, TLV + CRC codec, generated doors | host owns bytes, clock and arena |
+| Pages / drawing | six p5-style pages, components, layers, transforms | gyrfalcon is the one executor; mirrors decode the recorded stream |
+| Interaction / nav | gesture facts, ring decisions, action targets | nautilus owns the detent model; host delivers input |
+| Sound — transport | `src/sound/transport.ts` (six states, position/duration ms, named refusals) and the `state_host` ids 70..72,79 it publishes; `src/device.ts`/`src/albatross.ts` feed host facts and emit intents | host owns the audible player, decoding and the host-fact ids 73,74,80..84; the shell mirrors leafOS-authored values verbatim |
+| Sound — queue | `src/sound/queue.ts` (bounded 64 entries, cursor, repeat off/all/one, context kind none/release/playlist/queue/history/single) and ids 75..78 | host executes the audible move; no shuffle/seed claim |
+| Sound — playback view | `src/sound/playing-view.ts` (rest/scrubbing/paused/ended/unknown, 60-tick scrub window, progress latch, cursor-reset generation consumption) | page draws the ring; core owns the motion sampler and the reset jump |
+| Sound — processing | gain/EQ controls and spectrogram tile values (dB, not colours) | noctilio runs DSP/FFT; KIN Connect owns tempo and colormap |
+| Library | LIKED bitset, playlists, history, session rules, mounted-pack facts | canonical catalog rows and cover bytes stay in kin-engines/catalog |
+| Settings | typed registry rows, crossfade value, LK01 persistence rules | host preference store is a different noun |
+| Text / typography | label and layout intent, `textWidth` decisions | sepia metrics and atlas bytes stay host-side behind a door |
+| Motion | tweens, spring, easing, wheel facts | nautilus Q16 sampler and the host clock |
+| System / runtime | tick index, registry, tokens, transitions, cost, PRNG | real time and presentation cadence are host-side |
+| Styles / doors | generated design tokens, one generated door table | `ops.json` and the pin generate every view |
 
-| Slice   | Content                                                                                         | Status                                                                                                                            |
-| ------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **S1**  | Gyrfalcon 1-bit canvas + native golden frames                                                   | `BUILT` — `gyrfalcon/src/`, `gyrfalcon/tests/`                                                                  |
-| **S1b** | colour paint + working-buffer → RGB222 quantisation                                             | `BUILT` — `gyrfalcon/src/color.c`, `src/color_dither.c`, `tests/scenes_color.c` + `test_color.c`                         |
-| **S2**  | `leafos` tick / registry / screens / transitions / fixed-point easing / input queue / save-load | `BUILT` — `src/`, `host/sim_input.h`, 12-scene runner (`tests/scenes_core.c`)                     |
-| **S3**  | wasm32 build + `/kin` panel mode (core frame + cost overlay)                                    | `BUILT` — `src/wasm_bridge.c`, `apps/store/src/lib/leafos/`, `dist/leafos-core.wasm`                 |
-| **S4**  | port the route sims into the core; Tweakpane drives core fields                                 | `PARTIAL` — Tweakpane→core is built (`apps/store/src/lib/leafos/osPanel.ts`); the HOME pie and ROTATE/TAP/LONGPRESS are live; the gfx/text/ind layers and SWIPE remain stubs (§9) |
+Drawing, sound, library and settings are one authored World, not four stores
+with four mirrors. A fact a page draws and a fact a host reads are the same
+field reached through the same generated door.
 
-## 9. Not built
+## 9. Not in this tree
 
-Claims that were aspirational, kept here so they are not mistaken for code:
-
-- **The retired draw layers** (`src/layers.c`): in the C composition
-  `lk_layer_menu` was LIVE (the HOME pie and the LIBRARY crate ring);
-  `lk_layer_gfx` drew the PLAYING quadrant face (the CD ground plus the token
-  delineation and the 64 px centre medallion — the screen gate kept it off
-  HOME/LIBRARY); `lk_layer_text`
-  was a stub and `lk_layer_ind` was the always-on status band (clock,
-  play-state, volume/seek arcs, battery, refusal/hint lines) — each kept its
-  visibility check and a documented contract. None of these names a live draw
-  layer now; the wasm radial exports remain.
-- **Gesture meanings** (`src/input.c`): ROTATE/WHEEL_POS, TAP and LONGPRESS are
-  live (the pie, transport and HOME return); SWIPE is still a documented stub.
-- **The HAL ports** (`port_panel_flush`, `port_audio_push`, `port_input_poll`,
-  `port_ticks`) — no such module exists in the tree.
-- **Noctilio audio, power coefficients, the device cross-compile, and
-  record/replay from device traces** — none exist; `audio_margin` and `power_est`
-  are sketches (KIN_SPEC §7/§9).
-- **KDP / BLE display transport** — nothing in the tree.
-- **The diffraction disc** (`apps/store/src/lib/cd/cdShader.ts`, Stam 1999) — a
-  host-side showcase, unmounted; it never enters the core or Gyrfalcon.
-- **Temporal (8-level) grayscale** — not built; the pinned mono path has only
-  its legacy spatial Bayer writer, and Bayer is no longer live policy
-  (`site/docs/QUANTIZATION_AUTHORITY.md`).
-</content>
-
-</invoke>
+- No second rasteriser, sketch port, second transport/queue logic copy, DSP
+  engine or tag vocabulary; each would be another implementation of one noun.
+  leafOS owns the transport/queue logic and the host owns the audible player.
+- No hand-written binding or second fill point: absence is named, defaults
+  have one home, and a CRC proves one field changed without moving another's
+  bytes.
+- No device-only drawing path and no mirror that re-renders from state.
+- No allocation after init, no float in the authored path, no import in the
+  artefact.
+- No host-side re-derivation of ring geometry or detent physics; the browser
+  sends facts and reads doors.

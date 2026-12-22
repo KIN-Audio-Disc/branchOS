@@ -17,16 +17,15 @@
  * Nothing here allocates after init: the Colour fields are reused, and the
  * bytes stay in the host-written buffer, so a draw never grows memory.
  *
- * TRANSITION (Stage A): core facts are GETTERS over the typed store in
- * world_author.ts, never a second copy. bindCoreHostLanes adopts the C lane
- * into that store; only host-lane facts and motion bytes stay in this view.
- * Remove the adapter at the ABI bump that publishes guest-authored World doors.
+ * core facts are GETTERS over the typed store in world_author.ts, never a
+ * second copy. bindCoreHostLanes and parseMotion both call the store's ONE
+ * adoptLanes fill method; this view only owns the byte buffers, the named
+ * present answer and the reused Colour views. No fact is written here.
  */
 import { U8, U16, U32, I32, Slot, i32FromU8 } from "./types";
 import { Colour } from "./generated/sketch.generated";
 import * as st from "./generated/state.generated";
 import { authoredWorld } from "./world_author";
-import { adoptCoreLanes, adoptHostLanes } from "./core_lane_adapter";
 import { STATE_LANE_BYTES } from "./state_lane_io";
 
 /* The three SYSTEM COLOUR tokens. These are the registry palette slots the C
@@ -67,13 +66,60 @@ export class World {
   present: bool = false;
 
   /* state_core: GETTERS over the one typed store, never a second copy.
-   * `selection` is i16 in the pin — keep the sign, do not widen to u16. */
+   * `selection` is i16 in the pin — keep the sign, do not widen to u16.
+   * The media fields (`playing`, `mediaPos`, `mediaDur`, ...) stay FROZEN as
+   * the pinned core's legacy projection; pages read the state_host media model
+   * below instead. */
   get screen(): U8 { return <u8>authoredWorld().screen; }
   get playing(): U8 { return authoredWorld().playing; }
   get selection(): i16 { return authoredWorld().selection; }
   get mediaPos(): U32 { return authoredWorld().mediaPos; }
   get mediaDur(): I32 { return authoredWorld().mediaDur; }
   get packCount(): U16 { return authoredWorld().packCount; }
+
+  /* state_host media/queue model (ids 70..79). LeafOS-authored fields are in
+   * the one typed store (the sound machines publish into it); host-fact
+   * fields (73,74,80..84) are READ-ONLY over the state_host lane with the
+   * documented defaults below when the lane or field is absent. */
+  get mediaStatus(): U8 { return authoredWorld().hostMediaStatus; }
+  get mediaReleaseId(): U32 { return authoredWorld().hostMediaReleaseId; }
+  get mediaTrackNo(): U16 { return authoredWorld().hostMediaTrackNo; }
+  get queueIndex(): U16 { return authoredWorld().hostQueueIndex; }
+  get queueCount(): U16 { return authoredWorld().hostQueueCount; }
+  get queueRepeat(): U8 { return authoredWorld().hostQueueRepeat; }
+  get queueContext(): U8 { return authoredWorld().hostQueueContext; }
+  get mediaRefusal(): U8 { return authoredWorld().hostMediaRefusal; }
+
+  /* Host-fact fields: absent is the documented default, never last tick's
+   * fact and never a sentinel a page would draw. */
+  get mediaPosMs(): U32 {
+    const v: i32 = st.stateHostMediaPosMs(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u32>0 : <u32>v;
+  }
+  get mediaDurMs(): I32 {
+    const v: i32 = st.stateHostMediaDurMs(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? -1 : v;
+  }
+  get mediaAudioAsset(): I32 {
+    const v: i32 = st.stateHostMediaAudioAsset(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? -1 : v;
+  }
+  get mediaCodec(): U8 {
+    const v: i32 = st.stateHostMediaCodec(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u8>0 : <u8>v;
+  }
+  get mediaBits(): U8 {
+    const v: i32 = st.stateHostMediaBits(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u8>0 : <u8>v;
+  }
+  get mediaChannels(): U8 {
+    const v: i32 = st.stateHostMediaChannels(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u8>0 : <u8>v;
+  }
+  get mediaRate(): U32 {
+    const v: i32 = st.stateHostMediaRate(this.bytes, this.len);
+    return v == st.STATE_ABSENT ? <u32>0 : <u32>v;
+  }
 
   /* state_host: GETTERS over the same typed store. The inks below are only
    * reused Colour views of the stored words; no draw allocates a Colour. */
@@ -109,13 +155,13 @@ export class World {
     this.stateLen = len > 0 && len <= b.length ? len : 0;
     this.len = this.stateLen;
     this.present = st.statePresent(b, len);
-    /* The typed store is the ONE source of core facts. The adapter is the
-     * only code that reads C lanes; it takes the same bytes this bind owns. */
-    adoptCoreLanes(b, len);
-    adoptHostLanes(b, len);
+    /* The store is the ONE source of core and host facts and the ONE fill
+     * point: adoptLanes reads the generated lanes from the bytes this bind
+     * owns, including the IMU/nav projection. No field is written here. */
+    authoredWorld().adoptLanes(b, this.stateLen, 0);
+    const facts = authoredWorld();
     /* Colour views are rebuilt from the stored words on every bind, including
      * the absent lane, so no previous tick's ink can survive into a draw. */
-    const facts = authoredWorld();
     this.setInk(this.fg, <i32>facts.hostFg);
     this.setInk(this.bg, <i32>facts.hostBg);
     this.setInk(this.accent, <i32>facts.hostAccent);
@@ -124,17 +170,23 @@ export class World {
 
   /* Append the motion-only read behind core|host. No allocation, no second
    * model: the generated lane walk sees the three lanes in the pin's order,
-   * and a refused or absent lane leaves no stale bytes inside `len`. */
+   * and a refused or absent lane leaves no stale bytes inside `len`. The ONE
+   * store method re-adopts with the motion length; absent motion names 0. */
   parseMotion(b: Uint8Array, len: i32): void {
     this.motionLen = len > 0 && len <= b.length ? len : 0;
     this.len = this.stateLen + this.motionLen;
-    if (this.motionLen == 0) return;
+    if (this.motionLen == 0) {
+      authoredWorld().adoptLanes(this.bytes, this.stateLen, 0);
+      return;
+    }
     if (this.len > this.bytes.length) {
       this.motionLen = 0;
       this.len = this.stateLen;
+      authoredWorld().adoptLanes(this.bytes, this.stateLen, 0);
       return;
     }
     this.bytes.set(b.subarray(0, this.motionLen), this.stateLen);
+    authoredWorld().adoptLanes(this.bytes, this.stateLen, this.motionLen);
   }
 
   /** Read one SYSTEM COLOUR token: TOKEN_TEXT (fg), TOKEN_BASE (bg) or

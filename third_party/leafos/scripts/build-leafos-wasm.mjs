@@ -1,4 +1,11 @@
-// build-leafos-wasm.mjs — the pinned S3 wasm build (LEAFOS S3).
+// build-leafos-wasm.mjs — RETIRED / HISTORICAL (Phase 4, AS cutover).
+//
+// The product C wasm sources are gone: CMakeLists.txt now FATAL_ERRORs on
+// LEAFOS_CORE_WASM=ON, so the build below cannot run. No npm script, workflow,
+// rehearsal or gate invokes this file — the AS World is the build authority and
+// dist/leafos-core.wasm is the pinned release artefact. The strict argument
+// parser is kept only so historical --help/argv probes still describe the
+// interface they used to check; an actual build REFUSES below, loudly.
 //
 // Pins the flags and emits dist/leafos-core.wasm plus a size report. The
 // compiler MUST target wasm32 (the emscripten-bundled clang 24 does; Apple
@@ -31,18 +38,19 @@
 //      LEAFOS_KIN_ENGINES_DIR does the same for --kin-engines (the tests use
 //      the flag, a shell uses whichever is convenient).
 //
-// ── WHICH kin-engines THIS BUILDS AGAINST ───────────────────────────────
-// The DEFAULT is the pin: third_party/kin-engines, a submodule at the latest
-// commit whose gyrfalcon gate is green (never a branch tip). That is the only
-// source a PUBLISHED module may come from — the consumer pins the bytes, so
-// the source has to be the pin, not a working tree.
+// ── WHICH ENGINES THIS BUILDS AGAINST ────────────────────────────────────
+// The DEFAULT is the pin: the five family submodules under third_party/, with
+// third_party/kin-engines as a compatibility directory of tracked symlinks
+// into them. Each is at a commit whose family gate is green (never a branch
+// tip). That is the only source a PUBLISHED module may come from — the
+// consumer pins the bytes, so the source has to be the pin, not a working tree.
 //
 // --kin-engines <path> (or LEAFOS_KIN_ENGINES_DIR) points the same build at
 // any checkout instead, by passing -DLEAFOS_KIN_ENGINES_DIR=<path>, and takes
 // the toolchain file from THAT tree ($KIN/gyrfalcon/cmake/wasm32-toolchain.cmake)
 // so flags and compiler stay one pair. A non-default path builds an UNPINNED
-// module: local integration only, for bringing a change in kin-engines (e.g.
-// nautilus/nt_wheel) into the core before it is tagged. Do NOT publish those
+// module: local integration only, for bringing a change in a family repo (e.g.
+// kin-motion's nautilus/nt_wheel) into the core before it is tagged. Do NOT publish those
 // bytes — the manifest in dist/leafos-core.pin.json records a tag and a sha,
 // and an unpinned module matches neither.
 import { execFileSync } from 'node:child_process';
@@ -54,8 +62,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-// In THIS repo the core is the root and the renderer is a PINNED checkout
-// (third_party/kin-engines) — the website builds nothing, it pins what this
+// In THIS repo the core is the root and the renderer is a PINNED set of family
+// checkouts under third_party/ — the website builds nothing, it pins what this
 // repo publishes.
 const leafosDir = root;
 
@@ -133,7 +141,8 @@ function parseArgs(argv) {
 function helpText() {
 	const row = (left, doc) => `  ${left}`.padEnd(28) + doc;
 	return [
-		'build-leafos-wasm — the pinned S3 wasm build (LEAFOS S3).',
+		'build-leafos-wasm — RETIRED: the C core build lane is gone; this is its historical interface.',
+		'No build runs. The AS World is the build authority; dist/leafos-core.wasm is the pinned artefact.',
 		'',
 		USAGE_LINE,
 		'',
@@ -161,6 +170,12 @@ if (help) {
 	writeSync(1, `${helpText()}\n`);
 	process.exit(0);
 }
+
+// A retired lane must fail LOUDLY, not quietly rebuild something nobody ships.
+console.error('build-leafos-wasm: RETIRED — the C core was retired in the AS cutover.');
+console.error('  CMakeLists.txt refuses LEAFOS_CORE_WASM=ON, and no release, rehearsal, npm script or gate calls this file.');
+console.error('  The AS World is the build authority; dist/leafos-core.wasm is the pinned published artefact.');
+process.exit(1);
 
 const pinnedKinEngines = join(root, 'third_party', 'kin-engines');
 const kinArg = given.get('--kin-engines') ?? process.env.LEAFOS_KIN_ENGINES_DIR;

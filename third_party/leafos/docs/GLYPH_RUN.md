@@ -70,7 +70,7 @@ typedef struct {
 | 13 | `frac_y` | u8 | sub-pixel pen y, Q8 of a pixel |
 
 **14 bytes** per run, alignment 2, no padding (`4 x 2 B + 6 x 1 B`), asserted
-field by field in `src/text.c` and `src/text_raster.c`. A 96-run line is
+field by field in the retired C text TU and the retired C text raster TU. A 96-run line is
 1,344 B; `sizeof(lk_core)` is 3,520 B of the 245,760 B arena, leaving **11,840 B**
 of headroom (2 B a run more than before the fraction: `2 x 96 = 192`).
 
@@ -198,10 +198,10 @@ build fact, not a promise.
    change; a backend must not cache runs across a layout invalidation unless it
    also tracks the generation counter in §4.
 
-## 2.5 The sampler: runs -> coverage (Sepia, via `src/text_raster.c`)
+## 2.5 The sampler: runs -> coverage (Sepia, via the retired C text raster TU)
 
 Layout owns positions; Sepia owns pixels and the sampling math. leafOS's
-`src/text_raster.c` is the thin adapter: it binds the atlas, resolves system
+the retired C text raster TU is the thin adapter: it binds the atlas, resolves system
 colours and hands each run to `sepia_draw_run` with a coverage sink. The sink
 emits each row through `coverage_blit` (0xC8), i.e. through the one `c_plot`
 writer, so clip, the round aperture, alpha, dirty lines and the cost counters
@@ -508,15 +508,13 @@ produce. `text-shadow-offset` pins that against the
 pre-shadow `text-raster-golden` hash; the retired `radial-shadow-off-golden`
 gate pinned the five polar frames of the C renderer.
 
-Entry points (the two `lk_radial_shadow*` C entry points belonged to the
-retired C renderer; the wasm mirrors below are the surviving host API):
+Entry points (the C renderer's radial-shadow pair belonged to the retired
+composition; the wasm mirrors below are the surviving host API):
 
 ```
 lk_text_draw_shadowed(c, x, y, str, len, em_px, angle_bam16, color,
                       const lk_text_style_t *st,
                       const lk_text_shadow_t *shadow)   -> int runs DRAWN
-lk_radial_shadow(lk_radial_t *r, const lk_text_shadow_t *sh)   -> void (NULL clears)  [retired]
-lk_radial_shadow_get(const lk_radial_t *r, lk_text_shadow_t *out) -> int  [retired]
 ```
 
 wasm mirror (scalars only, never a struct):

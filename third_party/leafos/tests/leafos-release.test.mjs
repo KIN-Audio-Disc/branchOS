@@ -32,7 +32,7 @@
 // HERMETIC, ON PURPOSE. Nothing here needs the network, a C toolchain, emcc or
 // the colour runner: the scratch repo carries stub copies of the two leafos
 // commands the release calls, and a bare repository on disk stands in for the
-// kin-engines remote. Everything the release itself does — the tree rule, the
+// kin-graphics remote. Everything the release itself does — the tree rule, the
 // commit, the tag, the proofs — is the real code, against real git.
 //
 // Cost: seconds (git only). Runs under `npm test`.
@@ -150,9 +150,11 @@ function fixtureJson(wasmSha) {
 	)}\n`;
 }
 
-// The stub build: the artefact's bytes are a function of src/version.txt, so a
-// "source change" is one committed line and the rebuild then produces genuinely
-// new bytes. The GUEST's stub is the same shape (and honours `--out`, because the
+// The stub core build script is part of the scratch TREE but is NOT invoked:
+// the C rebuild lane is retired and release.mjs never calls it. Its bytes are a
+// function of src/version.txt so bumpSource() can stage genuinely new PINNED
+// core bytes the way an owner moving a pin would. The GUEST's stub is the same
+// shape (and honours `--out`, because the
 // rehearsal builds the guest a SECOND time into a scratch directory for its
 // determinism row), so a partial set can be driven by simply not writing one.
 const STUB_BUILD = `// selftest stub for scripts/build-leafos-wasm.mjs — see tests/leafos-release.test.mjs
@@ -247,13 +249,13 @@ test('the rehearsal reached the determinism row', () => {
 
 // ── THE SCRATCH REPOSITORY ────────────────────────────────────────────────
 // Layout:
-//   <tmp>/kin-engines.git   bare, one ref (main) — the "remote" the pin's
-//                           engines gitlink must be found on
+//   <tmp>/kin-graphics.git  bare, one ref (main) — the "remote" the pin's
+//                           graphics gitlink must be found on
 //   <tmp>/leafos-origin.git bare, EMPTY — an origin the release must never push
 //   <tmp>/leafos            the checkout, committed once, ready to release
 function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUEST(), initial: true } } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'leafos-release-'));
-	const kinRemote = join(dir, 'kin-engines.git');
+	const kinRemote = join(dir, 'kin-graphics.git');
 	const origin = join(dir, 'leafos-origin.git');
 	const work = join(dir, 'leafos');
 
@@ -274,7 +276,7 @@ function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUE
 
 	git(dir, ['init', '-q', '-b', 'main', work]);
 	write(join(work, '.gitmodules'),
-		`[submodule "third_party/kin-engines"]\n\tpath = third_party/kin-engines\n\turl = ${kinRemote}\n`);
+		`[submodule "third_party/kin-graphics"]\n\tpath = third_party/kin-graphics\n\turl = ${kinRemote}\n`);
 	write(join(work, 'src', 'version.txt'), 'v1\n');
 	write(join(work, 'dist', 'leafos-core.wasm'), 'LEAFOS-WASM v1\n');
 	// `initial: false` is the tree before the guest ever shipped: no artefact to
@@ -294,8 +296,8 @@ function scratch({ pinWriter = {}, gitlink = 'remote', guest = { build: STUB_GUE
 	// `absent` is a well-formed sha no ref there points at — the state a pin
 	// reaches when the engines were pinned before they were pushed.
 	const pinned = gitlink === 'absent' ? 'f'.repeat(40) : kinSha;
-	mkdirSync(join(work, 'third_party', 'kin-engines'), { recursive: true });
-	git(work, ['update-index', '--add', '--cacheinfo', `160000,${pinned},third_party/kin-engines`]);
+	mkdirSync(join(work, 'third_party', 'kin-graphics'), { recursive: true });
+	git(work, ['update-index', '--add', '--cacheinfo', `160000,${pinned},third_party/kin-graphics`]);
 	git(work, ['add', '--', '.gitmodules', 'scripts', 'dist', 'src', 'tests']);
 	git(work, ['commit', '-q', '-m', 'initial: the state the previous release left']);
 	const initial = git(work, ['rev-parse', 'HEAD']).trim();
@@ -323,12 +325,13 @@ function release(cwd, args) {
 	}
 }
 
-// A committed "source change", so the rebuild has new bytes to commit, plus
-// the owner's re-stamp of the history fixture left UNCOMMITTED for the release
-// to carry. That is the exact state a release must accept: a new core and a
-// fixture keyed on it, staged together in the release commit.
+// A committed "source change" plus newly pinned CORE bytes and the owner's
+// re-stamp of the history fixture, all left UNCOMMITTED for the release to carry.
+// The core is NOT rebuilt by the release: this is the owner staging the pinned
+// artefact a release must commit with its derived pin and its fixture stamp.
 function bumpSource(work, version) {
 	write(join(work, 'src', 'version.txt'), `${version}\n`);
+	write(join(work, WASM_REL), `LEAFOS-WASM ${version}\n`);
 	write(join(work, HISTORY_FIXTURE_REL), fixtureJson(coreShaFor(version)));
 	git(work, ['add', '--', 'src/version.txt']);
 	git(work, ['commit', '-q', '-m', `src: version ${version}`]);
@@ -338,13 +341,16 @@ function bumpSource(work, version) {
 // ── THE COMMAND'S OWN SURFACE ─────────────────────────────────────────────
 test('--help names the steps, the rehearsal mode and the workflow that publishes', () => {
 	const out = execFileSync(process.execPath, [RELEASE, '--help'], { encoding: 'utf8' });
-	assert.match(out, /^\s*1\s+rebuild the artefacts/m);
+	assert.match(out, /^\s*1\s+rebuild the guest/m);
 	assert.match(out, /^\s*5\s+tag that commit/m);
-	// The widened contract, in the command's own words: both build scripts, both
-	// artefacts and the one tag they share.
-	assert.match(out, /node scripts\/build-leafos-wasm\.mjs/);
+	// The widened contract, in the command's own words: ONE build script (asc),
+	// two artefacts and the one tag they share. The C rebuild step is retired.
+	assert.doesNotMatch(out, /node scripts\/build-leafos-wasm\.mjs/,
+		'the help still advertises the retired C wasm rebuild');
 	assert.match(out, /node scripts\/build-creative-guest\.mjs/,
-		'the help must name the second artefact\'s build');
+		'the help must name the asc-built guest');
+	assert.match(out, /CORE is pinned in dist\//,
+		'the help must say the core is pinned, not rebuilt');
 	assert.match(out, /dist\/leafos-creative\.wasm/);
 	assert.match(out, /TWO ARTEFACTS and ONE TAG/,
 		'the help must say a release carries two artefacts under one tag');
@@ -575,8 +581,8 @@ test('a dirty tree refuses at step 2 and names the path, committing nothing', ()
 	assert.equal(git(s.work, ['rev-parse', 'HEAD']).trim(), s.initial);
 	assert.equal(gitOrNull(s.work, ['rev-parse', '--verify', '--quiet', 'refs/tags/v0.1.1']), null);
 
-	// ...and the rebuild ran FIRST: the artefact on disk is the new one, while
-	// HEAD still holds the old bytes. That is the order the contract names.
+	// ...and nothing rebuilt the CORE: the pinned bytes on disk are still the
+	// old ones, the same as HEAD. The refusal wrote no history.
 	assert.equal(readFileSync(join(s.work, WASM_REL), 'utf8'), 'LEAFOS-WASM v1\n');
 	assert.equal(git(s.work, ['show', `HEAD:${WASM_REL}`]).trim(), 'LEAFOS-WASM v1');
 });
@@ -638,7 +644,7 @@ test('a pinned engines commit that no ref on the remote carries refuses', () => 
 
 	const r = release(s.work, ['--tag', 'v0.1.1']);
 	assert.notEqual(r.code, 0, 'a pin whose engines commit is unreachable must refuse');
-	assert.match(r.stderr, /the pinned kin-engines commit f{40} is not on \S+/,
+	assert.match(r.stderr, /the pinned kin-graphics commit f{40} is not on \S+/,
 		'the refusal must name the commit and the remote it looked at');
 	assert.match(r.stderr, /git push origin HEAD/, 'the refusal must name the fixing command');
 });
@@ -766,8 +772,9 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	assert.equal(pin.memory.fixed, true);
 	/* The split is derived, not typed: tools/sketch-api.json owns the module
 	 * name, the abi and the set of declarable doors. The committed guest pin is
-	 * the last PUBLISHED set of bytes; the settings doors and the three
-	 * WEBSITE-bridge doors are pending until a release carries them. Once the
+	 * the last PUBLISHED set of bytes; the settings doors, the authored-world
+	 * publish and the three WEBSITE-bridge doors are pending until a release
+	 * carries them. Once the
 	 * pin has been refreshed in the publication commit, those doors are in it
 	 * already — add only the ones it still lacks. The source contract is
 	 * tools/sketch-host.mjs's shipped import set, checked below. */
@@ -780,6 +787,7 @@ test('the guest is built with FIXED linear memory, and its pin states the door t
 	const pendingSet = released.imports.map((name) => name === oldDoor ? laneDoor : name);
 	const publicationDoors = [`${api.module}.lk_wasm_setting_get`,
 		`${api.module}.lk_wasm_setting_set`,
+		`${api.module}.lk_wasm_world_authored`,
 		'albatross.alb_as_pingpong_start',
 		'albatross.alb_as_pingpong_status',
 		'albatross.alb_as_pingpong_stop'];

@@ -38,6 +38,11 @@ lk_tick():  input drain → sim → draw → present
   `motion_state` (0xCF). The shell appends its record between the core lane
   and the motion lane, preserving the motion bytes; `lk_state_len` sums the
   lanes that are present. An old reader walks the first two lanes exactly.
+  `state_host` ids 70..84 carry the extended media/queue model (`docs/STATE.md`):
+  leafOS-authored transport/queue facts (70,71,72,75,76,77,78,79) mirrored by
+  the shell, and host-fact audio position/duration/asset/format (73,74,80..84)
+  written by the host and read-only in leafOS. An unknown id is skipped by its
+  declared width.
   An accepted transport jump rebuilds the motion lane through the generated
   record writers: every record carries id 48 (generation) and id 49
   (`motion_cursor_reset_target_q16`) together on the command's own frame.

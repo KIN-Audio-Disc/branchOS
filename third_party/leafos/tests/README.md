@@ -10,6 +10,35 @@ invokes `tests/release/leafos-wasm.test.mjs`,
 opinion). There is no `pnpm test`, `pnpm check` or `scripts/test.sh` here.
 Each gate is a CTest row or a `*.test.mjs` row, named below by what it PROVES.
 
+## C harness census (Phase 4, AS cutover)
+
+The product C core and its CTest binaries were retired: no file under `tests/`
+is compiled by the gate any more. Of the 45 tracked `tests/*.c` / `*.h` files,
+24 had neither a live reader nor a document citing them and were deleted.
+`tests/single-writer-map.json` and `tests/single-writer-ignore.json` were
+orphaned by the AS single-writer rewrite (the gate now derives the fields from
+`src/world_author.ts`) and were deleted too. The 21 that remain have a named
+claimant and are KEPT, not revived:
+
+- `tests/scenes_expect.c` — the one committed frame table, read live by
+  `tests/expect_table.mjs`; `tests/scenes_expect.h` is its field contract and is
+  cited by `docs/SCREEN.md`. Do not delete either.
+- `tests/harness.h`, `tests/core_fixture.h`, `tests/scenes_core.h` — included by
+  the retained C files below; their headers document the old harness layout.
+- `tests/fixtures/albatross_binding.c`, `.h` and `albatross_as_host.c` — cited
+  by `docs/ALBATROSS_BINDING.md` as the native snapshot adapter the AS proofs
+  replay into.
+- `tests/test_audio_desc.c`, `test_browse.c`, `test_browse_reach.c`,
+  `test_core.c`, `test_liked_unify.c`, `test_pack_bind.c`,
+  `test_screens_lists.c`, `test_text_raster.c`, `test_text_stroke.c`,
+  `test_text_wire.c`, `test_transport_wire.c`, `test_user_image.c`,
+  `test_weaver_queue.c` — cited by `docs/` as the historical evidence for the
+  claims the AS World now owns. `tests/leafos-doc-refs.test.mjs` resolves those
+  citations, so deleting one without purging its docs is a red gate.
+
+A new proof must have a LIVE subject (a `*.test.mjs` row or a pinned CTest row);
+none of these retained files is a gate input except `tests/scenes_expect.c`.
+
 # tests — the gates
 
 Host-only, and the only reason to trust anything in this library.

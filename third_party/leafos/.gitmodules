@@ -1,6 +1,22 @@
-[submodule "third_party/kin-engines"]
-	path = third_party/kin-engines
-	url = https://github.com/two1zero3/kin-engines.git
+# The engine pin is the kin-graphics gitlink: its gyrfalcon and kdp trees are
+# the op-surface and generated-view authority. The other four family repos
+# supply the remaining engines. third_party/kin-engines is a compatibility
+# directory of tracked symlinks into these five checkouts, not a gitlink.
 [submodule "p5js-ref"]
 	path = external/references/p5js
 	url = https://github.com/processing/p5.js.git
+[submodule "third_party/kin-graphics"]
+	path = third_party/kin-graphics
+	url = https://github.com/KIN-Audio-Disc/kin-graphics.git
+[submodule "third_party/kin-audio"]
+	path = third_party/kin-audio
+	url = https://github.com/KIN-Audio-Disc/kin-audio.git
+[submodule "third_party/kin-motion"]
+	path = third_party/kin-motion
+	url = https://github.com/KIN-Audio-Disc/kin-motion.git
+[submodule "third_party/kin-wireless"]
+	path = third_party/kin-wireless
+	url = https://github.com/KIN-Audio-Disc/kin-wireless.git
+[submodule "third_party/kin-system"]
+	path = third_party/kin-system
+	url = https://github.com/KIN-Audio-Disc/kin-system.git

@@ -2,7 +2,7 @@
   "version": 1,
   "module": "leafos",
   "authority": "include/leafos/leafos_sketch.h",
-  "abi": 524373,
+  "abi": 524374,
   "refusedDoors": [
     "lk_wasm_cover_bind",
     "lk_wasm_text_bind",
@@ -228,7 +228,7 @@
       ],
       "call": "x, y, w, h",
       "result": "i32",
-      "cArity": 5
+      "cArity": 4
     },
     {
       "export": "lk_wasm_sketch_flush",
@@ -239,7 +239,7 @@
       "publicParams": [],
       "call": "",
       "result": "i32",
-      "cArity": 1
+      "cArity": 0
     },
     {
       "export": "lk_wasm_sketch_color",
@@ -288,7 +288,7 @@
       ],
       "call": "r, g, b, a",
       "result": "i32",
-      "cArity": 5
+      "cArity": 4
     },
     {
       "export": "lk_wasm_rect_mode",
@@ -309,7 +309,7 @@
       ],
       "call": "mode",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_ellipse_mode",
@@ -330,7 +330,7 @@
       ],
       "call": "mode",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_image_mode",
@@ -351,7 +351,7 @@
       ],
       "call": "mode",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_colour_mode",
@@ -372,7 +372,7 @@
       ],
       "call": "mode",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_text_font",
@@ -393,7 +393,7 @@
       ],
       "call": "font",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_text_size",
@@ -414,7 +414,7 @@
       ],
       "call": "size",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_text_align",
@@ -435,7 +435,7 @@
       ],
       "call": "align",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_text_slot",
@@ -456,7 +456,7 @@
       ],
       "call": "slot",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_tint",
@@ -501,7 +501,7 @@
       ],
       "call": "r, g, b, a",
       "result": "i32",
-      "cArity": 2
+      "cArity": 4
     },
     {
       "export": "lk_wasm_push",
@@ -512,7 +512,7 @@
       "publicParams": [],
       "call": "",
       "result": "i32",
-      "cArity": 1
+      "cArity": 0
     },
     {
       "export": "lk_wasm_pop",
@@ -523,7 +523,7 @@
       "publicParams": [],
       "call": "",
       "result": "i32",
-      "cArity": 1
+      "cArity": 0
     },
     {
       "export": "lk_wasm_transform",
@@ -559,7 +559,7 @@
       "publicParams": [],
       "call": "",
       "result": "i32",
-      "cArity": 1
+      "cArity": 0
     },
     {
       "export": "lk_wasm_ring",
@@ -596,7 +596,7 @@
       ],
       "call": "cx, cy, r",
       "result": "i32",
-      "cArity": 4
+      "cArity": 3
     },
     {
       "export": "lk_wasm_arc",
@@ -649,7 +649,7 @@
       ],
       "call": "cx, cy, r, a0, a1",
       "result": "i32",
-      "cArity": 6
+      "cArity": 5
     },
     {
       "export": "lk_wasm_arc_p5",
@@ -710,7 +710,7 @@
       ],
       "call": "cx, cy, w, h, a0, a1",
       "result": "i32",
-      "cArity": 7
+      "cArity": 6
     },
     {
       "export": "lk_wasm_ellipse",
@@ -755,7 +755,7 @@
       ],
       "call": "cx, cy, rx, ry",
       "result": "i32",
-      "cArity": 5
+      "cArity": 4
     },
     {
       "export": "lk_wasm_circle",
@@ -890,7 +890,7 @@
       ],
       "call": "x0, y0, x1, y1",
       "result": "i32",
-      "cArity": 5
+      "cArity": 4
     },
     {
       "export": "lk_wasm_triangle",
@@ -951,7 +951,7 @@
       ],
       "call": "x0, y0, x1, y1, x2, y2",
       "result": "i32",
-      "cArity": 7
+      "cArity": 6
     },
     {
       "export": "lk_wasm_clear",
@@ -1073,7 +1073,7 @@
       ],
       "call": "x0, y0, x1, y1, r, g, b, a",
       "result": "i32",
-      "cArity": 6
+      "cArity": 8
     },
     {
       "export": "lk_wasm_point",
@@ -1134,7 +1134,7 @@
       ],
       "call": "x, y, r, g, b, a",
       "result": "i32",
-      "cArity": 4
+      "cArity": 6
     },
     {
       "export": "lk_wasm_rect_outline",
@@ -1478,7 +1478,7 @@
       ],
       "call": "<i32>name.dataStart + from, n, font, flags, weight, fallback",
       "result": "i32",
-      "cArity": 7
+      "cArity": 6
     },
     {
       "export": "lk_wasm_res_declare",
@@ -1547,7 +1547,7 @@
       ],
       "call": "res, kind, lod, w, h, fmt, <i32>bytes",
       "result": "i32",
-      "cArity": 8
+      "cArity": 7
     },
     {
       "export": "lk_wasm_res_chunk",
@@ -1596,7 +1596,7 @@
       ],
       "call": "<i32>data.dataStart + from, n, res, <i32>offset",
       "result": "i32",
-      "cArity": 5
+      "cArity": 4
     },
     {
       "export": "lk_wasm_res_commit",
@@ -1625,7 +1625,7 @@
       ],
       "call": "res, <i32>crc32",
       "result": "i32",
-      "cArity": 3
+      "cArity": 2
     },
     {
       "export": "lk_wasm_res_evict",
@@ -1646,7 +1646,7 @@
       ],
       "call": "res",
       "result": "i32",
-      "cArity": 2
+      "cArity": 1
     },
     {
       "export": "lk_wasm_shape_begin",
@@ -1657,7 +1657,7 @@
       "publicParams": [],
       "call": "",
       "result": "i32",
-      "cArity": 2
+      "cArity": 0
     },
     {
       "export": "lk_wasm_shape_vertex",
@@ -1686,7 +1686,7 @@
       ],
       "call": "x, y",
       "result": "i32",
-      "cArity": 4
+      "cArity": 2
     },
     {
       "export": "lk_wasm_shape_end",
@@ -1707,7 +1707,7 @@
       ],
       "call": "kind",
       "result": "i32",
-      "cArity": 3
+      "cArity": 1
     },
     {
       "export": "lk_wasm_image",
@@ -2586,7 +2586,8 @@
       "as": "begin",
       "externParams": [],
       "publicParams": [],
-      "call": ""
+      "call": "",
+      "cArity": 0
     },
     {
       "export": "lk_wasm_sketch_frame",
@@ -2611,14 +2612,16 @@
           "i32"
         ]
       ],
-      "call": "ptr, cap"
+      "call": "ptr, cap",
+      "cArity": 2
     },
     {
       "export": "lk_wasm_sketch_capture_open",
       "as": "captureOpen",
       "externParams": [],
       "publicParams": [],
-      "call": ""
+      "call": "",
+      "cArity": 0
     },
     {
       "export": "lk_wasm_sketch_stream",
@@ -2643,7 +2646,8 @@
           "i32"
         ]
       ],
-      "call": "ptr, cap"
+      "call": "ptr, cap",
+      "cArity": 2
     },
     {
       "export": "lk_wasm_state_read",
@@ -2668,7 +2672,8 @@
           "i32"
         ]
       ],
-      "call": "ptr, cap"
+      "call": "ptr, cap",
+      "cArity": 2
     },
     {
       "export": "lk_wasm_state_read_lane",
@@ -2701,7 +2706,42 @@
           "i32"
         ]
       ],
-      "call": "ptr, cap, laneMask"
+      "call": "ptr, cap, laneMask",
+      "cArity": 3
+    },
+    {
+      "export": "lk_wasm_world_authored",
+      "as": "worldAuthored",
+      "externParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "present",
+          "i32"
+        ]
+      ],
+      "publicParams": [
+        [
+          "ptr",
+          "i32"
+        ],
+        [
+          "len",
+          "i32"
+        ],
+        [
+          "present",
+          "i32"
+        ]
+      ],
+      "call": "ptr, len, present",
+      "cArity": 3
     }
   ]
 }

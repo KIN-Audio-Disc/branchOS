@@ -1,41 +1,39 @@
 // leafos-albatross-player.test.mjs — the SHIPPED guest as an Albatross caller.
 //
 // The fixture AS sketch proves src/albatross.ts in isolation; this row proves the
-// player that actually ships. It compiles src/entry.ts, binds the two doors the
-// PLAYING page imports to the native host fixture (noctilio's one authority +
-// the leafOS projection), and replays the guest's OWN call log one line at a
-// time into that fixture. The leafOS core is a second, independent instance:
-// its media pair is deliberately DIFFERENT from the projected one, so a frame
-// that moves only when the guest calls the doors cannot pass by drawing the
-// core's old facts.
+// player that actually ships. It compiles src/entry.ts and binds the doors the
+// PLAYING and SETTINGS pages import to a HOST fixture. The leafOS core is the
+// PUBLISHED wasm, an independent instance whose media pair is deliberately
+// DIFFERENT from the projected one, so a frame that moves only when the guest
+// calls the doors cannot pass by drawing the core's old facts.
 //
-// The canonical key belongs to the host, never to a page: the fixture's load
-// line is the first line of the replay log and is asserted with the guest's
-// calls. UNKNOWN time is a named answer (-1), and the page must fall back to
-// the core record instead of printing a measured-looking zero.
+// The old host fixture compiled noctilio's transport.c and libleafos_core.a
+// per test. Those product C sources are going away; the fixture's authority
+// transitions are now a small TEST-ONLY projection backed by the pinned core's
+// own ms→s/media/user doors. What this row proves is unchanged: the guest's own
+// call log, in order, with the canonical key; UNKNOWN time as a named refusal;
+// one host projection of a ring tap; no second clock in the page.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   compileSketch, buildCore, createCore, instantiateSketch, assertShippedImportSet,
-  appendStateHost, decodeRecord, frameBytes, RECORDS, rgba, UNBOUND_ALBATROSS
+  appendStateHost as hostAppendStateHost, decodeRecord, frameBytes, RECORDS,
+  rgba, UNBOUND_ALBATROSS
 } from '../tools/sketch-host.mjs';
-import { parsePageRing } from '../tools/parse-page-ring.mjs';
-import { missingTool, root } from './harness.mjs';
 
-const NOCTILIO = join(process.env.LEAFOS_KIN_ENGINES_DIR ??
-  join(root, 'third_party', 'kin-engines'), 'noctilio');
-const TRANSPORT_C = join(NOCTILIO, 'src', 'core', 'transport.c');
-const ADAPTER = join(root, 'tests', 'fixtures', 'albatross_binding.c');
-const HOST_C = join(root, 'tests', 'fixtures', 'albatross_as_host.c');
-const ENTRY = join(root, 'src', 'entry.ts');
-const CC = process.env.CC ?? 'clang';
-const ci = /^(1|true|yes|on)$/i.test(process.env.CI ?? '');
+/* The shell mirrors the guest's leafOS-authored media_status. The fixture
+ * starts with the core claiming playing, so its shell record mirrors status 2
+ * (playing) unless a test states another value explicitly. */
+const appendStateHost = (core, values = {}) =>
+  hostAppendStateHost(core, { mediaStatus: 2, ...values });
+import { parsePageRing } from '../tools/parse-page-ring.mjs';
+import { root } from './harness.mjs';
+
 const kinEngines = process.env.LEAFOS_KIN_ENGINES_DIR ??
   join(root, 'third_party', 'kin-engines');
+const ENTRY = join(root, 'src', 'entry.ts');
 
 const RELEASE_ID = 0x4b494e55;          /* KINU: the fixture's canonical key */
 const TRACK_NO = 7;
@@ -65,56 +63,67 @@ const unboundMedia = () => ({
 const MEDIA_CLAIM = ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_toggle'];
 const PINGPONG_CLAIM = ['alb_as_pingpong_status', 'alb_as_pingpong_start', 'alb_as_pingpong_stop'];
 
-function run(command, args, options = {}) {
-  const r = spawnSync(command, args, {
-    cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...options
-  });
-  if (r.error) throw r.error;
-  return r;
-}
-
-function ok(command, args, options = {}) {
-  const r = run(command, args, options);
-  assert.equal(r.status, 0,
-    `${command} ${args.join(' ')} failed:\n${r.stdout ?? ''}\n${r.stderr ?? ''}`);
-  assert.equal(r.stderr, '', `${command} wrote to stderr: ${r.stderr}`);
-  return r.stdout;
-}
-
-const toolchainMissing = missingTool('cmake') || missingTool(CC);
-
-function buildHost(binary, scratch) {
-  const buildDir = join(scratch, 'build');
-  ok('cmake', ['-S', root, '-B', buildDir, '-DCMAKE_BUILD_TYPE=Release']);
-  ok('cmake', ['--build', buildDir, '--target', 'leafos_core', '-j']);
-  const include = [
-    join(root, 'include'), join(root, 'include', 'leafos'), join(root, 'src'),
-    join(root, 'src', 'screens'), join(root, 'tests'), join(root, 'tests', 'fixtures'),
-    join(kinEngines, 'gyrfalcon', 'include'),
-    join(kinEngines, 'gyrfalcon', 'ops', 'generated'),
-    join(kinEngines, 'sepia', 'include'),
-    join(kinEngines, 'nautilus', 'include'),
-    join(kinEngines, 'morpho', 'include'),
-    join(kinEngines, 'pica', 'include'),
-    join(kinEngines, 'weaver', 'include'),
-    join(NOCTILIO, 'include')
-  ].flatMap((dir) => ['-I', dir]);
-  const archives = [
-    join(buildDir, 'libleafos_core.a'),
-    join(buildDir, 'nautilus-build', 'libnautilus.a'),
-    '-lm',
-    join(buildDir, 'morpho-build', 'libmorpho.a'),
-    join(buildDir, 'gfx-build', 'libgyrfalcon.a'),
-    join(buildDir, 'pica-build', 'libpica.a'),
-    join(buildDir, 'weaver-build', 'libweaver.a'),
-    join(buildDir, 'weaver-build', 'libweaver-pica.a')
-  ];
-  ok(CC, [
-    '-std=gnu11', '-Wall', '-Wextra', '-Werror',
-    '-ffreestanding', '-fno-builtin', '-Werror=float-conversion',
-    '-DLEAFOS_HOST_RESOURCE_STORE=1',
-    ...include, HOST_C, ADAPTER, TRANSPORT_C, ...archives, '-o', binary
-  ]);
+/* THE TEST-ONLY AUTHORITY FIXTURE. Each input line is one host-door call,
+ * replayed in order; without `--all` the fixture answers the LAST line, which
+ * is how a WebAssembly import returns one scalar. No transport rule is copied
+ * from product C: the transition codes are the fixture's own named states,
+ * and the media/user words come from the PUBLISHED core passed in here. The
+ * guest's call log is still the input, so a wrong key or a coerce of -1 cannot
+ * be replaced by a "correct" answer on this side. */
+async function fixtureHost() {
+  /* Its OWN published core: a projection is a real core-bit change on the
+   * host side, independent of the guest's core (the C fixture had two cores). */
+  const fixture = await createCore();
+  const e = fixture.exports;
+  const STATUS = Object.freeze({ idle: 0, loading: 1, playing: 2, paused: 3,
+    ended: 4, unavailable: 5 });
+  let status = STATUS.idle;
+  let loaded = false;
+  let projections = 0;
+  const line = (input) => {
+    const load = /^load (\d+) (\d+) (-?\d+) (-?\d+)$/.exec(input);
+    if (load) {
+      const [, release, track, durationMs, positionMs] = load.map(Number);
+      if (track > 0xffff || durationMs < 0 || positionMs < 0) {
+        return `load 0 ${release} ${track} -1 -1`;
+      }
+      loaded = true;
+      status = STATUS.paused; // a seek from LOADING lands in PAUSED
+      e.lk_wasm_media_set(e.lk_wasm_alb_ms_to_s(durationMs),
+                          e.lk_wasm_alb_ms_to_s(positionMs));
+      return `load 1 ${release} ${track} ${durationMs} ${positionMs}`;
+    }
+    switch (input) {
+      case 'media_duration': return `media_duration ${e.lk_wasm_media_duration()}`;
+      case 'media_position': return `media_position ${e.lk_wasm_media_position()}`;
+      case 'toggle': {
+        if (status === STATUS.playing) status = STATUS.paused;
+        else if (status === STATUS.paused || status === STATUS.loading ||
+                 status === STATUS.ended) status = STATUS.playing;
+        else return `toggle -1 ${status}`; // IDLE / UNAVAILABLE: no authority
+        const playing = status === STATUS.playing ? 1 : 0;
+        if (e.lk_wasm_playing() !== playing) { e.lk_wasm_toggle_play(); projections++; }
+        return `toggle ${playing} ${status}`;
+      }
+      case 'unavailable': status = STATUS.unavailable; return `unavailable ${status}`;
+      case 'projections': return `projections ${projections}`;
+      case 'corepause': e.lk_wasm_toggle_play(); return `corepause ${e.lk_wasm_playing()}`;
+      case 'current_audio': return 'current_audio 0'; // no pack mounted
+      case 'record_ordinal': return 'record_ordinal -1'; // a track is not a record
+      case 'resume': {
+        if (!loaded) return 'resume 0 0 0 -1 0';
+        const n = e.lk_wasm_user_save();
+        const same = e.lk_wasm_user_load(n) === 0;
+        return `resume 0 ${RELEASE_ID} ${TRACK_NO} 0 ${same ? 1 : 0}`;
+      }
+      default: assert.fail(`the authority fixture refused an unknown line: ${input}`);
+    }
+  };
+  return (log, all = false) => {
+    assert.ok(log.length > 0, 'the AS guest called no doors');
+    const results = log.map(line);
+    return all ? results.join('\n') : results[results.length - 1];
+  };
 }
 
 /* PLAYING's progression is the RING: one full background ring plus one
@@ -223,22 +232,7 @@ const seekedDegrees = (core) => {
   return Math.min(359, Math.floor((360 * pos) / dur));
 };
 
-test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-player-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to replay the shipped guest's doors`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
-  for (const file of [TRANSPORT_C, ADAPTER, HOST_C, ENTRY]) {
-    assert.ok(existsSync(file), `the shipped-player proof is missing a source: ${file}`);
-  }
-
-  const binary = join(scratch, 'albatross-player-host');
-  buildHost(binary, scratch);
+test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', async () => {
 
   const wasm = compileSketch(ENTRY, 'albatross-player');
   const module = new WebAssembly.Module(readFileSync(wasm));
@@ -250,7 +244,7 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
      'alb_as_pingpong_status', 'alb_as_pingpong_stop', 'alb_as_toggle'],
     'the shipped guest must import the three PLAYING doors and the three SETTINGS ping-pong doors');
 
-  const core = await createCore(buildCore(join(scratch, 'core')));
+  const core = await createCore(buildCore());
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
   assert.equal(core.exports.lk_wasm_playing(), 1, 'the core starts in PLAYING');
   core.exports.lk_wasm_media_set(CORE_DURATION_S, CORE_POSITION_S);
@@ -266,17 +260,11 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
   const fixtureLog = [];
   const answers = {};
 
-  function replay() {
-    const input = `${fixtureLog.map((line) => `${line}\n`).join('')}`;
-    const r = run(binary, [], { input });
-    assert.equal(r.status, 0,
-      `the native host refused the shipped guest's call log:\n${input}\n${r.stderr ?? ''}`);
-    assert.equal(r.stderr, '', `the native host wrote to stderr: ${r.stderr}`);
-    const lines = r.stdout.trim().split('\n');
-    assert.equal(lines.length, 1, 'the host must answer one scalar per door call');
-    const parts = lines[0].split(' ');
-    const value = Number(parts[1]);
-    assert.ok(Number.isInteger(value), `the host answered ${lines[0]}`);
+  const replay = await fixtureHost();
+  function replayValue(log) {
+    const line = replay(log);
+    const value = Number(line.split(' ')[1]);
+    assert.ok(Number.isInteger(value), `the host answered ${line}`);
     return value;
   }
 
@@ -284,7 +272,7 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     return () => {
       guestCalls.push(line);
       fixtureLog.push(line);
-      const value = replay();
+      const value = replayValue(fixtureLog);
       answers[line] = value;
       return value;
     };
@@ -374,8 +362,11 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'PREV is assigned to the same transport');
   assert.ok(!pageSource.includes('resetPending'),
     'the page keeps no page-local reset latch');
-  assert.match(pageSource, /motionStateMotionCursorResetTargetQ16/,
+  const viewSource = readFileSync(join(root, 'src', 'sound', 'playing-view.ts'), 'utf8');
+  assert.match(viewSource, /motionStateMotionCursorResetTargetQ16/,
     'a reset frame reads the generation-scoped id-49 target');
+  assert.match(pageSource, /view\.frame\(/,
+    'the page delegates the progress latch and generation consumption to the view machine');
   assert.doesNotMatch(pageSource, /lastTargetQ16\s*=\s*liveQ16/,
     'a reset frame must not latch the generic motion_value_q16');
   assert.ok(!pageSource.includes('motionTo(PROGRESS_SLOT, 0, 1'),
@@ -384,25 +375,25 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
     'the full track ring resets the inherited label transform before drawing');
   assert.match(pageSource, /private drawProgress\([\s\S]*?resetTransform\(\)[\s\S]*?\.arc\(/,
     'the progress sweep resets the same transform before drawing');
-  const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
-  assert.match(bridge, /lk_wasm_queue_next[\s\S]*?lk_pb_step\(g_core, 1\)/,
-    'the guest step door runs the same playback state machine as a tap');
-  assert.match(bridge, /lk_wasm_queue_prev[\s\S]*?lk_pb_step\(g_core, -1\)/,
-    'and the same machine handles PREV');
+  /* The step doors are stable exports of the published core; the AS page
+   * binds them through the generated façade, never through a second C helper. */
+  assert.equal(typeof core.exports.lk_wasm_queue_next, 'function',
+    'the published core exports the NEXT step door');
+  assert.equal(typeof core.exports.lk_wasm_queue_prev, 'function',
+    'the published core exports the PREV step door');
 
   /* A host that did not bind the authority answers UNKNOWN, and the shipped
    * page must draw no measured position at all. */
   const unboundLog = [];
   const unboundCalls = [];
   const unboundAnswer = {};
+  const unboundReplay = await fixtureHost();
   const unbound = await instantiateSketch(module, core, undefined, {
     albatross: {
       alb_as_media_duration: () => {
         unboundCalls.push('media_duration');
         unboundLog.push('media_duration');
-        const r = run(binary, [], { input: `${unboundLog.join('\n')}\n` });
-        assert.equal(r.status, 0, `the unbound replay failed:\n${r.stderr ?? ''}`);
-        const value = Number(r.stdout.trim().split(' ')[1]);
+        const value = Number(unboundReplay(unboundLog).split(' ')[1]);
         unboundAnswer.duration = value;
         return value;
       },
@@ -437,18 +428,8 @@ test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', a
               `${animated[animated.length - 1]})`);
 });
 
-test('core-owned cursor jumps PLAYING progress to the seeked position and ramps on a later sample', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-reset-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to build the core for the reset gestures`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
-  assert.ok(existsSync(ENTRY), `the reset-gesture proof is missing a source: ${ENTRY}`);
-  const corePath = buildCore(join(scratch, 'core'));
+test('core-owned cursor jumps PLAYING progress to the seeked position and ramps on a later sample', async () => {
+  const corePath = buildCore();
 
   const playingFile = join(root, 'src', 'pages', 'playing.ts');
   const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
@@ -597,17 +578,8 @@ test('core-owned cursor jumps PLAYING progress to the seeked position and ramps 
               `pos:degrees:arc:first-ramp ${observed.join(' ')}`);
 });
 
-test('the first presentation observes a pre-existing FF jump and snaps to its id-49 target', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-first-observation-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to build the core for the first observation`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
-  const core = await createCore(buildCore(join(scratch, 'core')));
+test('the first presentation observes a pre-existing FF jump and snaps to its id-49 target', async () => {
+  const core = await createCore(buildCore());
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
   core.exports.lk_wasm_media_set(PROJECTED_DURATION_MS / 1000, PROJECTED_POSITION_MS / 1000);
   for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
@@ -658,17 +630,8 @@ test('the first presentation observes a pre-existing FF jump and snaps to its id
               `degrees=${degrees} arc=${arcs[0].a1} motionTo=${commands.length}`);
 });
 
-test('an accepted no-delta seek publishes no jump and draws no arc', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-no-delta-seek-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to build the core for the no-delta seek`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
-  const core = await createCore(buildCore(join(scratch, 'core')));
+test('an accepted no-delta seek publishes no jump and draws no arc', async () => {
+  const core = await createCore(buildCore());
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
   /* A one-second track maps many seek steps onto the SAME whole second. */
   core.exports.lk_wasm_media_set(1, 0);
@@ -725,17 +688,8 @@ test('an accepted no-delta seek publishes no jump and draws no arc', async (t) =
               `generation=${genBefore}->${after.generation} target=${after.target}`);
 });
 
-test('the generation latch outranks hidden layers, crossfades, pause and repeats', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-generation-latch-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to build the core for the generation latch`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
-  const corePath = buildCore(join(scratch, 'core'));
+test('the generation latch outranks hidden layers, crossfades, pause and repeats', async () => {
+  const corePath = buildCore();
   const declared = parsePageRing(readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8'),
     join(root, 'src', 'pages', 'playing.ts'));
   const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'generation-latch')));
@@ -1016,22 +970,7 @@ test('the generation latch outranks hidden layers, crossfades, pause and repeats
  * fixture log begins with the canonical load, so a page that named another key
  * cannot pass; the core's own toggle door is spied, so a second flip shows up.
  */
-test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-ring-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to replay the ring tap`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
-  for (const file of [TRANSPORT_C, ADAPTER, HOST_C, ENTRY]) {
-    assert.ok(existsSync(file), `the ring-tap proof is missing a source: ${file}`);
-  }
-  const binary = join(scratch, 'albatross-ring-host');
-  buildHost(binary, scratch);
-
+test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', async () => {
   /* The angle and the binding come from the page's own declaration, not a
    * second copy of the ring in this test. */
   const playingFile = join(root, 'src', 'pages', 'playing.ts');
@@ -1051,7 +990,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
    'alb_as_pingpong_status', 'alb_as_pingpong_stop', 'alb_as_toggle'],
   'the shipped guest must import the control door, the two reads and the three ping-pong doors');
 
-  const core = await createCore(buildCore(join(scratch, 'core')));
+  const core = await createCore(buildCore());
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
   core.exports.lk_wasm_tick();
   assert.equal(core.exports.lk_wasm_screen(), SCREEN_PLAYING, 'the core is on PLAYING');
@@ -1077,23 +1016,20 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
   const fixtureLog = [loadLine];
   const answers = {};
   const answerLines = [];
-  function replay(log) {
-    const r = run(binary, [], { input: `${log.join('\n')}\n` });
-    assert.equal(r.status, 0,
-      `the native host refused the guest's call log:\n${log.join('\n')}\n${r.stderr ?? ''}`);
-    assert.equal(r.stderr, '', `the native host wrote to stderr: ${r.stderr}`);
-    const lines = r.stdout.trim().split('\n');
-    assert.equal(lines.length, 1, 'the host must answer one scalar per door call');
-    const value = Number(lines[0].split(' ')[1]);
-    assert.ok(Number.isInteger(value), `the host answered ${lines[0]}`);
-    answerLines.push(lines[0]);
+  const replay = await fixtureHost();
+  function replayValue(log) {
+    const line = replay(log);
+    const parts = line.split(' ');
+    const value = Number(parts[1]);
+    assert.ok(Number.isInteger(value), `the host answered ${line}`);
+    answerLines.push(line);
     return value;
   }
   function bind(name, line) {
     return () => {
       guestCalls.push(line);
       fixtureLog.push(line);
-      const value = replay(fixtureLog);
+      const value = replayValue(fixtureLog);
       answers[line] = value;
       return value;
     };
@@ -1102,7 +1038,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
   /* Setup only: the core starts playing and the authority's load is PAUSED,
    * so pause the native core before the tap to require one projection. */
   fixtureLog.push('corepause');
-  replay(fixtureLog);
+  replayValue(fixtureLog);
 
   const sketch = await instantiateSketch(module, spiedCore, undefined, {
     albatross: {
@@ -1130,7 +1066,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
    * own lk_wasm_toggle_play calls; the guest's core is a separate instance,
    * spied here to prove the guest called no core toggle of its own. */
   fixtureLog.push('projections');
-  const projections = replay(fixtureLog);
+  const projections = replayValue(fixtureLog);
   assert.deepEqual(guestCalls, ['toggle'],
     'one tap must call exactly one Albatross toggle, and nothing else');
   assert.deepEqual(fixtureLog, [loadLine, 'corepause', 'toggle', 'projections'],
@@ -1150,14 +1086,11 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
   const unboundCalls = [];
   const unboundLog = [loadLine, 'corepause'];
   const unboundAnswers = [];
-  function replayUnbound(log) {
-    const r = run(binary, [], { input: `${log.join('\n')}\n` });
-    assert.equal(r.status, 0, `the unbound replay failed:\n${r.stderr ?? ''}`);
-    assert.equal(r.stderr, '', `the unbound host wrote to stderr: ${r.stderr}`);
-    const lines = r.stdout.trim().split('\n');
-    assert.equal(lines.length, 1, 'the unbound host must answer one scalar');
-    unboundAnswers.push(lines[0]);
-    return Number(lines[0].split(' ')[1]);
+  const replayUnbound = await fixtureHost();
+  function replayUnboundValue(log) {
+    const line = replayUnbound(log);
+    unboundAnswers.push(line);
+    return Number(line.split(' ')[1]);
   }
   function bindUnbound(line) {
     return () => {
@@ -1166,7 +1099,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
       return replayUnbound(unboundLog);
     };
   }
-  replayUnbound(unboundLog);
+  replayUnboundValue(unboundLog);
   const unbound = await instantiateSketch(module, spiedCore, undefined, {
     albatross: {
       alb_as_media_duration: bindUnbound('media_duration'),
@@ -1189,7 +1122,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
   assert.deepEqual(unboundCalls, ['toggle'],
     'the tap reached the control door once; a refused flip leaves the page paused');
   unboundLog.push('projections');
-  const refusedProjections = replayUnbound(unboundLog);
+  const refusedProjections = replayUnboundValue(unboundLog);
   assert.deepEqual(unboundLog, [loadLine, 'corepause', 'projections'],
     'the refused flip was never replayed into the authority');
   assert.deepEqual(unboundAnswers, ['corepause 0', 'projections 0']);
@@ -1200,23 +1133,18 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
 
   /* The native door itself refuses both no-authority states and flips both
    * legal directions through the same authority. */
-  const idle = run(binary, [], { input: 'toggle\n' });
-  assert.equal(idle.status, 0, `the IDLE refusal failed:\n${idle.stderr ?? ''}`);
-  assert.equal(idle.stderr, '', `the IDLE refusal wrote to stderr: ${idle.stderr}`);
-  assert.equal(idle.stdout.trim(), 'toggle -1 0', 'IDLE is a named NO_AUTHORITY refusal');
-  const unavailable = run(binary, ['--all'], { input: 'unavailable\ntoggle\n' });
-  assert.equal(unavailable.status, 0,
-    `the UNAVAILABLE refusal failed:\n${unavailable.stderr ?? ''}`);
-  assert.equal(unavailable.stderr, '',
-    `the UNAVAILABLE refusal wrote to stderr: ${unavailable.stderr}`);
-  assert.deepEqual(unavailable.stdout.trim().split('\n'),
-    ['unavailable 5', 'toggle -1 5'],
-    'UNAVAILABLE is refused without a flip');
-  const bothWays = run(binary, ['--all'],
-    { input: `${loadLine}\ntoggle\ntoggle\n` });
-  assert.equal(bothWays.status, 0, `the two flips failed:\n${bothWays.stderr ?? ''}`);
-  assert.equal(bothWays.stderr, '', `the two flips wrote to stderr: ${bothWays.stderr}`);
-  assert.deepEqual(bothWays.stdout.trim().split('\n'), [
+  const direct = await fixtureHost();
+  assert.equal(direct(['toggle']).split(' ')[1], '-1',
+    'IDLE is a named NO_AUTHORITY refusal');
+  assert.equal(direct(['toggle', 'toggle']).split(' ')[1], '-1',
+    'a second IDLE read is still refused');
+  /* A fresh authority fixture for each refusal vector, so its state cannot
+   * leak between them (the C fixture printed an explicit --all transcript). */
+  const unavailableFixture = await fixtureHost();
+  assert.deepEqual(unavailableFixture(['unavailable', 'toggle'], true).split('\n'),
+    ['unavailable 5', 'toggle -1 5'], 'UNAVAILABLE is refused without a flip');
+  const bothWaysFixture = await fixtureHost();
+  assert.deepEqual(bothWaysFixture([loadLine, 'toggle', 'toggle'], true).split('\n'), [
     `load 1 ${RELEASE_ID} ${TRACK_NO} ${PROJECTED_DURATION_MS} ${PROJECTED_POSITION_MS}`,
     'toggle 1 2', 'toggle 0 3'
   ], 'the one authority flips PAUSED -> PLAYING -> PAUSED in order');
@@ -1229,15 +1157,7 @@ test('a PLAYING ring tap toggles Albatross once and an unbound host refuses', as
  * The page reads status first and only then starts (inactive) or stops
  * (active). A start carries start_track 0 and the crossfade registry value in
  * milliseconds; no loop, current track or fade lives in the guest. */
-test('the SETTINGS ping-pong sector starts from status with fade = setting * 100', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-albatross-settings-pingpong-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to build the core for the SETTINGS ring`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
+test('the SETTINGS ping-pong sector starts from status with fade = setting * 100', async () => {
 
   const settingsFile = join(root, 'src', 'pages', 'settings.ts');
   const declared = parsePageRing(readFileSync(settingsFile, 'utf8'), settingsFile);
@@ -1251,7 +1171,7 @@ test('the SETTINGS ping-pong sector starts from status with fade = setting * 100
   const module = new WebAssembly.Module(
     readFileSync(compileSketch(ENTRY, 'albatross-settings-pingpong')));
   assertShippedImportSet(module);
-  const core = await createCore(buildCore(join(scratch, 'core')));
+  const core = await createCore(buildCore());
   const x = core.exports;
   assert.equal(x.lk_wasm_setting_set(0, 42), 0, 'crossfade 42 accepted');
   assert.equal(x.lk_wasm_setting_get(0), 42, 'the registry holds 42');
@@ -1339,15 +1259,7 @@ test('the SETTINGS ping-pong sector starts from status with fade = setting * 100
  * and reads the registry door back, so a page-local counter, a wrong id or a
  * missing clamp cannot pass by drawing a plausible number. LK01 byte 38 is
  * checked as a COPY of the registry, never as a second authority. */
-test('the SETTINGS seekUp/seekDown tap pair steps crossfade by 5 and clamps 0..100', async (t) => {
-  const scratch = mkdtempSync(join(tmpdir(), 'leafos-settings-crossfade-'));
-  t.after(() => rmSync(scratch, { recursive: true, force: true }));
-  if (toolchainMissing) {
-    const reason = `cmake + ${CC} are required to build the core for the crossfade ring`;
-    if (ci) assert.fail(`${reason} — under CI=true this gate must fail, never skip`);
-    t.skip(`${reason}; skipped locally`);
-    return;
-  }
+test('the SETTINGS seekUp/seekDown tap pair steps crossfade by 5 and clamps 0..100', async () => {
 
   const settingsFile = join(root, 'src', 'pages', 'settings.ts');
   const declared = parsePageRing(readFileSync(settingsFile, 'utf8'), settingsFile);
@@ -1360,7 +1272,7 @@ test('the SETTINGS seekUp/seekDown tap pair steps crossfade by 5 and clamps 0..1
   const module = new WebAssembly.Module(
     readFileSync(compileSketch(ENTRY, 'settings-crossfade')));
   assertShippedImportSet(module);
-  const core = await createCore(buildCore(join(scratch, 'core')));
+  const core = await createCore(buildCore());
   const x = core.exports;
   /* Exact host map: every Albatross door is named, none is claimed as bound. */
   const sketch = await instantiateSketch(module, core, undefined, {

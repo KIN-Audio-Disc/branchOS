@@ -202,7 +202,7 @@ export function derive(root = DEFAULT_ROOT) {
 			reversal: Math.round(period / detents),
 			holdTicks,
 		},
-		state: stateFacts(root, 'third_party/kin-engines/kdp/ops/ops.json'),
+		state: stateFacts(root, 'third_party/kin-graphics/kdp/ops/ops.json'),
 		tokens: { shifts, slots },
 		shadow: { fields: shadowFields, opacityMax },
 		cd: cdFacts(root),

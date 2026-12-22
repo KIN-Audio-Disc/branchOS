@@ -22,7 +22,7 @@
 // twice, and a perturbed segment that must move the frame — the negative
 // control, so this row cannot go vacuous the way the retired one did.
 //
-// Source ↔ artefact checks (byte drift, ABI surface) live in
+// Artefact ↔ pin checks (byte drift, ABI surface) live in
 // tests/artifact/leafos-wasm.test.mjs, a path-filtered PUSH lane. Running them
 // here, after release.yml has rebuilt dist/, would compare the artefact to
 // itself and enforce nothing.
@@ -31,13 +31,11 @@
 // and a number that says "the picture looked like this in November" would
 // freeze the design. D5 in docs/LEAFOS.md is the contract this file enforces.
 // It lives in tests/release/ so `tests/*.test.mjs` does not pick it up, and
-// release.yml runs it explicitly, with LEAFOS_WASM_CLANG set by that job's
-// compiler step.
+// release.yml runs it explicitly against the pinned artefact; the retired C
+// compiler step and LEAFOS_WASM_CLANG no longer exist in that lane.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -46,9 +44,6 @@ import {
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const committedWasm = join(root, 'dist', 'leafos-core.wasm');
-const PINNED_CLANG = '/opt/homebrew/bin/wasm32-clang';
-const WASM_CLANG = process.env.LEAFOS_WASM_CLANG ?? PINNED_CLANG;
-
 // Event types — the lk_evtype vocabulary (leafos_core_events.h).
 const EV = { ROTATE: 1 };
 
@@ -218,25 +213,17 @@ function runSaveRoundtrip(wasm) {
 	return wasmHash(wasm) === hash;
 }
 
+/* The release lane tests the ARTEFACT the workflow just rebuilt and pinned.
+ * It used to run a second local C build when a compiler was present; that
+ * build is gone with the product C sources and a local byte set could not
+ * claim to be the shipped one anyway. The committed artefact is authoritative. */
 let wasmPath = null;
-let wasmFresh = false;
 function ensureModule() {
 	if (wasmPath) return wasmPath;
-	if (existsSync(WASM_CLANG)) {
-		const outDir = mkdtempSync(join(tmpdir(), 'leafos-release-wasm-'));
-		execFileSync('node', [join(root, 'scripts', 'build-leafos-wasm.mjs'), '--out', outDir], {
-			stdio: 'inherit'
-		});
-		wasmPath = join(outDir, 'leafos-core.wasm');
-		wasmFresh = true;
-	} else if (existsSync(committedWasm)) {
-		wasmPath = committedWasm;
-	} else {
-		assert.fail(
-			`no wasm module: wasm compiler missing (${WASM_CLANG}) and committed artifact absent (${committedWasm})`
-		);
-	}
-	console.log(`leafos-release-wasm: testing ${wasmFresh ? 'FRESH' : 'COMMITTED'} module ${wasmPath}`);
+	assert.ok(readFileSync(committedWasm).subarray(0, 4).toString('hex') === '0061736d',
+		`no wasm module at ${committedWasm}`);
+	wasmPath = committedWasm;
+	console.log(`leafos-release-wasm: testing COMMITTED module ${wasmPath}`);
 	return wasmPath;
 }
 

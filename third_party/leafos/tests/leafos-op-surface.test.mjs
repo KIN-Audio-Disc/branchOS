@@ -1,9 +1,11 @@
 // leafos pin-surface gate: the op surface the PIN claims, against the pin.
 //
-// The hole this closes. `third_party/kin-engines` is a submodule pinned at a
-// commit (AGENTS.md §3), and the commit that last moved it did so to reach
-// gyrfalcon 0.10.0 and wire op 0x53 (`pen_rgb888`) — src/ and the goldens were
-// written against THAT surface. Nothing here said so in a form a machine could
+// The hole this closes. `third_party/kin-graphics` is the submodule pinned at
+// a commit (AGENTS.md §3); its gyrfalcon and kdp trees are the op-surface
+// authority, and the commit that last moved it did so to reach wire version 8
+// — src/ and the goldens were written against THAT surface. The symlinks under
+// `third_party/kin-engines` keep the old engine paths working but are not a
+// second pin. Nothing here said so in a form a machine could
 // read. A submodule left at the previous commit still configures, still builds
 // and still passes a run of CTest rows that do not mention op 83; a checkout
 // left AHEAD of the pin is worse, because it silently builds leafos against a
@@ -16,13 +18,13 @@
 // this pin relies on — the gyrfalcon version string, the op-table (wire)
 // version, the op count and the pinned sha — each with the file:line inside the
 // pinned tree it was read from. This row re-derives all four from
-// `third_party/kin-engines` and fails, BY NAME, when the record and the tree
-// disagree. The sha is read from the COMMITTED gitlink with
-// `git rev-parse HEAD:third_party/kin-engines`, and the checked-out submodule
-// must be at that same commit: a staged but uncommitted pin is not this
-// record's authority. Moving the pin without re-stating the record is then a
-// red gate, and that is the point: the record is the pin's claim, and a claim
-// nobody re-checks is a comment.
+// `third_party/kin-graphics` and fails, BY NAME, when the record and the tree
+// disagree. The sha is read from the kin-graphics gitlink: the staged one
+// (`git rev-parse :third_party/kin-graphics`) while a pin move is pending in
+// the index, otherwise `git rev-parse HEAD:third_party/kin-graphics`. The
+// checked-out submodule must be at that same commit. Moving the pin without
+// re-stating the record is then a red gate, and that is the point: the record
+// is the pin's claim, and a claim nobody re-checks is a comment.
 //
 // WHAT THIS ROW DOES NOT DO, stated so its green is not read as more:
 //
@@ -30,7 +32,7 @@
 //     already proves the generated artefacts match `ops/ops.json` THERE; this
 //     repo never runs it, and it cannot see what leafos recorded. The two
 //     checks are complementary, not duplicates.
-//   * It reads third_party/kin-engines and NOTHING else. A kin-engines clone
+//   * It reads third_party/kin-graphics and NOTHING else. An engine checkout
 //     next door whose HEAD has advanced is a legitimate state — the pin is a
 //     commit, not a tip (AGENTS.md §3) — so a check that fired on it would be
 //     wrong. Injection (b) in the change that added this row moves HEAD in the
@@ -40,9 +42,10 @@
 //     here. `dist/leafos-core.pin.json` is a different record of a different
 //     thing.
 //
-// No skip path. The submodule is not optional to this repo (CMakeLists.txt
-// refuses to configure without it), so a missing tree is a FAILURE that names
-// the path and the command that fixes it — never a quiet pass. The store is
+// No skip path. The kin-graphics submodule is not optional to this repo
+// (CMakeLists.txt refuses to configure without it), so a missing tree is a
+// FAILURE that names the path and the command that fixes it — never a quiet
+// pass. The store is
 // checked for plausibility first (a parser that found nothing must not read as
 // a satisfied record), and every failure message names the record file, the
 // field, and the line in the pinned tree it came from.
@@ -53,14 +56,16 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { root } from './harness.mjs';
 
-const pinRoot = join(root, 'third_party', 'kin-engines');
+const pinRoot = join(root, 'third_party', 'kin-graphics');
+const PIN_REL = 'third_party/kin-graphics';
 const RECORD = 'docs/kin-engines-op-surface.json';
 
-// The pinned surface is ~40 ops and version 0.10.0 today. These floors exist so
-// "the regex matched nothing" cannot read as "the record is satisfied".
+// The pinned surface is 36 ops / 35 wire ops at wire version 8 today. These
+// floors exist so "the regex matched nothing" cannot read as "the record is
+// satisfied".
 const MIN_PLAUSIBLE_OPS = 30;
 
-const PIN_PREFIX = 'third_party/kin-engines/';
+const PIN_PREFIX = `${PIN_REL}/`;
 const VERSION_H = 'gyrfalcon/include/gyrfalcon_version.h';
 const OPS_JSON = 'gyrfalcon/ops/ops.json';
 const OPS_WIRE_H = 'gyrfalcon/ops/generated/ops_wire.h';
@@ -73,9 +78,9 @@ function pinFile(rel) {
 		return readFileSync(abs, 'utf8');
 	} catch (e) {
 		throw new Error(
-			`the pinned kin-engines tree is not readable at ${abs} (${e.code ?? e.message}).\n` +
+			`the pinned kin-graphics tree is not readable at ${abs} (${e.code ?? e.message}).\n` +
 			`  This check has no skip path: the pin is not optional to leafos.\n` +
-			`  Fix: git submodule update --init third_party/kin-engines   (in ${root})`,
+			`  Fix: git submodule update --init ${PIN_REL}   (in ${root})`,
 		);
 	}
 }
@@ -131,9 +136,16 @@ function pin() {
 			wireVersion: wireMacro ? Number(wireMacro[1]) : null,
 			wireOpcodes,
 			committedPin: (() => {
-				const sha = git(['rev-parse', 'HEAD:third_party/kin-engines'], root);
+				let fromHead = '';
+				let fromIndex = '';
+				try { fromHead = git(['rev-parse', `HEAD:${PIN_REL}`], root); } catch { fromHead = ''; }
+				try { fromIndex = git(['rev-parse', `:${PIN_REL}`], root); } catch { fromIndex = ''; }
+				// A staged gitlink that differs from HEAD is a pending pin move.
+				const sha = /^[0-9a-f]{40}$/.test(fromIndex) && fromIndex !== fromHead
+					? fromIndex
+					: (/^[0-9a-f]{40}$/.test(fromHead) ? fromHead : fromIndex);
 				if (!/^[0-9a-f]{40}$/.test(sha)) {
-					throw new Error(`HEAD has no 40-byte gitlink for third_party/kin-engines (git rev-parse: ${JSON.stringify(sha)})`);
+					throw new Error(`neither :${PIN_REL} nor HEAD:${PIN_REL} names a 40-byte kin-graphics gitlink (git rev-parse: ${JSON.stringify(sha)})`);
 				}
 				return sha;
 			})(),
@@ -164,7 +176,7 @@ function claims() {
 	return c;
 }
 
-test('the pin is the commit the record names — committed gitlink and checked-out submodule both', () => {
+test('the pin is the commit the record names — kin-graphics gitlink and checked-out submodule both', () => {
 	const { record, committedPin, submoduleHead } = pin();
 	const p = record.pin ?? {};
 	assert.match(p.sha ?? '', /^[0-9a-f]{40}$/,
@@ -172,12 +184,12 @@ test('the pin is the commit the record names — committed gitlink and checked-o
 	assert.equal(p.short, p.sha.slice(0, 7),
 		`${RECORD} pin.short (${p.short}) is not the first 7 of pin.sha (${p.sha})`);
 	assert.equal(committedPin, p.sha,
-		`${RECORD} names pin ${p.sha} but HEAD's gitlink is ${committedPin}.\n` +
-		'  If the pin really moved, commit it and re-state the record in the same change (AGENTS.md §3).');
+		`${RECORD} names pin ${p.sha} but the kin-graphics gitlink is ${committedPin}.\n` +
+		'  If the pin really moved, stage the gitlink and re-state the record in the same change (AGENTS.md §3).');
 	assert.equal(submoduleHead, p.sha,
-		`third_party/kin-engines is checked out at ${submoduleHead}, but the record names ${p.sha}.\n` +
+		`${PIN_REL} is checked out at ${submoduleHead}, but the record names ${p.sha}.\n` +
 		'  A submodule one commit behind the pin builds against a surface this repo did not record.\n' +
-		'  Fix: git submodule update third_party/kin-engines   (or re-state the record if the pin moved)');
+		`  Fix: git submodule update ${PIN_REL}   (or re-state the record if the pin moved)`);
 });
 
 test('the gyrfalcon version the record claims is the version the pinned header declares', () => {

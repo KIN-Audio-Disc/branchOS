@@ -1,168 +1,158 @@
-// leafos ABI-surface gate.
+// leafos ABI-surface gate — toolchain-free, C-free, still dead-strip-loud.
 //
-// The hole this closes: `CMakeLists.txt` keeps an
-// `LEAFOS_WASM_EXPORTS` list that must mirror
-// `include/leafos/leafos_wasm.h`, and wasm-ld DEAD-STRIPS any
-// symbol missing from that list — the module still builds and every
-// frame-parity test still passes (a new state-only setter changes no
-// frame), while the symbol is simply absent. The committed artifact
-// `dist/leafos-core.wasm` is what this repo PUBLISHES (the consumer pins
-// it by sha256), so a stale module breaks consumers at runtime when the
-// host calls the missing function.
-// The release-only wasm gate compares rendered FRAMES and cannot see this
-// class of drift — hence this gate, which parses declarations and the CMake
-// link list as plain text and asserts consistency in both directions. Needs
-// only node (no C toolchain: CI has no pinned wasm clang).
-//
-// WHY THE COMMITTED ARTEFACT MAY LACK A NEW DOOR. `dist/leafos-core.wasm` is
-// the last RELEASE's bytes: between a source change and the release that
-// publishes it, a declared door cannot be in that artefact (AGENTS.md §7).
-// Rebuilding dist here would fabricate a manifest the pin does not describe.
-// So this row reads the artefact for the surface it DOES publish, and reads
-// CMake for every PENDING door: a header export absent from both is exactly a
-// wasm-ld dead-strip defect, and an export the artefact has but the header no
-// longer declares is the other direction. The path-filtered release lane
-// (tests/artifact/leafos-wasm.test.mjs) still compares fresh bytes to the
-// committed artefact on the push that rebuilds it — this row is not a skip.
+// The hole this closes: a door can disappear from the published wasm while
+// the AS guest still imports it, and every frame-parity proof still passes.
+// The OLD row parsed LK_WASM_EXPORT declarations, CMake's link list and the
+// C bridge to catch that. Those files are the product C lane being retired;
+// the surface they protected lives in tools/sketch-api.json (the door table),
+// src/generated/abi.generated.ts (the handshake) and the published wasm.
+// This row compares those three in both directions and proves the host-only
+// helpers are bound by Node, not by a C export.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { root } from './harness.mjs';
+import {
+  API, compileSketch, createCore, instantiateSketch, withStateLanes,
+  importNames, EXPECTED_SHIPPED_IMPORTS, AUTHORED_BYTES, AUTHORED_REFUSALS,
+  RECORDS
+} from '../tools/sketch-host.mjs';
 
-const headerPath = join(root, 'include', 'leafos', 'leafos_wasm.h');
-const cmakePath = join(root, 'CMakeLists.txt');
 const committedWasm = join(root, 'dist', 'leafos-core.wasm');
-
-// A broken parser that matches nothing must NEVER read as a pass: every
-// parse below must find more than this many symbols (the surface is ~30
-// today — 20 leaves headroom for future removals while still catching
-// "found zero because the regex broke").
 const MIN_PLAUSIBLE_SYMBOLS = 20;
 
-/* A host-callable additive C door is NOT a guest door: naming it in
- * tools/sketch-api.json would bump the handshake for no guest import. This is
- * the one named exception to the pending-export rule below, and the second
- * test asserts its declaration, definition, link entry and unchanged ABI. */
-const HOST_ONLY_ADDITIVE_EXPORTS = ['lk_wasm_alb_ms_to_s'];
-
-// Every symbol declared `LK_WASM_EXPORT` in leafos_wasm.h, sorted.
-// Multiline declarations (the token setters wrap their parameter lists)
-// are matched: the return-type span crosses newlines.
-function headerExports(src) {
-	const names = [];
-	const re = /LK_WASM_EXPORT\s+[A-Za-z_][\w\s*]*?\b(lk_wasm_\w+)\s*\(/g;
-	let m;
-	while ((m = re.exec(src)) !== null) names.push(m[1]);
-	return [...new Set(names)].sort();
+function moduleExports() {
+  const mod = new WebAssembly.Module(readFileSync(committedWasm));
+  return new Set(WebAssembly.Module.exports(mod).map((e) => e.name).sort());
 }
-
-// Every export of a compiled wasm module, sorted.
-function moduleExports(wasmPath) {
-	const bytes = readFileSync(wasmPath);
-	const mod = new WebAssembly.Module(bytes);
-	return WebAssembly.Module.exports(mod)
-		.map((e) => e.name)
-		.sort();
+function generatedAbi() {
+  const src = readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8');
+  const m = /export const ABI: i32 = (\d+);/.exec(src);
+  assert.ok(m, 'src/generated/abi.generated.ts has no generated ABI handshake');
+  return Number(m[1]);
 }
+let guestPromise;
+const shippedImports = () => (guestPromise ??= (async () => {
+  const wasm = compileSketch(join(root, 'src', 'entry.ts'), 'abi-guest');
+  return new Set(importNames(new WebAssembly.Module(readFileSync(wasm))));
+})());
 
-// The explicit wasm-ld link list, with comments removed so prose cannot
-// satisfy a check about a linked symbol.
-function linkedExports(src) {
-	const start = src.indexOf('set(LEAFOS_WASM_EXPORTS');
-	const end = src.indexOf('set(LEAFOS_WASM_EXPORT_FLAGS');
-	assert.ok(start >= 0 && end > start, `${cmakePath} has no LEAFOS_WASM_EXPORTS block`);
-	const block = src.slice(start, end).replace(/#[^\n]*/g, ' ');
-	const names = [...new Set(block.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? [])].sort();
-	assert.ok(names.length > MIN_PLAUSIBLE_SYMBOLS,
-		`CMake link list parsed only ${names.length} symbols — the parser is broken`);
-	return new Set(names);
-}
-
-test('wasm ABI surface: every LK_WASM_EXPORT is linked, published or pending (dead-strip gate)', () => {
-	const declared = headerExports(readFileSync(headerPath, 'utf8'));
-	assert.ok(
-		declared.length > MIN_PLAUSIBLE_SYMBOLS,
-		`header parse found only ${declared.length} symbols in ${headerPath} — the parser is broken, refusing a vacuous pass`
-	);
-	const exported = new Set(moduleExports(committedWasm));
-	const linked = linkedExports(readFileSync(cmakePath, 'utf8'));
-	const unlinked = declared.filter((s) => !linked.has(s));
-	assert.deepEqual(unlinked, [],
-		`${unlinked.length} header export(s) are absent from LEAFOS_WASM_EXPORTS in ${cmakePath}: ${unlinked.join(', ')} — wasm-ld would dead-strip them`);
-	const pending = declared.filter((s) => !exported.has(s));
-	/* A pending door must be a DELIBERATE table change, not a stray header
-	 * declaration: the mapping table names it as an import, a host helper or a
-	 * refused export (the last kind is linked but never offered to a guest). */
-	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-	const offered = new Set([...api.imports, ...api.hostImports].map((e) => e.export));
-	const unknown = pending.filter(
-		(s) => !offered.has(s) && !api.refusedDoors.includes(s) && !HOST_ONLY_ADDITIVE_EXPORTS.includes(s)
-	);
-	assert.deepEqual(unknown, [],
-		`pending export(s) not named by tools/sketch-api.json or the named host-only exception: ${unknown.join(', ')}`);
-	/* The reverse is NOT asserted: retired doors and `memory` stay on the
-	 * published module for ABI stability after their declarations are removed. */
-	assert.ok(exported.size > MIN_PLAUSIBLE_SYMBOLS,
-		`committed module parse found only ${exported.size} exports — the parser is broken`);
-	console.log(`ABI_SURFACE declared=${declared.length} published=${exported.size} pending=${pending.length} (${pending.join(',') || 'none'})`);
+test('ABI surface: every core door is published, every host helper is host-side, none is lost', async () => {
+  const exported = moduleExports();
+  assert.ok(exported.size > MIN_PLAUSIBLE_SYMBOLS,
+    `committed module parse found only ${exported.size} exports — the parser is broken`);
+  const missing = API.imports.filter((e) => !exported.has(e.export)).map((e) => e.export);
+  assert.deepEqual(missing, [],
+    `${missing.length} core door(s) in the table are absent from the published wasm: ${missing.join(', ')}`);
+  const hostInCore = API.hostImports.filter((e) => exported.has(e.export)).map((e) => e.export);
+  assert.deepEqual(hostInCore, [],
+    `host helpers must not be core exports: ${hostInCore.join(', ')}`);
+  /* The handshake is DERIVED from the table: high half is the wire version,
+   * low half the door count (core imports + host helpers). A door added in one
+   * place and not the other is a red, not a mismatch a consumer discovers. */
+  const wireVersion = 8;
+  assert.equal(API.abi, (wireVersion << 16) | (API.imports.length + API.hostImports.length),
+    'the ABI handshake does not match the door table it describes');
+  assert.equal(generatedAbi(), API.abi,
+    'the generated AS handshake does not match the door table');
+  /* The guest's real import set is the other half: a door in the table that
+   * the shipped module never calls is fine (older guests), but a door the
+   * guest DOES call must be in the table and, for core doors, in the wasm. */
+  const guest = await shippedImports();
+  const unmapped = [...guest].filter((name) =>
+    !API.imports.some((e) => `leafos.${e.export}` === name) &&
+    !API.hostImports.some((e) => `leafos.${e.export}` === name) &&
+    !name.startsWith('albatross.'));
+  assert.deepEqual(unmapped, [], `the guest imports doors absent from the table: ${unmapped.join(', ')}`);
+  assert.deepEqual([...guest].sort(), [...EXPECTED_SHIPPED_IMPORTS],
+    'the shipped guest import set drifted from the one the host binds');
+  console.log(`ABI_SURFACE published=${exported.size} core_doors=${API.imports.length} ` +
+              `host_helpers=${API.hostImports.length} guest_imports=${guest.size}`);
 });
 
-test('Albatross ms→s door: header, definition and CMake agree without a door-table bump', () => {
-	const header = readFileSync(headerPath, 'utf8');
-	const cmake = readFileSync(cmakePath, 'utf8');
-	const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
-	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
-	const door = 'lk_wasm_alb_ms_to_s';
-
-	assert.ok(headerExports(header).includes(door), `${door} is not an LK_WASM_EXPORT in ${headerPath}`);
-	assert.match(header, /LK_WASM_EXPORT int32_t lk_wasm_alb_ms_to_s\(int32_t ms\);/,
-		`${door} has no int32_t declaration`);
-	assert.match(bridge,
-		/LK_WASM_EXPORT int32_t lk_wasm_alb_ms_to_s\(int32_t ms\) \{\s*return lk_alb_ms_to_s\(ms\);\s*\}/,
-		`${door} is not a direct forward to src/playback.c`);
-	assert.ok(linkedExports(cmake).has(door), `${door} is absent from LEAFOS_WASM_EXPORTS`);
-	assert.equal(moduleExports(committedWasm).includes(door), true,
-		'the released artefact must carry the host-only ms-to-s door this tree declares');
-
-	for (const [kind, list] of [['imports', api.imports], ['hostImports', api.hostImports],
-		['refusedDoors', api.refusedDoors]]) {
-		assert.equal(list.includes(door), false,
-			`${door} must not become a ${kind}: it is a host-callable core export`);
-	}
-	assert.equal(api.abi, 524373, 'the two setting doors moved the handshake to 0x80055');
-	assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'), /export const ABI: i32 = 524373;/);
-	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-		/#define LK_WASM_ABI 524373/);
+test('Albatross ms→s door: a host-callable additive core export, never a guest door', () => {
+  const door = 'lk_wasm_alb_ms_to_s';
+  assert.equal(moduleExports().has(door), true,
+    'the published core must carry the host-only ms-to-s door');
+  for (const [kind, list] of [['imports', API.imports], ['hostImports', API.hostImports],
+    ['refusedDoors', API.refusedDoors]]) {
+    assert.equal(list.includes(door) || list.some((e) => e.export === door), false,
+      `${door} must not become a ${kind}: it is a host-callable core export`);
+  }
+  assert.equal([...EXPECTED_SHIPPED_IMPORTS].some((n) => n.endsWith(`.${door}`)), false,
+    'the additive core export is not a guest import');
+  assert.equal(generatedAbi(), API.abi, 'the handshake moved without the door table');
 });
 
-test('lane-read host helper: declared once, defined once, never a core export', () => {
-	const uncomment = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
-	const header = uncomment(readFileSync(headerPath, 'utf8'));
-	const bridge = uncomment(readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8'));
-	const cmake = readFileSync(cmakePath, 'utf8');
-	const api = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
+test('lane-read host helper: declared once, bound in the host, never a core export', async () => {
+  const door = API.hostImports.find((e) => e.export === 'lk_wasm_state_read_lane');
+  assert.ok(door, 'the door table has no lane helper');
+  assert.equal(door.as, 'stateReadLane');
+  assert.equal(API.imports.some((e) => e.export === 'lk_wasm_state_read_lane'), false,
+    'the helper is not a core import');
+  assert.equal(moduleExports().has('lk_wasm_state_read_lane'), false,
+    'a host helper must not become a core wasm export');
+  const facade = readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8');
+  assert.match(facade,
+    /declare function raw_stateReadLane\(ptr: i32, cap: i32, laneMask: i32\): i32;/,
+    'the generated façade does not emit the three-argument import');
+  assert.equal((await shippedImports()).has('leafos.lk_wasm_state_read_lane'), true,
+    'the shipped guest must actually import the lane helper the host binds');
+  assert.equal(generatedAbi(), API.abi, 'the handshake moved without the door table');
+});
 
-	assert.match(header, /int32_t lk_wasm_state_read_lane\(uint32_t ptr, int32_t cap, int32_t lane_mask\);/,
-		'leafos_wasm.h has no lane helper declaration');
-	assert.match(bridge, /int32_t lk_wasm_state_read_lane\(uint32_t ptr, int32_t cap, int32_t lane_mask\) \{/,
-		'wasm_bridge.c does not define the lane helper');
-	assert.doesNotMatch(header, /LK_WASM_EXPORT\s+int32_t lk_wasm_state_read_lane/,
-		'a host helper must not become a core wasm export');
-	assert.equal(cmake.includes('lk_wasm_state_read_lane'), false,
-		'the lane helper must stay out of LEAFOS_WASM_EXPORTS');
+test('authored-world host helper: verbatim publish, named refusals, no core export', async () => {
+  const door = API.hostImports.find((e) => e.export === 'lk_wasm_world_authored');
+  assert.ok(door, 'the door table has no authored-world publish helper');
+  assert.equal(door.as, 'worldAuthored', 'the AS façade name is wrong');
+  assert.equal(API.imports.some((e) => e.export === 'lk_wasm_world_authored'), false,
+    'the authored-world door is guest→host, not a core import');
+  assert.deepEqual(door.externParams.map(([name, type]) => [name, type]),
+    [['ptr', 'i32'], ['len', 'i32'], ['present', 'i32']],
+    'the door carries exactly the guest bytes, their length and the named presence flag');
+  assert.deepEqual(door.publicParams, door.externParams,
+    'the public wrapper forwards ptr, len and present unchanged');
+  assert.equal(door.call, 'ptr, len, present', 'the wrapper must not re-encode anything');
+  const facade = readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8');
+  assert.match(facade,
+    /declare function raw_worldAuthored\(ptr: i32, len: i32, present: i32\): i32;/,
+    'the generated façade emits the three-argument publish door');
+  assert.equal((await shippedImports()).has('leafos.lk_wasm_world_authored'), true,
+    'the shipped guest must actually import the publish door the host binds');
+  assert.equal(moduleExports().has('lk_wasm_world_authored'), false,
+    'the authored-world door is host-provided, not a core export');
+  assert.equal(generatedAbi(), API.abi, 'the handshake moved without the door table');
+  assert.equal(API.hostImports.length, 7, 'the host half grew by exactly one door');
 
-	const door = api.hostImports.find((e) => e.export === 'lk_wasm_state_read_lane');
-	assert.ok(door, 'the door table has no lane helper');
-	assert.equal(door.as, 'stateReadLane');
-	assert.equal(api.imports.some((e) => e.export === 'lk_wasm_state_read_lane'), false,
-		'the helper is not a core import');
-	assert.match(readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8'),
-		/declare function raw_stateReadLane\(ptr: i32, cap: i32, laneMask: i32\): i32;/,
-		'the generated facade does not emit the three-argument import');
-	assert.equal(api.abi, 524373, 'the two generic setting doors moved the door count to 85');
-	assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'),
-		/export const ABI: i32 = 524373;/);
-	assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-		/#define LK_WASM_ABI 524373/);
+  /* The cap and the refusals are the HOST's contract now: the cap must cover
+   * the pin's whole record + CRC, and a bad publish must be refused by name
+   * without replacing the last honest bytes. */
+  const AUTHORED_HOST = [
+    'media_status', 'media_release_id', 'media_track_no', 'queue_index',
+    'queue_count', 'queue_repeat', 'queue_context', 'media_refusal'
+  ];
+  const record = RECORDS.state_core.reduce((n, f) => n + 2 + f.width, 0) +
+    RECORDS.state_host.filter((f) => AUTHORED_HOST.includes(f.name))
+      .reduce((n, f) => n + 2 + f.width, 0) + 4;
+  assert.ok(AUTHORED_BYTES >= record,
+    `the host cap ${AUTHORED_BYTES} B no longer covers the pinned record ${record} B`);
+  assert.deepEqual([...new Set(Object.values(AUTHORED_REFUSALS))].sort((a, b) => a - b),
+    [-4, -1, -2, -3].sort((a, b) => a - b), 'the named refusals must stay distinct');
+
+  const module = new WebAssembly.Module(readFileSync(
+    compileSketch(join(root, 'src', 'entry.ts'), 'abi-authored')));
+  const core = await createCore();
+  const withLanes = withStateLanes(core, { coreFields: { screen: 3, nav_seq: 1 } });
+  const sketch = await instantiateSketch(module, withLanes);
+  assert.ok(sketch.exports.present(0) > 0, 'the guest published one authored record');
+  const publish = sketch.host.lk_wasm_world_authored;
+  const before = publish.published;
+  assert.ok(before && before.bytes.length === record, 'the publish carried the pinned record');
+  assert.equal(publish(0, 0, 2), AUTHORED_REFUSALS.present, 'a bad present flag is refused by name');
+  assert.equal(publish(0, AUTHORED_BYTES + 1, 1), AUTHORED_REFUSALS.len,
+    'an oversized length is refused by name');
+  assert.equal(publish(0x7fffffff, 1, 1), AUTHORED_REFUSALS.ptr,
+    'an out-of-range pointer is refused by name');
+  assert.equal(publish.published, before, 'a refusal must not replace the last published bytes');
 });

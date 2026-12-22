@@ -11,6 +11,13 @@
  * module only names the verbs it already exports.
  */
 import * as sk from "./generated/sketch.generated";
+import {
+  TRANSPORT, SEEK_STEP, CROSSFADE_STEP, CROSSFADE_FADE_MS_PER_UNIT
+} from "./sound/transport";
+import { QUEUE } from "./sound/queue";
+import { syncSoundFacts } from "./world_author";
+
+export { SEEK_STEP, CROSSFADE_STEP, CROSSFADE_FADE_MS_PER_UNIT };
 
 /* The core's queue repeat modes (leafos_core.h LK_QUEUE_REPEAT_*), restated
  * because a page names the mode it wants, not a number it guessed. */
@@ -19,20 +26,28 @@ export const REPEAT_ALL: i32 = 1;
 export const REPEAT_ONE: i32 = 2;
 
 export class Device {
-  /* PLAY / PAUSE, wherever the sketch is. The addressless tap this used to
-   * send is the core's legacy wire, and its toggle branch needs a screen whose
-   * transport is a DRAWN control (LK_CAP_TRANSPORT, PLAYING alone): on HOME it
-   * popped, on BROWSE it entered the first release, and on a list screen it
-   * REFUSED with NO_RING. `togglePlay()` is the transport's own flip with no
-   * screen in the way, and it answers the state it left. */
-  togglePlay(): void { sk.togglePlay(); }
+  /* PLAY / PAUSE: the host door is the intent; its answer (0/1, or a negative
+   * refusal) feeds the leafOS transport machine as a host fact. */
+  togglePlay(): void {
+    const answer: i32 = sk.togglePlay();
+    TRANSPORT.reportHostPlaying(answer);
+    syncSoundFacts();
+  }
 
-  /* NEXT / PREV: the queue cursor first, the release when the cursor cannot
-   * move (the catalogue is the fallback transport). -1 means it did not move
-   * — repeat OFF at an edge, or no queue — and the core has armed its refusal,
-   * so the page shows END OF QUEUE rather than pretending the track changed. */
-  nextTrack(): void { sk.queueNext(); }
-  prevTrack(): void { sk.queuePrev(); }
+  /* NEXT / PREV: advance the leafOS queue when it holds entries, then emit the
+   * host intent. -1 means the host did not move — repeat OFF at an edge, or no
+   * queue — and the page shows END OF QUEUE rather than pretending the track
+   * changed. */
+  nextTrack(): void {
+    if (QUEUE.count > 0) QUEUE.next();
+    sk.queueNext();
+    syncSoundFacts();
+  }
+  prevTrack(): void {
+    if (QUEUE.count > 0) QUEUE.prev();
+    sk.queuePrev();
+    syncSoundFacts();
+  }
 
   /* LIKED is the USER IMAGE bitset, keyed by RECORD index. `recordCurrent()`
    * is the entry the catalogue owner NAMED for the transport's current entry,
@@ -52,7 +67,11 @@ export class Device {
    * mode is IGNORED by the core, so a page reads queueRepeat() back rather
    * than assuming), the USER's scrub taken exactly once (-1 = nothing
    * pending), and the queue's own entry. */
-  setRepeat(mode: i32): void { sk.queueSetRepeat(mode); }
+  setRepeat(mode: i32): void {
+    QUEUE.setRepeat(<u8>(mode & 0xff));
+    sk.queueSetRepeat(mode);
+    syncSoundFacts();
+  }
   takeScrub(): i32 { return sk.seekTake(); }
 
   /* The remaining write axes the core exports. `reportMedia` is the ELEMENT's

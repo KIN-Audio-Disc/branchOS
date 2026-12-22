@@ -85,7 +85,7 @@
 // are declared there and nowhere else.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { root } from './harness.mjs';
 
@@ -131,15 +131,20 @@ function walk(dir, out = []) {
 	return dir === DOCS_DIR ? out.sort() : out;
 }
 
-// Every directory named `include` inside the pinned submodule: `kestrel/include`,
-// `weaver/include`, the flat `gyrfalcon/include`, and so on. The submodule is
-// pinned per engine, so the layout is `third_party/kin-engines/<engine>/include`
-// and there is no top-level `include`.
+// Every directory named `include` inside the pinned engines: `weaver/include`,
+// the flat `gyrfalcon/include`, and so on. The engines now live in five family
+// submodules; `third_party/kin-engines/<engine>` is a tracked symlink into one
+// of them, so follow the link (Dirent.isDirectory() is false for a symlink) to
+// keep the declaration set complete.
 function submoduleIncludeDirs(dir = SUBMODULE, out = []) {
 	for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
 		if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'build') continue;
 		const path = posix(dir, entry.name);
+		let isDir = entry.isDirectory();
+		if (entry.isSymbolicLink()) {
+			try { isDir = statSync(join(root, path)).isDirectory(); } catch { isDir = false; }
+		}
+		if (!isDir) continue;
 		if (entry.name === 'include') out.push(path);
 		else submoduleIncludeDirs(path, out);
 	}

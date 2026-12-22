@@ -4,25 +4,22 @@
 # No step has a skip path. A step that cannot run is a failure, not a
 # warning: a gate that can skip is not a gate.
 #
-# ── THE NATIVE BRIDGE ROW, AND WHY IT SITS RIGHT AFTER THE BUILD ───────────
-# src/wasm_bridge.c is in the native core archive now (one TU for the module and
-# a caller-core build), and what it must NOT put there is as important as what
-# it must: the module's own 307,712 B arena and the init entry that binds it,
-# plus the u32 OFFSET doors that would truncate a 64-bit pointer. A __wasm__
-# branch is a claim about the source; this row is the claim about the OBJECT,
-# read with nm, and it also sums the door TU's own .bss against a ceiling that
-# was MEASURED when E1 landed (22,702 B) rather than estimated. It sits here
-# because the build above is what produced the archive, and nothing later in the
-# gate rebuilds it.
-#
+# ── WHY THERE IS NO NATIVE BRIDGE ROW ANY MORE ───────────────────────────
+# src/wasm_bridge.c was deleted with the C core. The row that read the
+# native archive with nm (attach in, arena/init/offset-doors out, door TU
+# .bss under its ceiling) had a C subject; that subject no longer exists.
+# It is REMOVED, not skipped: there is no conditional, no allowlist and no
+# substitute assertion. lk_wasm_attach/lk_wasm_detach were never published
+# exports and the node proofs now bind the published artefact directly.
+
 # ── THE DESIGN MODE LINE, AND WHY THE GATE RUNS NODE ───────────────────────
 # While the composition is being redesigned the DESIGN goldens (the pins that
 # hold the shipped PIXELS) churn, and re-baselining them belongs in the commit
 # that changes the design. LEAFOS_DESIGN_GOLDENS is the opt-in switch that
-# excuses them — this repository's tests/leafos.test.mjs for the node pins,
-# tests/scenes_expect.c for the C ones (the one table of committed expectations:
-# its SCE_DESIGN rows are what the switch may excuse, never a SCE_CORRECT one)
-# — and this gate ends with ONE line saying how many were excused:
+# excuses them — tests/expect_table.mjs for the node pins. The C table
+# tests/scenes_expect.c no longer runs: its C subjects were deleted in the
+# cutover, and its SCE_DESIGN rows cannot excuse a row this gate does not
+# register. This gate ends with ONE line saying how many were excused:
 #
 #   DESIGN MODE: 16 design golden(s) SKIPPED [mode=design, source=LEAFOS_DESIGN_GOLDENS=1] — green does not mean verified
 #
@@ -56,7 +53,7 @@
 # ── THE PIN-SURFACE ROW, AND WHY IT IS FIRST ──────────────────────────────
 # tests/leafos-op-surface.test.mjs asserts that the op surface the PIN claims —
 # gyrfalcon's version string, the op-table (wire) version, the op count and the
-# pinned sha — is what third_party/kin-engines actually declares. The claim is
+# pinned sha — is what third_party/kin-graphics actually declares. The claim is
 # recorded once, with the file:line it came from, in
 # docs/kin-engines-op-surface.json; the row re-derives all four from the submodule
 # and fails, by name, on any disagreement. Moving the pin without re-stating the
@@ -72,11 +69,11 @@
 # under LEAFOS_HOST_TOOLS, and a pin nobody recorded is wrong on the arm and
 # wasm32 presets too.
 #
-# It reads the SUBMODULE and nothing else. AGENTS.md §3: the pin is a commit,
-# not a branch tip, so a kin-engines clone next door whose HEAD has advanced is a
-# legitimate state and this row must stay green there — a check that fired on it
-# would be wrong. (Injected: HEAD advanced to a temp commit declaring gyrfalcon
-# 9.9.9, this row green; see the change that added it.)
+# It reads the KIN-GRAPHICS SUBMODULE and nothing else. AGENTS.md §3: the pin is
+# a commit, not a branch tip, so an engine checkout next door whose HEAD has
+# advanced is a legitimate state and this row must stay green there — a check
+# that fired on it would be wrong. The tracked symlinks under
+# third_party/kin-engines preserve old paths but are not the pin authority.
 #
 # It needs node, which this gate did not need before. That is a requirement, not
 # an option: node is already required by `npm test` (AGENTS.md §7) and every lane
@@ -137,11 +134,14 @@
 # "ctest 0 test(s)" in green (reproduced on this tree). This is a HOST gate:
 # it refuses a cached or CMAKE_TOOLCHAIN_FILE cross/system configure, forces
 # -DLEAFOS_BUILD_TESTS=ON and -DLEAFOS_CORE_WASM=OFF at configure, and requires
-# a parseable JUnit with EXACTLY 119 testcase rows before EITHER PASS line.
-# 119 is the registered count on this tree, not a floor: a floor lets up to 19
-# rows disappear and still pass, so a configure that forgot a subdirectory can
-# go green. A drop is a FAILURE; a rise needs this number updated in the same
-# change that registers the row. It counts registered rows, not passing ones:
+# a parseable JUnit with EXACTLY 40 testcase rows before EITHER PASS line.
+# 40 is the registered count on this tree, not a floor: a floor lets rows
+# disappear and still pass, so a configure that forgot a subdirectory can go
+# green. A drop is a FAILURE; a rise needs this number updated in the same
+# change that registers the row. It used to be 119: the 79 leafOS C suites
+# were removed in the cutover because every C TU they exercised is deleted;
+# the node-driven history-fixture row and the 39 rows the pinned family repos
+# register for themselves remain. It counts registered rows, not passing ones:
 # KNOWN_RED still runs
 # and names its declared failures, and design mode still reports its skips.
 #
@@ -206,7 +206,7 @@ step() {
   printf '\n== gate: %s\n' "$1" >&2
 }
 
-step "kin-engines pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
+step "kin-graphics pin surface (what the pin claims vs docs/kin-engines-op-surface.json)"
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
 step 'generated navigation + strict sketch bindings + op-surface record + pins'
@@ -215,7 +215,7 @@ node "$root/tools/gen-nav-registry.mjs" --check
 # check cannot see that half of a drift, and both pass on this tree today.
 node "$root/tools/gen-sketch-bindings.mjs" --check --strict
 # The record of what the PIN claims (docs/kin-engines-op-surface.json) is
-# re-derived from the checked-out submodule. Without this row a pin move that
+# re-derived from the checked-out kin-graphics submodule. Without this row a pin move that
 # forgot to re-state the record would pass silently.
 node "$root/scripts/gen-op-surface.mjs" --check
 # The BAM words and the xform word layout are generated from the pinned
@@ -244,112 +244,14 @@ cmake -S "$root" -B "$build" -DLEAFOS_BUILD_TESTS=ON -DLEAFOS_CORE_WASM=OFF
 step 'build (--clean-first: no object survives into the test run)'
 cmake --build "$build" --clean-first -j
 
-# ── THE NATIVE BRIDGE ROW (E1 attach, item 4) ──────────────────────────────
-# src/wasm_bridge.c is compiled into libleafos_core.a for the NATIVE build, and
-# the whole point of that is what is NOT in the archive: g_arena (307,712 B of
-# .bss the module carves for itself) and lk_wasm_init (the entry that binds it).
-# Both live behind __wasm__ inside the TU, and a preprocessor branch is not
-# evidence until something reads the object — so this row reads the archive
-# with nm: attach/detach/bind present, the arena, the init door and the u32
-# OFFSET doors that would truncate a 64-bit pointer ABSENT.
-#
-# The .bss budget is the door TU's own, and it is measured, not assumed. The
-# plan for this stage estimated ~22.7 KiB (23,245 B) from the static
-# declarations; the first measured build read 22,702 B for __DATA,__bss, so the
-# MEASUREMENT is the number below and the ceiling keeps 338 B of room. It is a
-# ceiling and not a pin: a change that needs more states a new number and why.
-#
-# nm -S cannot answer this on every host: on Mach-O it prints a size of 0 for
-# every symbol (`warning: sizes with --print-size for Mach-O files are always
-# zero`, measured), while GNU nm -S prints real sizes. So the sum comes from
-# nm -S when it reports sizes and from `size`'s own section table otherwise, and
-# the row says which tool it used. Either reader is reading the same object.
-step 'native bridge (nm: attach in, arena/init/offset-doors out; door TU .bss under its ceiling)'
-bridge_archive="$build/libleafos_core.a"
-bridge_obj="$build/CMakeFiles/leafos_core.dir/src/wasm_bridge.c.o"
-bridge_bss_ceiling=23040
-if [ ! -f "$bridge_archive" ] || [ ! -f "$bridge_obj" ]; then
-  printf '\ngate: FAILED — the native core archive or the bridge object is missing\n' >&2
-  printf '  (%s, %s): the row cannot read what was not built\n' "$bridge_archive" "$bridge_obj" >&2
-  exit 1
-fi
-bridge_syms=$(nm "$bridge_archive" 2>/dev/null) || {
-  printf '\ngate: FAILED — nm could not read %s\n' "$bridge_archive" >&2
-  exit 1
-}
-for want in lk_wasm_attach lk_wasm_detach lk_wasm_bind lk_wasm_bind_reason \
-            lk_wasm_data lk_wasm_data_write; do
-  if ! printf '%s\n' "$bridge_syms" | grep -Eq "[[:space:]]_?${want}$"; then
-    printf '\ngate: FAILED — %s is not in the native archive: a caller-core build\n' "$want" >&2
-    printf 'cannot bind a core without it (src/wasm_bridge.c, CMakeLists.txt)\n' >&2
-    exit 1
-  fi
-done
-for unwanted in g_arena lk_wasm_init lk_wasm_frame lk_wasm_work lk_wasm_sketch \
-                lk_wasm_blob lk_wasm_user_blob lk_wasm_list_text lk_wasm_runs_ptr \
-                lk_wasm_state_ptr lk_wasm_reason_text lk_wasm_heap_base; do
-  if printf '%s\n' "$bridge_syms" | grep -Eq "[[:space:]]_?${unwanted}$"; then
-    printf '\ngate: FAILED — %s IS in the native archive.\n' "$unwanted" >&2
-    printf '  g_arena and lk_wasm_init are behind __wasm__ (no 307,712 B arena in a\n' >&2
-    printf '  caller-core build), and the u32 offset doors are the module%s only: on a\n' "'s" >&2
-    printf '  64-bit host a pointer truncated to uint32_t is a DIFFERENT address, and\n' >&2
-    printf '  lk_wasm_data/lk_wasm_data_write answer those regions by address instead.\n' >&2
-    exit 1
-  fi
-done
-# The .bss sum: nm -S first (GNU prints sizes), then the section table (`size`),
-# which is what a Mach-O host needs. A sum that cannot be read is a FAILED row.
-bridge_bss=0
-bridge_bss_tool='nm -S'
-while read -r bss_size bss_type bss_name; do
-  case ${bss_type:-} in
-    b | B) ;;
-    *) continue ;;
-  esac
-  case ${bss_size:-} in
-    '' | *[!0-9a-fA-F]*) continue ;;
-  esac
-  bridge_bss=$((bridge_bss + 0x$bss_size))
-done <<EOF
-$(nm -S --defined-only "$bridge_obj" 2>/dev/null | awk '$2 != "" { print $2, $3 }')
-EOF
-if [ "$bridge_bss" -eq 0 ]; then
-  bridge_bss=$(size -m "$bridge_obj" 2>/dev/null |
-    sed -n 's/.*Section (__DATA, __bss): \([0-9][0-9]*\).*/\1/p')
-  bridge_bss_tool='size -m (nm -S prints 0-byte sizes for Mach-O)'
-fi
-if [ -z "${bridge_bss:-}" ]; then
-  bridge_bss=$(size -A -d "$bridge_obj" 2>/dev/null | awk '$1 == ".bss" { print $2 }')
-  bridge_bss_tool='size -A (nm -S prints 0-byte sizes for Mach-O)'
-fi
-case ${bridge_bss:-} in
-  '' | *[!0-9]*)
-    printf '\ngate: FAILED — the door TU%s .bss size could not be read from nm or size,\n' "'s" >&2
-    printf 'so this row has no measurement to report (a reading that cannot be taken\n' >&2
-    printf 'is not a reading that passed).\n' >&2
-    exit 1
-    ;;
-esac
-if [ "$bridge_bss" -gt "$bridge_bss_ceiling" ]; then
-  printf '\ngate: FAILED — the door TU%s .bss is %s B, over its %s B ceiling.\n' \
-    "'s" "$bridge_bss" "$bridge_bss_ceiling" >&2
-  printf '  The static declarations in src/wasm_bridge.c are the budget: E1 MEASURED\n' >&2
-  printf '  22,702 B when this row landed. A change that needs more states the new\n' >&2
-  printf '  number and why, here.\n' >&2
-  exit 1
-fi
-printf 'gate: native bridge: lk_wasm_attach/detach/bind present; g_arena and lk_wasm_init\n' >&2
-printf '  absent; door TU .bss %s B of %s B (%s)\n' "$bridge_bss" "$bridge_bss_ceiling" "$bridge_bss_tool" >&2
-printf '  (E1 MEASURED 22,702 B — the plan%s ~22.7 KiB ESTIMATE was 543 B high; the measurement wins)\n' "'s" >&2
-
 step 'ctest'
 
 # The declared known-red set: EMPTY. Keep it in step with the workspace queue's
 # session.knownRed for leafos/ctest (count 0). The goldens that used to be
 # listed here (golden-frames-core, radial-shadow-off-golden,
-# pack-no-mount-golden, pack-refusals, pack-remount) were re-baselined for the
-# bare aperture edge in the same change that emptied this list. Do not add a
-# name here to make a run go green.
+# pack-no-mount-golden, pack-refusals, pack-remount) were either re-baselined
+# for the bare aperture edge or removed with their C subjects in the cutover.
+# Do not add a name here to make a run go green.
 KNOWN_RED=''
 
 # ctest's own machine-readable failure list, deleted first so that a stale file
@@ -360,15 +262,21 @@ failed_log="$build/Testing/Temporary/LastTestsFailed.log"
 junit="$build/design-goldens-junit.xml"
 rm -f "$failed_log" "$junit"
 
+# The rows are independent; ctest owns the schedule. Four workers let the
+# 60 s `history-fixture` tick loop overlap the other 39 rows instead of
+# serialising behind them. This changes ONLY wall-clock: every row still runs,
+# the JUnit report still has to contain exactly 40 testcase elements, and a
+# failure is still named by ctest. Measured on this tree 2026-12-18: serial
+# ~91 s, -j 4 ~63 s for the ctest step.
 set +e
-ctest --test-dir "$build" --output-on-failure --output-junit "$junit"
+ctest --test-dir "$build" --output-on-failure --output-junit "$junit" -j 4
 ctest_rc=$?
 set -e
 
 # Parseable JUnit and an EXACT count of REGISTERED rows, before any PASS.
 # Python is already a gate dependency; ElementTree rejects a truncated or
 # hand-edited report that grep would happily count.
-ctest_expected_rows=119
+ctest_expected_rows=40
 step 'ctest JUnit proof (parseable XML, exact registered-row count)'
 ctest_summary=$(python3 - "$junit" "$ctest_expected_rows" <<'PY'
 import sys

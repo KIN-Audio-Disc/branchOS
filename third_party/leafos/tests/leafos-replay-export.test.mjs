@@ -1,8 +1,8 @@
 /* leafos-replay-export.test.mjs — the core's AS-ops INPUT door.
  *
  * The browser cutover uses replay inside leafos-core.wasm, so there is no
- * second rasteriser and no second WebAssembly owner. This suite builds the
- * core from source, compiles the shipped IMPORTING AS entry, asserts its exact
+ * second rasteriser and no second WebAssembly owner. This suite pins the core,
+ * compiles the shipped IMPORTING AS entry, asserts its exact
  * import set, binds it to THAT SAME CORE through tools/sketch-host.mjs, and
  * feeds the World-driven framed ops stream straight into lk_wasm_replay_ops.
  * It proves the frame, work buffer and cost readbacks answer exactly as they
@@ -10,9 +10,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   compileSketch, createCore, instantiateSketch, assertShippedImportSet,
@@ -21,18 +19,13 @@ import {
 import { WIRE_VERSION, OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 import { crc16, root } from './harness.mjs';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-replay-export-"));
-
-/* ONE build and ONE shipped-entry compile for this file. The build row keeps
- * the build CLI's exact argv and assertions; the path it produces is the
- * single source for both createCore calls. Each test still gets a FRESH core
- * and guest instance from those bytes. */
+/* The replay proof runs against the PUBLISHED artefact, not a scratch build
+ * of product C sources. The pin owns the decoder: a door missing from the
+ * shipped bytes is a red here, and each test still gets a FRESH instance. */
 let builtCorePath;
 function buildCoreFromCli() {
-  const built = run(process.execPath, ["scripts/build-leafos-wasm.mjs", "--out", tmp]);
-  assert.equal(built.status, 0, `the core wasm build failed:\n${built.stdout}\n${built.stderr}`);
-  const corePath = path.join(tmp, "leafos-core.wasm");
-  assert.ok(fs.existsSync(corePath), "the core build emitted leafos-core.wasm");
+  const corePath = path.join(root, "dist", "leafos-core.wasm");
+  assert.ok(fs.existsSync(corePath), "the pinned core artefact is missing");
   const coreModule = new WebAssembly.Module(fs.readFileSync(corePath));
   const exports = WebAssembly.Module.exports(coreModule).map((e) => e.name);
   assert.ok(exports.includes("lk_wasm_replay_ops"), "the core exports the replay door");
@@ -86,12 +79,6 @@ function resCrc32(bytes) {
       crc = (crc >>> 1) ^ (0xedb88320 & (0 - (crc & 1)));
   }
   return (crc ^ 0xffffffff) >>> 0;
-}
-
-function run(command, args) {
-  const r = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  if (r.error) throw r.error;
-  return r;
 }
 
 function hash(x) {
@@ -167,8 +154,7 @@ test("lk_wasm_replay_ops paints from live AS ops through the one rasteriser", as
 });
 
 test("v7 text frame replays from the one style record; retired text_run is refused", async () => {
-  /* Build the core from source: the committed artefact still names the
-   * released v0.33.1 bytes, while replay's v7 decoder is a source fact. */
+  /* The published artefact carries the v7 replay decoder; no source build. */
   const core = await createCore(corePath());
   const x = core.exports;
   assert.equal(x.lk_wasm_color_scene(0), 0, "a colour scene established the baseline");

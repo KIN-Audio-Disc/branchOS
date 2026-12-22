@@ -2,15 +2,16 @@
 // dist/leafos-creative.wasm, with the repository's one asc definition.
 //
 // ── TWO ARTEFACTS SHIP FROM THIS REPOSITORY, AND THIS FILE BUILDS THE SECOND ─
-// `scripts/build-leafos-wasm.mjs` builds the CORE, the freestanding module
-// consumers pin and drop into a WAMR host that supplies nothing. This builds the
-// GUEST: the AssemblyScript creative template (src/entry.ts) a device
-// instantiates ALONGSIDE that core and drives through the adopted doors. They
-// are different artefact classes with different rules, and the only thing they
-// share is the release that carries them (scripts/release.mjs) and the
-// derivation that describes them (scripts/publish-pin.mjs). The core must stay
-// import-free; the guest must import EXACTLY the door table (tools/sketch-api.json)
-// and nothing else.
+// The CORE is not built here: it is the pinned published artefact
+// dist/leafos-core.wasm, built by the AS World (the retired C rebuild lane was
+// scripts/build-leafos-wasm.mjs). Consumers drop it into a WAMR host that
+// supplies nothing. This builds the GUEST: the AssemblyScript creative template
+// (src/entry.ts) a device instantiates ALONGSIDE that core and drives through
+// the adopted doors. They are different artefact classes with different rules,
+// and the only thing they share is the release that carries them
+// (scripts/release.mjs) and the derivation that describes them
+// (scripts/publish-pin.mjs). The core must stay import-free; the guest must
+// import EXACTLY the door table (tools/sketch-api.json) and nothing else.
 //
 // ── THE ONE COMPILER DEFINITION ───────────────────────────────────────────
 // asc is not invoked here with a hand-typed argv. The compiler path and the base
@@ -44,7 +45,7 @@
 // 32 KiB stack already need it. One page does not instantiate (asc's stack
 // guard traps), three pages is 64 KiB of RAM nobody uses. A change that needs
 // more must state the new number here with its own measurement, exactly like
-// the core's page budget in scripts/build-leafos-wasm.mjs.
+// the core's published page budget, which the AS World owns.
 //
 // ── WHAT IT REFUSES ───────────────────────────────────────────────────────
 // A dirty tree WRITING THE RELEASE ARTEFACT (dist/), because those bytes are
@@ -59,8 +60,8 @@
 // for the two things that legitimately need it — the release's own determinism
 // row (two builds, compared) and tests/leafos-release.test.mjs, which must be
 // runnable before the artefact is committed. It prints that it is scratch: a
-// build nobody pins cannot be mistaken for the release, the same way
-// scripts/build-leafos-wasm.mjs says UNPINNED out loud.
+// build nobody pins cannot be mistaken for the release: this script prints
+// SCRATCH for it, so an unpinned module is never mistaken for release bytes.
 //
 // Usage: node scripts/build-creative-guest.mjs [--out <dir>]
 //        node scripts/build-creative-guest.mjs --help
@@ -218,10 +219,10 @@ try {
 	console.error('  fix: run this from a git checkout of leafos — the release pin names a tag');
 	process.exit(1);
 }
-// An UNPOPULATED submodule is not a change (git reports the gitlink as deleted
-// in a fresh clone and in CI before `git submodule update`), which is the same
-// carve-out scripts/release.mjs makes for the same reason.
-const GITLINK_REL = 'third_party/kin-engines';
+// An UNPOPULATED submodule is not a change (git reports the kin-graphics
+// gitlink as deleted in a fresh clone and in CI before `git submodule update`),
+// which is the same carve-out scripts/release.mjs makes for the same reason.
+const GITLINK_REL = 'third_party/kin-graphics';
 const offending = entries.filter(
 	(entry) => !TOLERATED.has(entry.file) && !(entry.file === GITLINK_REL && entry.code === ' D')
 );

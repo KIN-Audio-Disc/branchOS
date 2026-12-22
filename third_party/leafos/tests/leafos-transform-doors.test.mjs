@@ -5,10 +5,8 @@
 // emitter. Both are proved here against the pin's own op table and metrics.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -20,7 +18,6 @@ import {
 } from '../tools/pins.generated.mjs';
 import { OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 import { root } from './harness.mjs';
-import { buildDir } from './leafos_env.mjs';
 
 const ONE = Q16_ONE;
 const read = (...parts) => readFileSync(join(root, ...parts), 'utf8');
@@ -153,7 +150,7 @@ test('the five p5 doors are façade verbs over the two published transport doors
     'the semantic door must not add a wasm import');
   for (const name of ['lk_wasm_transform', 'lk_wasm_transform_reset'])
     assert.ok(imports.includes(`${API.module}.${name}`), `${name} is the transport`);
-  assert.equal(API.abi & 0xffff, 85, 'the handshake door count is unchanged');
+  assert.equal(API.abi & 0xffff, 86, 'the handshake counts the authored-world door');
   assert.equal(API.abi >>> 16, 8, 'the wire version is unchanged');
   const graphics = read('src', 'graphics.ts');
   for (const name of ['translate', 'rotate', 'scale', 'shear', 'resetMatrix'])
@@ -219,43 +216,52 @@ test('transformed frames hash differently; the shipped golden is byte-identical'
   core.exports.lk_wasm_tick();
   appendStateHost(core, { label: 'KIN', fg: [255, 255, 255, 255] });
   const shipped = frameBytes(guest, guest.exports.present(0));
+  /* Re-baselined with HOME's seventh @gift ring sector: one more arc and one
+   * more label move the frame bytes, but the executor's replay hash below is
+   * unchanged. No pin, wire or artefact moved. */
   assert.equal(sha(shipped),
-    'fcb4a98959ae97c4c5c0472b1ed3da79ced8b4f638ac170bd9488e81dc3e1ac8',
-    'the shipped HOME frame bytes are unchanged');
+    '5db394001594ac18f13fd5fa07be8dd4c6e29e85fb6d44a64bd32c5416a82de6',
+    'the shipped HOME frame bytes match the seven-sector ring');
   assert.equal(replay(core, shipped), 'e64d5c93f6cd3725',
     'the shipped HOME replay hash is unchanged');
   console.log(`TRANSFORM_DOORS hashes=${Object.values(hashes).join(',')} shipped=${sha(shipped).slice(0, 12)}`);
 });
 
-/* The C half is compiled with the SAME flags and libraries ctest uses, from
- * the build tree the gate just produced. It is not registered with ctest, so
- * the registered row count stays 119. */
-function cToolchain() {
-  const flags = read(join('build', 'CMakeFiles', 'leafos-sketch-tests.dir', 'flags.make'));
-  const includes = /^C_INCLUDES = (.*)$/m.exec(flags)?.[1].split(/\s+/) ?? [];
-  const cflags = /^C_FLAGS = (.*)$/m.exec(flags)?.[1].split(/\s+/) ?? [];
-  const link = read(join('build', 'CMakeFiles', 'leafos-sketch-tests.dir', 'link.txt'));
-  const tokens = link.match(/"[^"]+"|\S+/g).map((t) => t.replace(/^"|"$/g, ''));
-  const outAt = tokens.indexOf('-o');
-  assert.ok(outAt > 0, 'the sketch test link line has no output');
-  return { cc: tokens[0], cflags, includes, libs: tokens.slice(outAt + 2) };
-}
-
-test('C doors and textWidth: pinned bytes, real metrics, named refusals', () => {
-  const t = cToolchain();
-  const dir = mkdtempSync(join(tmpdir(), 'leafos-transform-c-'));
-  const obj = join(dir, 'transform.o');
-  const exe = join(dir, 'transform');
-  const source = join(root, 'tests', 'test_transform_doors.c');
-  const compile = spawnSync(t.cc, [...t.cflags, ...t.includes,
-    `-I${join(root, 'tests', 'fixtures')}`, '-c', source, '-o', obj],
-    { cwd: root, encoding: 'utf8' });
-  assert.equal(compile.status, 0, `C gate compile failed:\n${compile.stderr}`);
-  const link = spawnSync(t.cc, [obj, '-o', exe, ...t.libs],
-    { cwd: buildDir, encoding: 'utf8' });
-  assert.equal(link.status, 0, `C gate link failed:\n${link.stderr}`);
-  const run = spawnSync(exe, { encoding: 'utf8' });
-  assert.equal(run.status, 0, `C transform gate failed:\n${run.stdout}\n${run.stderr}`);
-  assert.match(run.stdout, /TRANSFORM_DOORS failures=0/, 'the C gate printed its own verdict');
-  console.log(run.stdout.trim().replace(/\n/g, ' | '));
+/* The old fourth row compiled a retired C harness against
+ * libleafos_core.a and checked the C caller's five matrix doors and a
+ * C-only `textWidth` helper. That helper was never a wasm or AS door, so it
+ * retires with the C producer; `textWidth`'s numeric metric claim is OPEN in
+ * this C-free slice (the AS layout proofs in leafos-text-runs.test.mjs cover
+ * the published measurement path). What survives here is the transport claim,
+ * proved on the PUBLISHED core through the same AS probe: pinned matrix words,
+ * one op per change, and named refusals that emit nothing. */
+test('published transform transport doors: pinned matrix words and named refusals', async () => {
+  assert.equal(opByName('transform').opcode, 0x43, 'the pinned transform opcode');
+  assert.equal(opByName('transform_reset').opcode, 0x44, 'the pinned reset opcode');
+  const core = await createCore(builtCore());
+  for (const mode of ['translate', 'rotate', 'scale', 'shear', 'all', 'bad']) {
+    const wire = await drive(mode, core);
+    const [frame] = segments(wire);
+    const ops = parseFrame(frame);
+    const transforms = ops.filter((op) => op.name === 'transform');
+    assert.equal(ops.filter((op) => op.name === 'transform_reset').length, 1,
+      `${mode}: resetMatrix emitted one 0x44 on the published core`);
+    if (mode === 'bad') {
+      assert.equal(transforms.length, 0,
+        'out-of-domain refusals emit no transform op');
+      continue;
+    }
+    const want = mode === 'translate' ? 1 : mode === 'all' ? 4 : 1;
+    assert.equal(transforms.length, want, `${mode}: one 0x43 per change`);
+    for (const op of transforms) {
+      assert.deepEqual(words(op).slice(MATRIX_WORDS - 3),
+        [...MATRIX_THIRD_ROW], 'the constant row is the pinned one');
+    }
+    if (mode === 'translate') {
+      assert.deepEqual(words(transforms[0]),
+        matrix({ a: ONE, b: 0, c: 0, d: ONE, e: 10 * ONE, f: 20 * ONE }),
+        'translate writes the Q16 translation column');
+    }
+  }
+  console.log('TRANSFORM_C_FREE published transport doors: 5 modes + refusals');
 });

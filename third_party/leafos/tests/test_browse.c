@@ -257,14 +257,16 @@ static int gate_save(void) {
  * table's own centres (lk_nav_sector_angles), and the resolver is the
  * generated view's, not a leafos copy. */
 static int gate_resolve(void) {
-  /* The six ring sectors, on HOME: exact centres and near-boundary angles
-   * on both sides must all name the same sector. */
+  /* The seven ring sectors, on HOME: exact centres and near-centre angles
+   * on both sides must all name the same sector. The tightest gap is 30 degrees
+   * (5461 BAM) between the 300 and 330 degree sectors and across the 0/360 wrap,
+   * so the probe stays inside its 2730 BAM half. */
   {
     int i;
     for (i = 0; i < (int)LK_NAV_SECTOR_COUNT; i++) {
       uint16_t centre = lk_nav_sector_angles[i];
-      uint16_t lo = (uint16_t)((centre + 65536u - 5000u) & 65535u);
-      uint16_t hi = (uint16_t)((centre + 5000u) & 65535u);
+      uint16_t lo = (uint16_t)((centre + 65536u - 2000u) & 65535u);
+      uint16_t hi = (uint16_t)((centre + 2000u) & 65535u);
       lk_nav_resolve_hit_t hc = lk_nav_resolve(
           (uint8_t)LK_NAV_SCREEN_HOME, centre, (uint8_t)LK_NAV_ZONE_RING);
       lk_nav_resolve_hit_t hl = lk_nav_resolve((uint8_t)LK_NAV_SCREEN_HOME, lo,
@@ -294,6 +296,13 @@ static int gate_resolve(void) {
          * no-navigation sentinel, not a page id. */
         if (hc.target != (uint8_t)LK_NAV_LINK_ACTION) {
           printf("CHECK FAILED: settings target is %u, want ACTION\n",
+                 (unsigned)hc.target);
+          lk_test_failures++;
+        }
+      } else if (i == (int)LK_NAV_SECTOR_GIFT) {
+        /* HOME's seventh, page-owned @gift sector is an action, not a page. */
+        if (hc.target != (uint8_t)LK_NAV_LINK_ACTION) {
+          printf("CHECK FAILED: gift target is %u, want ACTION\n",
                  (unsigned)hc.target);
           lk_test_failures++;
         }

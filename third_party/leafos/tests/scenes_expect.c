@@ -14,8 +14,11 @@
  * (gfx_ops, touched_pixels) plus ONE line saying why the frame is what it is.
  * tests/scenes_expect.h states which of those numbers are still asserted.
  *
- * See docs/SCREEN.md for LEAFOS_DESIGN_GOLDENS and tests/leafos.test.mjs for
- * the node half, which parses this file rather than keeping a second copy.
+ * See docs/SCREEN.md for LEAFOS_DESIGN_GOLDENS and tests/expect_table.mjs for
+ * the node half, which parses THIS file rather than keeping a second copy.
+ * CENSUS NOTE (Phase 4): this is the only C harness file a live test still
+ * reads. It is retained on purpose; the other unclaimed C harness files were
+ * deleted with the C core. Do not delete this table or hand-edit its pins.
  */
 #include "scenes_expect.h"
 

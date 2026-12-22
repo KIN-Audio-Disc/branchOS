@@ -1,0 +1,9 @@
+leafOS original code is licensed under the GNU Affero General Public License
+v3.0 (see LICENSE).
+
+Third-party and pinned components keep their own licenses: the code reached
+through the five family submodules under third_party/ (kin-graphics, kin-audio,
+kin-motion, kin-wireless, kin-system) and their compatibility symlinks in
+third_party/kin-engines is commit-pinned, not part of this repository's
+copyright, and any vendored fonts or reference material carry the terms
+recorded next to them. AGPL-3.0 does not replace those terms.

@@ -68,19 +68,9 @@
 			"reason": "Cursor semantics (row-end wrap, unbounded rows, liked-only filter) are arithmetic rules a caller cannot infer from the signatures, and the model is deliberately pixel-free and angle-free — the fact the prose carries even though BROWSE's page now defines the model beside its face."
 		},
 		{
-			"file": "src/cd.h",
-			"ratio": 2.77,
-			"reason": "The leafos/morpho seam: which half of the CD effect lives in the pin and which is leafos's own is the only thing a reader needs, and it is a boundary statement, not narration."
-		},
-		{
 			"file": "include/leafos/leafos_user.h",
 			"ratio": 2.32,
 			"reason": "The user image must not creep into the frozen 46-byte LK01 settings blob; the boundary and the persistence invariants are stated per record, and getting one wrong corrupts a blob that is already in the field."
-		},
-		{
-			"file": "include/leafos/lk_text_metrics.h",
-			"ratio": 2.02,
-			"reason": "Marginal — 0.02 over. The header is the shape a font compiler emits, deliberately separate from leafos_core.h, and says why that separation exists; it is on the list because 2.02 > 2.0, not because it is a problem."
 		}
 	]
 }

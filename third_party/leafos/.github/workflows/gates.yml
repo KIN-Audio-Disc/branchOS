@@ -43,13 +43,13 @@ jobs:
   # stale v0.2.0 pin on the day it went stale, and it stays fast enough to run
   # on every push.
   #
-  # It DOES need the pinned submodule, and saying otherwise was the bug: since
+  # It DOES need the pinned submodules, and saying otherwise was the bug: since
   # the release commit started carrying the HOST pin too, publish-pin derives
-  # that half from `third_party/kin-engines/kdp/ops/ops.json`, and the node row
-  # that exercises it copies that file. Without the submodule the row failed on
+  # that half from `third_party/kin-graphics/kdp/ops/ops.json`, and the node row
+  # that exercises it copies that file. Without the submodules the row failed on
   # a missing path — red for the checkout's reason, on every push since v0.28.3,
-  # while the host job that does check the submodule passed. One shallow private
-  # clone is cheaper than a lane that cannot run its own test.
+  # while the host job that does check them passed. Public family repos need no
+  # token; a shallow clone is cheaper than a lane that cannot run its own test.
   pin:
     name: pin · artefact ↔ manifest
     runs-on: ubuntu-latest
@@ -64,22 +64,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # The pinned submodule, shallow: HOST_SOURCES in tests/leafos-pin.test.mjs
-      # reads third_party/kin-engines/kdp/ops/ops.json, and the submodule is
-      # private, so the default GITHUB_TOKEN cannot fetch it.
-      - name: Check out the pinned private submodule
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git submodule update --init --recursive --depth=1
+      # The pinned family submodules, shallow: HOST_SOURCES in
+      # tests/leafos-pin.test.mjs reads third_party/kin-graphics/kdp/ops/ops.json.
+      # All five family repos are public, so no cross-repo token is needed.
+      - name: Check out the pinned family submodules
+        run: git submodule update --init --recursive --depth=1
       # THIS LANE DELIBERATELY DOES NOT USE .github/actions/toolchain, and the
       # reason is the job's whole point: no C toolchain, no emsdk, five minutes.
-      # The action's decoder install would pay for apt plus emsdk to run two
-      # node tests, and this is a node pin, not a toolchain: keep it a node pin.
+      # It is still a NODE lane: tests/leafos-abi.test.mjs compiles the AS guest
+      # with asc to compare its imports, so npm dependencies must be installed
+      # here even though no C compiler or wasm clang is needed.
       - uses: actions/setup-node@v4
         with:
           node-version: "22.14.0"
+      - name: Install the pinned node dependencies (asc)
+        run: npm ci
       - name: pin integrity + ABI surface
         run: node --test tests/leafos-pin.test.mjs tests/leafos-abi.test.mjs
 
@@ -97,10 +96,9 @@ jobs:
     steps:
       # Two-step on purpose: `token:` on actions/checkout also authenticates the
       # MAIN repo clone, and CROSS_REPO_TOKEN is a fine-grained PAT scoped to
-      # kin-engines alone — so a single-step form 403s on `leafos` itself. The
-      # submodule is source, not a build artefact, and it is private, so it
-      # needs a credential the default GITHUB_TOKEN cannot provide: rewrite the
-      # URL for that one clone instead of widening the token's reach.
+      # `leafos` alone — so a single-step form would limit that token's reach.
+      # The family submodules are public source, not build artefacts: no token
+      # and no URL rewrite are needed to check them out.
       # FULL HISTORY: the host gate's node suite includes the pin row, which
       # dereferences the pin's TAG to a commit (see job 1). A depth-1 clone has
       # no such commit, so the row would fail for the checkout's reason rather
@@ -108,22 +106,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check out the pinned private submodule
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git submodule update --init --recursive --depth=1
+      - name: Check out the pinned family submodules
+        run: git submodule update --init --recursive --depth=1
       # ONE toolchain definition for every lane: .github/actions/toolchain. This
       # job used to carry its own apt list, node pin, `npm ci` and a decoder
       # install that omitted --break-system-packages — four chances to drift from
       # the release lane, and the release lane is the copy that lost asc and
       # Pillow. Node 22.14.0 is the one declared pin in every lane, and emsdk
-      # is turned OFF: this lane has never installed it — its wasm32 clang is the
-      # distro clang/lld the action installs, found by the capability probe below —
-      # and setup-emsdk is a whole-toolchain download. That is a minute or two on
-      # every push to buy a compiler this lane does not use. Uniformity is worth a
-      # lot; it is not worth slowing the lane that runs most often.
+      # is OFF: the retired C core rebuild was the only reason a lane here
+      # wanted a wasm32 compiler. This gate compiles the HOST C target and runs
+      # the node suite against the PINNED artefact; neither needs emsdk. The AS
+      # World is the build authority for wasm bytes, not this lane.
       - uses: ./.github/actions/toolchain
         with:
           node-version: "22.14.0"
@@ -138,26 +131,6 @@ jobs:
             echo "::error::submodule is not at the recorded commit"
             exit 1
           fi
-      - name: Locate a wasm32-capable clang for the replay-export row
-        # The host gate's node suite is not wasm-free:
-        # leafos-replay-export.test.mjs builds a module with
-        # scripts/build-leafos-wasm.mjs, whose default was the macOS-only
-        # /opt/homebrew/bin/wasm32-clang. Give the runner an explicit
-        # compiler; the build script probes wasm32 before using it.
-        # The compiler itself comes from the shared toolchain action (clang plus
-        # lld); this step only chooses one and exports it. Byte provenance is
-        # still not this lane's job — that stays in wasm-artifact and release.
-        run: |
-          if command -v wasm32-clang >/dev/null 2>&1; then
-            CLANG="$(command -v wasm32-clang)"
-          elif command -v clang >/dev/null 2>&1; then
-            CLANG="$(command -v clang)"
-          else
-            echo "::error::no clang found for the replay-export row"
-            exit 1
-          fi
-          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
-          "$CLANG" --version
       - name: the one host gate (clean build, ctest, node suite)
         # Single authority: gate.sh runs the clean configure/build, full ctest,
         # the full node suite (every tests/*.test.mjs row) and the design-skip
@@ -168,7 +141,7 @@ jobs:
   # ── There is no general wasm job in push CI ────────────────────────────
   # The old job rebuilt wasm and the native runner on EVERY push to compare
   # frames whose design was still being decided. It is replaced by:
-  #   · wasm-artifact.yml — path-filtered; byte drift with the pinned compiler,
-  #     ABI export surface with emsdk; catches a stale or broken published wasm;
+  #   · wasm-artifact.yml — path-filtered; digest, byte count, export surface
+  #     and ZERO imports of the PINNED artefact; no rebuild, no emsdk;
   #   · release.yml — native-vs-wasm determinism plus a negative control.
   # The pin/ABI checks that apply to every artefact change stay in job 1 above.

@@ -1,17 +1,22 @@
 name: release
 
-# Publishes a leafos release: builds BOTH artefacts (the freestanding core and the
-# v4 creative guest), stamps ALL THREE pins, commits the SET, tags that one
-# commit, PUBLISHES THE ARTEFACTS AS RELEASE ASSETS with a signed provenance
+# Publishes a leafos release: rebuilds the asc-built creative guest, pins it
+# beside the pinned freestanding core, stamps ALL THREE pins, commits the SET,
+# tags that one commit, PUBLISHES THE ARTEFACTS AS RELEASE ASSETS with a signed provenance
 # attestation, and triggers downstream consumers.
 #
 # ONE RELEASE CONTRACT, TWO ARTEFACTS (owner decision — not a second tag).
-# dist/leafos-core.wasm is the module a WAMR host loads with zero imports;
+# dist/leafos-core.wasm is the pinned module a WAMR host loads with zero imports;
 # dist/leafos-creative.wasm is the AssemblyScript creative guest a device
 # instantiates beside it and drives through the adopted doors. They ship from one
 # tag because they are one API surface: the guest's 23 imports are the core's
 # exports, and a guest published against another release's core is a module that
 # binds to doors nobody promised it.
+#
+# THE C REBUILD LANE IS RETIRED. The product C wasm sources are gone and
+# CMakeLists.txt refuses LEAFOS_CORE_WASM=ON: the AS World is the build authority
+# and dist/leafos-core.wasm is the pinned artefact this job commits and publishes.
+# Only the guest is rebuilt here, by the pinned asc from tools/sketch-host.mjs.
 #
 # WHAT REPLACED THE HAND-ROLLED DISTRIBUTION. The release used to distribute
 # itself by committing a 142 KB wasm plus two hand-derived JSON manifests into
@@ -114,48 +119,27 @@ jobs:
           submodules: recursive
           token: ${{ secrets.CROSS_REPO_TOKEN }}
 
-      # ONE toolchain definition for every lane: .github/actions/toolchain. These
-      # four steps (apt, Node, asc, emsdk) plus the decoder install used to be
-      # inline here, in gates.yml and in wasm-artifact.yml, and they drifted. THIS
-      # copy was the one missing asc and Pillow, so every gate row that compiles
+      # ONE toolchain definition for every lane: .github/actions/toolchain. The
+      # apt/Node/asc steps plus the decoder install used to be inline here, in
+      # gates.yml and in wasm-artifact.yml, and they drifted. THIS copy was the
+      # one missing asc and Pillow, so every gate row that compiles
       # as/entry.ts or imports PIL failed with "asc is missing: run npm ci" and
       # "No module named 'PIL'" — five of the six failed release dispatches, on
-      # commits the push lane had already proven. Both versions are pinned HERE
-      # rather than inherited from the action: this lane builds the bytes that
-      # ship, and the emsdk version is part of what those bytes are. A bump to the
-      # action's defaults must not be able to move this lane silently — it takes a
-      # second, visible edit in the file that produces the artefact.
-      # emsdk 3.1.61 bundles clang 19, which emits NO `producers` custom
-      # section; publish-pin.mjs refuses such an artefact rather than invent a
-      # toolchain string. The shipped pin names clang 24.0.0git, and the local
-      # wasm32-clang 24 rebuilds the core to the pin's exact digest. emsdk
-      # 6.0.13 is the 6.0.x line that carries clang 24 (LLVM 23 -> 24 rebaseline,
-      # 2026-07): pinning it here keeps CI's bytes equal to the provenance the
-      # pin claims instead of letting the action default choose the compiler.
+      # commits the push lane had already proven. Node 22.14.0 is pinned HERE,
+      # not inherited from the action's default.
+      # emsdk is OFF: it existed only to give the retired C rebuild a wasm32
+      # clang (the shipped pin names clang 24.0.0git). Nothing in this lane
+      # compiles C for wasm now — the guest comes from the pinned asc — so an
+      # emsdk install and a clang probe here would be dead setup with a second
+      # chance to drift. The path-filtered artefact lane keeps its own emsdk.
       - uses: ./.github/actions/toolchain
         with:
           node-version: "22.14.0"
-          emsdk-version: "6.0.13"
+          emsdk: "false"
 
-      - name: Locate a wasm32-capable clang
-        run: |
-          if command -v wasm32-clang >/dev/null 2>&1; then
-            CLANG="$(command -v wasm32-clang)"
-          elif [ -n "${EMSDK:-}" ] && [ -x "$EMSDK/upstream/bin/clang" ]; then
-            CLANG="$EMSDK/upstream/bin/clang"
-          else
-            echo "::error::no wasm32-capable clang found"
-            exit 1
-          fi
-          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
-          echo "using $CLANG"
-
-      - name: Build wasm
-        run: node scripts/build-leafos-wasm.mjs
-
-      # ── THE SECOND ARTEFACT, ALREADY FIXED AND BUILT IN CI ───────────────
-      # One release contract, two artefacts: the CORE above and the v4 creative
-      # GUEST. The guest is built HERE, by asc from the repo's one compiler
+      # ── THE BUILT ARTEFACT, ALREADY FIXED AND BUILT IN CI ─────────────────
+      # One release contract, two artefacts: the pinned CORE in dist/ and the
+      # v4 creative GUEST. The guest is built HERE, by asc from the repo's one compiler
       # definition (tools/sketch-host.mjs ASC/ASC_BASE_ARGS plus the fixed
       # --initialMemory/--maximumMemory pair), because the bytes that ship are
       # CI's, not a laptop's — dist/leafos-creative.wasm is committed and is

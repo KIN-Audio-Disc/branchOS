@@ -215,18 +215,16 @@ the wrapper was doing something the wire does not.
 
 ## What a page receives
 
-Not the pen, not the canvas:
+Not a pen and not a canvas: a typed `World` view and the `Graphics` facade.
+The page implements `drawLayer(g, world, tick, layer)`
+(`src/pages/interface.ts`) and reads the same facts the host reads through the
+generated state reader (`src/generated/state.generated.ts`).
 
-```c
-LK_PAGE(home, LK_SCREEN_HOME, .name = "HOME", .caps = LK_CAP_MEDALLION,
-        .draw = draw)
-```
-
-Inside `draw(lk_core *c)` the page draws its WHOLE picture with the sketch
-language — the pen is obtained from the core, one owner, so a page cannot invent
-a second pen and disagree with the frame. The layout's chrome verbs (wash,
-cover site, scrim, `lk_layer_ind`) are CALLED by the page in the order its
-picture needs; a page that names `draw` names none of the legacy five passes.
+Inside that call the page draws the content assigned to one layer slot in
+`src/layers.ts`. Its ops go through the one facade, so a page cannot invent a
+second pen and disagree with the frame. The shared chrome verbs (wash, cover
+site, scrim) are called by the page in the order its picture needs; the
+retired pass list and its layer-body names are history, not a draw path.
 
 ## The state channel: what a page READS
 
@@ -240,7 +238,12 @@ that id's declared width, a field appended later is non-breaking, and AS
 resolves page targets from the nav fields through `lk_wasm_screen_req`, and
 SETTINGS reads and writes the typed settings registry through `settingGet` /
 `settingSet` (`lk_wasm_setting_get` / `lk_wasm_setting_set`)
-(ABI 524373, version 8: 85 doors = 79 core imports + 6 host helpers).
+(ABI 524374, version 8: 86 doors = 79 core imports + 7 host helpers).
+
+The AS guest authors its own typed state in `src/world_author.ts` and sends
+those bytes back through the one guest→host door `worldAuthored`
+(`lk_wasm_world_authored(ptr, len, present)`). The host copies that TLV+CRC
+record verbatim; it does not re-encode it or keep a second copy of the store.
 
 The lane order is `state_core` → `state_host` → `motion_state`. A motion lane
 holds one 17-field record per active registry slot plus one transition
@@ -282,7 +285,7 @@ pixel.
 ### The core-owned cursor reset state machine
 
 The cursor has ONE authority. The transport verbs that accept NEXT, PREV,
-NEXT and PREV (`lk_pb_step` on an accepted entry move) call
+NEXT and PREV (`the core queue-step door` on an accepted entry move) call
 `lk_motion_cursor_reset`, which jumps slot 0 INSTANTLY to `0`. FAST-FORWARD
 and REWIND (`lk_seek_set` on an in-range seek with a known duration) first
 derive the new tab position from the seek, then jump slot 0 instantly to that
@@ -344,6 +347,59 @@ once).
 doors; the page's `motionTo` / `motionCancel` doors remain the ordinary tween
 commands and are never used for a reset.
 
+## The state_host media/queue model (ids 70..84)
+
+Shape A (`docs/STATE.md`): leafOS owns the transport and queue **logic**; the
+host owns the audible player, decoding and audio facts. The extended
+`state_host` record (`0xCB`, additive ids 70..84 — no new opcode and no wire
+version bump) carries the state. The pinned core accepts unknown ids, so the
+frozen core wasm needs no rebuild. One writer per field:
+
+| id | field | type | owner | meaning |
+|---|---|---|---|---|
+| 70 | `media_status` | u8 | leafOS | 0 idle, 1 loading, 2 playing, 3 paused, 4 ended, 5 unavailable |
+| 71 | `media_release_id` | u32 | leafOS | current canonical pair `release_id` (0 with track 0 = none) |
+| 72 | `media_track_no` | u16 | leafOS | current canonical pair `track_no` (0 = none) |
+| 73 | `media_pos_ms` | u32 | host fact | audible position in ms |
+| 74 | `media_dur_ms` | i32 | host fact | duration in ms; `-1` unknown |
+| 75 | `queue_index` | u16 | leafOS | cursor in the queue (`0xFFFF` = none) |
+| 76 | `queue_count` | u16 | leafOS | queue entries |
+| 77 | `queue_repeat` | u8 | leafOS | 0 off, 1 all, 2 one |
+| 78 | `queue_context` | u8 | leafOS | 0 none, 1 release/album, 2 playlist, 3 queue/free, 4 history, 5 single |
+| 79 | `media_refusal` | u8 | leafOS | 0 none; 1 `NO_AUTHORITY`, 2 `UNKNOWN_TIME`, 3 `NO_DESCRIPTOR`, 4 `UNPROVISIONED_AUDIO`, 5 `QUEUE_END`, 6 `NO_QUEUE`, 7 `UNSUPPORTED_FORMAT`, 8 `BAD_ARGUMENT` |
+| 80 | `media_audio_asset` | i32 | host fact | pica audio asset id (`-1` no descriptor, `0` unprovisioned) |
+| 81 | `media_codec` | u8 | host fact | 0 none, 1 mp3, 2 wav, 3 flac, 4 aac, 5 opus, 6 vorbis, 7 alac |
+| 82 | `media_bits` | u8 | host fact | bits per sample (0 unknown) |
+| 83 | `media_channels` | u8 | host fact | 1 or 2 (0 unknown) |
+| 84 | `media_rate` | u32 | host fact | sample rate Hz (0 unknown) |
+
+leafOS-authored ids 70,71,72,75,76,77,78,79 are stored in
+`AuthoredWorld` (`src/world_author.ts`) and encoded in the same TLV+CRC
+`worldAuthored` record as the 23 `state_core` fields; the shell mirrors them
+verbatim into the lane. Host-fact ids 73,74,80..84 are **read-only** in leafOS:
+`World` getters read the state_host lane with documented defaults when the lane
+or field is absent (`media_pos_ms` 0, `media_dur_ms` -1, `media_audio_asset`
+-1, codec/bits/channels/rate 0). The old `state_core` media fields (`playing`,
+`media_pos`, `media_dur`, `seek`, `scrub`, `volume`, `queue_index`,
+`queue_count`, `repeat`) stay frozen for the pinned core and are no longer the
+page read path.
+
+### The sound machines' command surface
+
+| machine | file | commands / facts |
+|---|---|---|
+| transport | `src/sound/transport.ts` | `loadTrack(release, track, durationMs, source, audioAsset, codec)`, `adoptAuthorityLoad`, `play`, `pause`, `stop`, `tick(deltaMs)`, `seek(positionMs)`, `reportDuration(ms)`, `reportPosition(ms)`, `reportEnded`, `reportError(code)`, `reportHostPlaying(bit)`; constants `SEEK_STEP` (32), `CROSSFADE_STEP` (5), `CROSSFADE_FADE_MS_PER_UNIT` (100) |
+| queue | `src/sound/queue.ts` | `loadBegin` / `loadAppend` / `loadContext(context, startPair?)`, `next`, `prev`, `setRepeat`, `moveCursor`, `append`, `remove`, `move`, `clear`; `QUEUE_CAPACITY` 64; no shuffle |
+| playing view | `src/sound/playing-view.ts` | view modes `rest`/`scrubbing`/`paused`/`ended`/`unknown`, `armScrub`/`tickScrub` (60-tick window), `frame(...)` progress latch (one 60-tick LINEAR tween on a changed sample; reset frame latches target+sample with no tween; pause/UNKNOWN stops once), `CursorPresentation` generation observe/consume |
+
+`src/device.ts` and `src/albatross.ts` are thin adapters: they keep the
+existing host doors and feed their answers/facts into the leafOS machines
+(transport status/position/duration/refusal; queue cursor/repeat). A legal
+transport edge is a state change; an illegal edge is a no-op returning the
+input unchanged; caller bugs and unplayable tracks answer the named refusal
+code above. The full table, the edge map and the defect register are in
+`docs/STATE.md`.
+
 ## The C guarantees we do not spend
 
 p5's ergonomics come from a language with garbage collection, dynamic typing,
@@ -388,7 +444,7 @@ table row.
 - integer only, no float, no libm in any draw path (`AGENTS.md` §2)
 - no allocation after init; a handle borrows, it never owns
 - the frame is a pure function of state — a mutator changes state, a draw reads it
-- one authority per fact: a capability lives in `lk_screen_page.caps` (`SCREEN.md`),
+- one authority per fact: a capability lives in `the generated screen view.caps` (`SCREEN.md`),
   never as an inline test on the screen id
 
 ## What to build, in order
@@ -398,7 +454,7 @@ table row.
    `lk_image_draw` of the pack's MEDALLION equals what the medallion sampler draws
    today. This is the class the cover-art work needs. **DONE** (`leafos_image.h`).
 2. The rename, riding the page migration. **DONE for the verbs a page uses**
-   (`include/leafos/leafos_sketch.h`, `src/sketch.c`, HOME's one `draw()`); the
+   (`include/leafos/leafos_sketch.h`, the retired C sketch TU, HOME's one `draw()`); the
    rest lands with its first consumer, per the list above. So this item is not
    "finished", it is "no longer blocking": each remaining verb is a two-line
    wrapper the day a screen asks for it.

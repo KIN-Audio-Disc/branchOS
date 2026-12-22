@@ -87,8 +87,9 @@ byte layout — a field the record appends later is skipped by its declared widt
 rather than misread, and ids 16..20 now carry the core's observed nav input to
 AS (screen, C-classified zone, angle, seq and the raw tap radius from which AS
 classifies its own zone), through `lk_wasm_screen_req` and SETTINGS' two generic
-typed-setting doors `settingGet`/`settingSet` (ABI 524373, version 8: 85 doors =
-79 core imports + 6 host helpers). The doors are named in `docs/API.md`
+typed-setting doors `settingGet`/`settingSet` and the guest's one authored-world
+publish `worldAuthored` (`lk_wasm_world_authored`) (ABI 524374, version 8: 86
+doors = 79 core imports + 7 host helpers). The doors are named in `docs/API.md`
 ("The state channel").
 
 ## 8. Versioning

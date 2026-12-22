@@ -37,13 +37,17 @@ A `§2` citation from a source comment or a doc means all of the following:
 
 ## 3. Single writer, and the pin is one-way
 
-`third_party/kin-engines` is a submodule pinned at a **commit** — the latest
-one whose gyrfalcon gate is green, never a branch tip and never picked for its
-tag — and CMake refuses to configure without it. **Never edit inside the
-submodule**: change `kin-engines`, make its gate green, then move the pin here
-and quote the pinned SHA, the gate command and its measured result in the
-commit message. The dependency never runs the other way — the engines do not
-reference leafos.
+The five family submodules (`third_party/kin-graphics`, `kin-audio`, `kin-motion`,
+`kin-wireless`, `kin-system`) are pinned at **commits** — the latest ones whose
+family gates are green, never branch tips and never picked for their tags —
+and CMake refuses to configure without them. `third_party/kin-engines` is a
+compatibility directory of tracked symlinks into those checkouts, not a
+gitlink and not a second pin. **Never edit inside a submodule**: change the
+family repo, make its gate green, then move the pin here and quote the pinned
+SHA, the gate command and its measured result in the commit message. The pin
+authority is the `kin-graphics` gitlink: its gyrfalcon and kdp trees hold the
+op table and generated views this core builds against. The dependency never
+runs the other way — the engines do not reference leafos.
 
 `dist/leafos-core.pin.json` is written by `scripts/publish-pin.mjs` and derived
 from the artefact bytes and the runners. Hand-editing it fabricates a contract.
@@ -51,9 +55,10 @@ from the artefact bytes and the runners. Hand-editing it fabricates a contract.
 `docs/kin-engines-op-surface.json` is the record of what the pin **claims**
 (gyrfalcon's version string, the op-table version, the op count, the pinned SHA,
 each with the `file:line` it came from); `tests/leafos-op-surface.test.mjs`
-re-derives all four from `third_party/kin-engines` and the gate runs it, so a pin
-move that does not re-state the record is a red gate — and it reads the submodule
-only, never a kin-engines clone elsewhere.
+re-derives all four from `third_party/kin-graphics` and the gate runs it, so a
+pin move that does not re-state the record is a red gate — and it reads that
+submodule only, never an engine checkout elsewhere or the compatibility
+symlinks as a second source.
 
 ## 4. Git
 
@@ -76,26 +81,30 @@ See "Forks belong to the owner" in `KIN-AGENTS/docs/ORCHESTRATOR.md`.
 ```bash
 npm test                                  # the host gates — `node --test tests/*.test.mjs`, which names its own totals
 scripts/gate.sh                           # the C gate — configure, clean build, ctest, then the node suite (its own summary is where the design-golden skip count comes from; docs/SCREEN.md, 'The design-goldens switch'); its header says why never by hand
-node scripts/release.mjs --tag vX.Y.Z --dry-run   # the REHEARSAL: rebuild, tree check, BOTH pins
-                                          # derived and checked against the artefact, the determinism
-                                          # row, then the git argv PRINTED. It commits, tags and
-                                          # pushes nothing, and it says it did not run the gate.
+node scripts/release.mjs --tag vX.Y.Z --dry-run   # the REHEARSAL: rebuild the asc guest, tree check,
+                                          # ALL THREE pins derived and checked against the pinned core
+                                          # and the rebuilt guest; determinism rows; git argv PRINTED.
+                                          # It commits, tags and pushes nothing, and says it did not run the gate.
 ```
 
-`node scripts/build-leafos-wasm.mjs` is not missing from that list: it is step 1
-of both the workflow and the rehearsal (`node scripts/release.mjs --help` prints
-the six).
+**The C core rebuild lane is RETIRED.** `scripts/build-leafos-wasm.mjs` is a
+historical interface: `CMakeLists.txt` refuses `LEAFOS_CORE_WASM=ON`, and no
+npm script, workflow, rehearsal or gate invokes it. The AS World is the build
+authority; `dist/leafos-core.wasm` is the pinned published artefact, never a
+product of a release build. Only the creative guest is rebuilt (`node
+scripts/build-creative-guest.mjs`, pinned asc — the one compiler definition is
+`tools/sketch-host.mjs`).
 
 **The RELEASE is `.github/workflows/release.yml`, and the rehearsal trains on
-it.** Dispatch it with `gh workflow run release.yml -f tag=vX.Y.Z`. CI's clang
-builds the bytes that actually ship (a local build differs in size — measured),
-which is why the publisher cannot be a laptop command: the workflow rebuilds,
-runs the determinism row, writes all three pins, commits both artefacts and the
-pins as ONE commit, tags that commit, runs the gate after the tag, publishes
-both assets with a signed provenance attestation **when GitHub persists one
-for this repository** (public or org-owned); otherwise it records why none was
-published and the immutable tag plus the asset digest are the provenance. It
-then dispatches the consumers.
+it.** Dispatch it with `gh workflow run release.yml -f tag=vX.Y.Z`. CI's asc
+builds the guest bytes that actually ship, so the publisher cannot be a laptop
+command: the workflow rebuilds the guest, runs the determinism rows, derives
+all three pins from the rebuilt guest and the pinned core, commits both
+artefacts and the pins as ONE commit, tags that commit, runs the gate after the
+tag, publishes both assets with a signed provenance attestation **when GitHub
+persists one for this repository** (public or org-owned); otherwise it records
+why none was published and the immutable tag plus the asset digest are the
+provenance. It then dispatches the consumers.
 `node scripts/release.mjs --tag vX.Y.Z` (without `--dry-run`) runs that same
 spine locally and stops before pushing; `--dry-run` is the mode that cannot burn
 a tag, and it is the point of the file. There is ONE release implementation and

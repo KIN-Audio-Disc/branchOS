@@ -8,9 +8,12 @@
  *   AS World fact -> drawWorld() -> the module's 14 Sketch imports -> C op
  *   segment -> host framing -> lk_wasm_replay_ops -> panel
  *
- * Both halves are built from source with the same commands the replay suite
- * uses. The shared host in tools/sketch-host.mjs discovers the guest's real
- * imports, asserts they are the shipped fourteen, counts every crossing, and
+ * The GUEST half is compiled from source with the same definition the replay
+ * suite uses. The CORE half is the pinned published artefact in dist/: the C
+ * rebuild lane is retired and the AS World is the build authority, so this tool
+ * measures the bytes consumers actually pin. The shared host in
+ * tools/sketch-host.mjs discovers the guest's real imports, asserts they are
+ * the shipped fourteen, counts every crossing, and
  * keeps the core freestanding. The clock lives in this host tool only; the
  * core and the AS module remain freestanding and clock-free. For each screen
  * it prints the median producer time, the median replay time, the crossings
@@ -21,10 +24,8 @@
  * usage: node tools/bench-live.mjs [--iters N] [--screen NAME]
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -34,18 +35,7 @@ import {
 } from "./sketch-host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "leafos-bench-live-"));
 const PAGES = ["home", "browse", "playing", "playlist", "history", "settings"];
-
-function run(command, args) {
-  const r = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  if (r.error) throw r.error;
-  if (r.status !== 0) {
-    console.error(r.stdout, r.stderr);
-    process.exit(1);
-  }
-  return r;
-}
 
 function stats(samples) {
   const sorted = samples.slice().sort((a, b) => a - b);
@@ -92,9 +82,7 @@ async function main() {
   const wasm = compileSketch(path.join(root, "src", "entry.ts"), "bench-live");
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
   assertShippedImportSet(module);
-  run(process.execPath, ["scripts/build-leafos-wasm.mjs", "--out", tmp]);
-
-  const core = await createCore(path.join(tmp, "leafos-core.wasm"));
+  const core = await createCore(path.join(root, "dist", "leafos-core.wasm"));
   const x = core.exports;
   x.lk_wasm_color_scene(0);
   const dst = x.lk_wasm_heap_base() >>> 0;

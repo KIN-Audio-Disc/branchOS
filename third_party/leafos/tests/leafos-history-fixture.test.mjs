@@ -33,7 +33,9 @@ import {
 // same inputs, same bytes by construction. A stamp MISS FAILS with
 // `node scripts/stamp-history-fixture.mjs --write` and writes nothing; a gate
 // may never re-baseline the tree it is measuring. ctest's `history-fixture` row
-// still drives the generator with --check (regenerate, compare, no writes).
+// memoizes that generator --check proof under build/ by input BYTES: the first
+// check (or any input change) drives the generator, a repeat re-verifies the
+// committed fixture against the cached result and skips only the ticks.
 //
 // WHAT IT DOES NOT PROVE. It does not close GROUNDWORK §11. Every session in the
 // fixture is CLOSED through the real gap before the save, so an IN-PROGRESS
@@ -239,8 +241,9 @@ test('history fixture: the generator is deterministic (content key, CHECK-ONLY)'
 	// bytes of the spec, the generator, the core and the pack, so a matching
 	// stamp says these ARE the inputs a real run produced this image from — same
 	// inputs, same bytes, by construction. The pin below says WHICH bytes, and
-	// nothing here can excuse it. ctest's `history-fixture` row still drives the
-	// generator with --check on every gate; this row is the cheap node opinion.
+	// nothing here can excuse it. ctest's `history-fixture` row drives the
+	// generator with --check on a cold/missed cache and memoizes that proof by
+	// input bytes; this row is the cheap node opinion.
 	assert.equal(result.status, 'hit', 'a gate may not repair a stale stamp');
 	assert.equal(result.ran, false, 'the node half does not run the generator');
 	assert.equal(result.restamped, false, 'and it writes nothing');

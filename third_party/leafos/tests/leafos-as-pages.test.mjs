@@ -47,9 +47,8 @@ test("page code carries no wire-shaped casts", () => {
   }
 });
 
-test("list painters and C hit tests consume one generated row table", () => {
+test("list painters consume one generated row table", () => {
   const nav = fs.readFileSync(path.join(root, "src", "generated", "nav.generated.ts"), "utf8");
-  const csrc = fs.readFileSync(path.join(root, "src", "screens", "state.c"), "utf8");
   const rings = JSON.parse(fs.readFileSync(
     path.join(root, "src", "generated", "nav-rings.generated.json"), "utf8"));
   const grid = (name) => {
@@ -74,7 +73,7 @@ test("list painters and C hit tests consume one generated row table", () => {
     assert.match(source, /LIST_ROW_CENTRES/, `${name}: painter reads the generated centre`);
     assert.match(source, /LIST_ROW_RADII/, `${name}: painter reads the generated radius`);
     /* The ROWS block is the ONE place a centre may be typed. The painting
-     * body and the C hit test carry no second copy of those numbers. */
+     * body carries no second copy of those numbers. */
     const painted = source.slice(source.indexOf("export const ROWS"));
     const body = painted.slice(painted.indexOf("];") + 2);
     for (const centre of declared.centres) {
@@ -82,12 +81,15 @@ test("list painters and C hit tests consume one generated row table", () => {
         `${name}: a row-centre literal survived outside ROWS`);
     }
   }
-  assert.match(csrc, /lk_nav_list_row_centres\[/, "C hit test reads generated centres");
-  assert.match(csrc, /lk_nav_list_row_radii\[/, "C hit test reads generated radii");
-  for (const literal of ["HI_ROW_TOP", "HI_ROW_STEP", "PL_ROW_TOP",
-                         "PL_ROW_STEP", "baseline - 10"]) {
-    assert.ok(!csrc.includes(literal), `C hit test still hardcodes ${literal}`);
+  /* The C hit-test half of this row read the same generated table. Its AS
+   * successor is the page painter asserted above: no second geometry source
+   * in the pages, and the generated JSON is the other consumer. */
+  for (const name of ["LIST_ROW_CENTRES", "LIST_ROW_RADII", "LIST_ROW_COUNTS"]) {
+    assert.match(nav, new RegExp(`export const ${name}`),
+      `the generated AS view no longer declares ${name}`);
   }
+  assert.doesNotMatch(nav, /HI_ROW_TOP|HI_ROW_STEP|PL_ROW_TOP|PL_ROW_STEP/,
+    'the generated view must not hardcode a row geometry');
 });
 
 test("six named AS pages route from the core's record and draw distinct frames", async () => {

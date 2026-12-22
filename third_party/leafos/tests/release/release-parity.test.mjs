@@ -159,6 +159,44 @@ test('the workflow runs the same release determinism row the rehearsal runs', ()
 		'scripts/release.mjs no longer runs the row this workflow runs — the rehearsal has drifted');
 });
 
+test('the retired C rebuild step is ABSENT from both the workflow and the rehearsal', () => {
+	// The C product wasm sources are gone and CMakeLists.txt refuses
+	// LEAFOS_CORE_WASM=ON. A rebuild command left in EITHER half would fail
+	// against that refusal (or silently rebuild nothing), so neither half may
+	// name it — including the now-unused wasm32/clang/emcc setup that only
+	// existed to feed it. Prose naming the retired flag is not a command: strip
+	// the rehearsal's comment lines exactly as the workflow's are stripped, so
+	// a retired obituary cannot be mistaken for a live step (or vice versa).
+	const rehearsalCommands = rehearsal.split('\n')
+		.filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+		.join('\n');
+	assert.doesNotMatch(commands,
+		/build-leafos-wasm\.mjs|LEAFOS_CORE_WASM|LEAFOS_WASM_CLANG|wasm32-clang|emsdk/,
+		'the release workflow still carries the retired C wasm rebuild step or its clang/emcc setup');
+	// The clang/emcc TOOLCHAIN setup was dead weight once that step went: lock
+	// the emsdk input OFF as well, so re-enabling it cannot drift in silently.
+	assert.match(yml, /emsdk:\s*"false"/,
+		'the release lane still installs emsdk for a C build nobody runs');
+	assert.doesNotMatch(yml, /emsdk-version:/,
+		'the release lane still pins an emsdk compiler for the retired C rebuild');
+	assert.doesNotMatch(yml, /name:\s*Locate a wasm32-capable clang/,
+		'the release lane still probes for a wasm32 clang');
+	assert.doesNotMatch(rehearsalCommands,
+		/build-leafos-wasm\.mjs|LEAFOS_CORE_WASM|LEAFOS_WASM_CLANG|wasm32-clang|emsdk/,
+		'scripts/release.mjs still rehearses the retired C wasm rebuild step');
+
+	// ABSENCE IS NOT A SHORTER RELEASE: the asc-built guest and the pin step
+	// must remain in BOTH halves, or a green row would hide a dropped release.
+	assert.ok(commandLines.some((one) => /^node scripts\/build-creative-guest\.mjs\b/.test(one)),
+		'the workflow no longer builds the creative guest with asc');
+	assert.match(rehearsal, /\['scripts\/build-creative-guest\.mjs'\]/,
+		'the rehearsal no longer builds the creative guest with asc');
+	assert.ok(commandLines.some((one) => /^node scripts\/publish-pin\.mjs\b/.test(one)),
+		'the workflow no longer derives the pins');
+	assert.match(rehearsal, /\['scripts\/publish-pin\.mjs'/,
+		'the rehearsal no longer derives the pins');
+});
+
 // ── THE INJECTION RULE, ON THE COMMANDS THEMSELVES ────────────────────────
 // inputs.tag is untrusted (workflow_dispatch). It crosses into a shell only via
 // `env: RELEASE_TAG`; a `${{ inputs.tag }}` inside a run: block is executable

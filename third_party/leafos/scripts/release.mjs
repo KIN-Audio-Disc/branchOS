@@ -1,33 +1,36 @@
-// release.mjs — the REHEARSAL for a leafos release: build both artefacts, pin
-// them, commit, tag, prove.
+// release.mjs — the REHEARSAL for a leafos release: rebuild the asc guest, pin
+// it beside the pinned core, commit, tag, prove.
 //
 // ── THIS FILE DOES NOT PUBLISH. .github/workflows/release.yml DOES. ───────
-// CI's clang builds the bytes that actually ship (a local build differs in
-// size, measured), so the workflow is the authoritative release: it rebuilds
-// both artefacts, writes all three pins, commits the artefacts and the pins in
-// ONE commit, tags that commit, runs the gate after the tag, publishes the
-// assets (with a provenance attestation where the platform allows one) and
-// dispatches the consumers. Keeping a second publisher here was a lie of
-// omission: two implementations of one release, and only one of them ever ran
-// against the bytes that shipped.
+// CI's asc builds the guest bytes that actually ship, and the freestanding
+// core is the pinned artefact in dist/ — the C rebuild lane is retired and
+// CMakeLists.txt refuses LEAFOS_CORE_WASM=ON. The workflow is the authoritative
+// release: it rebuilds the guest, writes all three pins from the guest bytes
+// and the pinned core, commits the artefacts and the pins in ONE commit, tags
+// that commit, runs the gate after the tag, publishes the assets (with a
+// provenance attestation where the platform allows one) and dispatches the
+// consumers. Keeping a second publisher here was a lie of omission: two
+// implementations of one release, and only one of them ever ran against the
+// bytes that shipped.
 //
 // What this command IS, then, is that workflow's mechanical spine, runnable on
 // a laptop: the same steps in the same order, so every refusal can be driven and
 // the order rehearsed before an immutable tag is at stake. `--dry-run` is the
-// point of the file — it runs both builds, all three pin derivations, the digest
-// checks against both artefacts and the determinism rows, then PRINTS the git
-// argv it would run and stops. A rehearsal that cannot burn a tag is cheap
-// enough to run on every change to this lane; the release pipeline once took six
-// dispatches to publish one release, five of them failing on one fault — a
-// definition that lives in two places where one copy had drifted — and each of
-// those cost an immutable tag to learn something a rehearsal prints for free.
+// point of the file — it runs the guest build, all three pin derivations, the
+// digest checks against both artefacts and the determinism rows, then PRINTS
+// the git argv it would run and stops. A rehearsal that cannot burn a tag is
+// cheap enough to run on every change to this lane; the release pipeline once
+// took six dispatches to publish one release, five of them failing on one fault
+// — a definition that lives in two places where one copy had drifted — and each
+// of those cost an immutable tag to learn something a rehearsal prints for free.
 //
 // ── WHAT A RELEASE CARRIES: TWO ARTEFACTS, ONE TAG ────────────────────────
 // One release contract, two artefacts (owner decision — not a second tag):
 //
-//   dist/leafos-core.wasm        the freestanding CORE (zero imports), pinned
-//                                by dist/leafos-core.pin.json, which the HOST
-//                                pin (dist/leafos-host.pin.json) is derived from
+//   dist/leafos-core.wasm        the pinned freestanding CORE (zero imports),
+//                                NEVER rebuilt here: the AS World is the build
+//                                authority. dist/leafos-core.pin.json pins it,
+//                                and the HOST pin is derived from that pin.
 //   dist/leafos-creative.wasm     the v4 creative GUEST (AssemblyScript, the
 //                                23-door import set, FIXED linear memory),
 //                                pinned by dist/leafos-creative.pin.json
@@ -46,14 +49,16 @@
 // argument, so the order lives in one reviewed program instead of in an
 // operator's memory:
 //
-//   1. node scripts/build-leafos-wasm.mjs          the core's new bytes in dist/
-//      node scripts/build-creative-guest.mjs       the guest's new bytes in dist/
+//   1. node scripts/build-creative-guest.mjs       the guest's new bytes in dist/
+//      (the CORE is the pinned dist/leafos-core.wasm, not a build product here)
 //   2. node scripts/publish-pin.mjs --tag vX.Y.Z    ALL THREE manifests for THOSE bytes
 //   3. git commit                                    the artefacts, ALL THREE pins and
 //                                                   the stamped history fixture, together
 //   4. git tag -a vX.Y.Z                             on that commit
 //
-// The pin states (tag, wasmSha256, wasmBytes). It used to also state
+// The pin states (tag, wasmSha256, wasmBytes). The CORE pin is derived from
+// the pinned bytes in dist/, not from a rebuild; the GUEST pin from the bytes
+// step 1 produced. It used to also state
 // `sourceCommit: git rev-parse HEAD`, and that field is the entire reason this
 // script used to be six steps: a manifest naming a commit cannot be committed in
 // that same commit, so the artefact went in first, the pin was derived ON it,
@@ -97,7 +102,7 @@ const PIN_REL = 'dist/leafos-core.pin.json';
 const GUEST_WASM_REL = 'dist/leafos-creative.wasm';
 const GUEST_PIN_REL = 'dist/leafos-creative.pin.json';
 const HISTORY_FIXTURE_REL = 'tests/fixtures/history.synthetic.json';
-const GITLINK_REL = 'third_party/kin-engines';
+const GITLINK_REL = 'third_party/kin-graphics';
 const STEPS = 6;
 // A rehearsal stops where the release would start writing history: its last step
 // prints argv instead of running it, so it has one step fewer than a release.
@@ -105,15 +110,16 @@ const REHEARSAL_STEPS = 5;
 const RELEASE_WORKFLOW = '.github/workflows/release.yml';
 
 // ── THE TREE RULE ─────────────────────────────────────────────────────────
-// The release's OWN FILES are tolerated and nothing else: the two artefacts the
-// two build steps just rebuilt, the three manifests step 4 writes (the host
+// The release's OWN FILES are tolerated and nothing else: the guest this step
+// rebuilds, the CORE the owner pinned in dist/, the three manifests step 4
+// writes (the host
 // pin is DERIVED from the core pin, the guest pin from the guest's bytes), and
 // the history fixture whose stamp must name the rebuilt core. Those six become
 // one commit, and the tag names it, so any other dirty path would ride into a
 // release nobody reviewed. scripts/publish-pin.mjs and
 // scripts/build-creative-guest.mjs state the artefact/pin subset (this copy
-// additionally allows an unpopulated kin-engines gitlink, which is what a fresh
-// clone has); each copy is driven by its own test, so a drift is a red row
+// additionally allows an unpopulated kin-graphics gitlink, which is what a
+// fresh clone has); each copy is driven by its own test, so a drift is a red row
 // rather than a silent difference.
 const HOST_PIN_REL = 'dist/leafos-host.pin.json';
 // THE EXPLICIT COMMIT/ADD SET. Every path in it is either already in HEAD with
@@ -199,23 +205,24 @@ function usage() {
 
 Usage: node scripts/release.mjs --tag vX.Y.Z [-m <tag message>] [--dry-run]
 
-  --dry-run   rehearse: build BOTH artefacts, derive ALL THREE pins, check them
-              against the bytes, run the determinism rows, PRINT the git argv,
-              exit 0. Never commits, tags or pushes. This is the point of the
-              command.
+  --dry-run   rehearse: rebuild the guest, derive ALL THREE pins, check them
+              against the pinned core and the rebuilt guest, run the determinism
+              rows, PRINT the git argv, exit 0. Never commits, tags or pushes.
+              This is the point of the command.
 
-PUBLISHING HAPPENS IN CI. ${RELEASE_WORKFLOW} is the release: CI's clang
-builds the bytes that ship, and that workflow commits, tags, runs the gate after
-the tag, publishes the assets and dispatches the consumers. This command runs
-the same steps locally so a defect costs a minute instead of an immutable tag.
+PUBLISHING HAPPENS IN CI. ${RELEASE_WORKFLOW} is the release: CI's asc builds
+the guest bytes that ship and the CORE is the pinned artefact in dist/. That
+workflow commits, tags, runs the gate after the tag, publishes the assets and
+dispatches the consumers. This command runs the same steps locally so a defect
+costs a minute instead of an immutable tag.
 
 A release carries TWO ARTEFACTS and ONE TAG (owner decision: one release
 contract, not a second tag): the freestanding CORE and the v4 creative GUEST.
 
 A release (no --dry-run) is six steps in an order that is the argument:
 
-  1  rebuild the artefacts   node scripts/build-leafos-wasm.mjs
-                             node scripts/build-creative-guest.mjs
+  1  rebuild the guest      node scripts/build-creative-guest.mjs (asc)
+                             the CORE is pinned in dist/ — no C rebuild lane
   2  refuse a dirty tree     anything dirty except ${WASM_REL},
                              ${PIN_REL}, ${HOST_PIN_REL},
                              ${GUEST_WASM_REL}, ${GUEST_PIN_REL} and
@@ -311,8 +318,12 @@ function main() {
 		], `git tag -d ${tag}   # only if it is yours to move, then re-run`);
 	}
 
-	// ── 1/6 rebuild BOTH artefacts ─────────────────────────────────────────
-	step(`rebuild the artefacts (${WASM_REL} and ${GUEST_WASM_REL}, pinned compilers)`);
+	// ── 1/6 rebuild the asc guest ──────────────────────────────────────────
+	step(`rebuild the creative guest (${GUEST_WASM_REL}, pinned asc)`);
+	/* There is NO core rebuild step: the C product sources and their wasm32
+	 * lane are retired, and CMakeLists.txt refuses LEAFOS_CORE_WASM=ON. The
+	 * pinned dist/leafos-core.wasm is an input to the pins and proofs below,
+	 * not a build product of this rehearsal. */
 	/* THE GUEST IS BUILT FIRST, and not for its own sake: its script is the one
 	 * that refuses a dirty tree (naming the same five tolerated paths the tree
 	 * rule in step 2 states), so running it first means a release from the wrong
@@ -326,14 +337,9 @@ function main() {
 	if (!existsSync(join(root, GUEST_WASM_REL))) {
 		fail([`${GUEST_WASM_REL} is not on disk after the rebuild`], 'node scripts/build-creative-guest.mjs');
 	}
-	try {
-		execFileSync('node', ['scripts/build-leafos-wasm.mjs'], { cwd: root, stdio: 'inherit' });
-	} catch (e) {
-		fail([`node scripts/build-leafos-wasm.mjs exited ${e.status ?? '?'}`],
-			'node scripts/build-leafos-wasm.mjs   # and read its own report');
-	}
 	if (!existsSync(join(root, WASM_REL))) {
-		fail([`${WASM_REL} is not on disk after the rebuild`], 'node scripts/build-leafos-wasm.mjs');
+		fail([`${WASM_REL} is not on disk — the pinned core is an input, not a build product`],
+			'git checkout -- dist/leafos-core.wasm   # restore the pinned artefact, then re-run');
 	}
 	const bytes = readFileSync(join(root, WASM_REL));
 	const artifactSha = sha256(bytes);
@@ -351,8 +357,8 @@ function main() {
 		fail([`git status --porcelain exited ${e.status ?? '?'}`], 'git status --porcelain');
 	}
 	/* An UNPOPULATED submodule is not a change. `git status` reports the gitlink
-	 * as deleted whenever third_party/kin-engines has not been checked out, which
-	 * is the normal state of a fresh clone and of CI before
+	 * as deleted whenever third_party/kin-graphics has not been checked out,
+	 * which is the normal state of a fresh clone and of CI before
 	 * `git submodule update`; refusing that would make the release unrunnable from
 	 * a clean clone. A POPULATED submodule pointing elsewhere is a real difference
 	 * and is still refused, because its code is not the code the gitlink names. */
@@ -458,7 +464,7 @@ function main() {
 	console.log(`   guest pin tag ${guestPin.tag} · ${guestPin.wasmBytes} B · sha256 ${guestPin.wasmSha256} · abi ${guestPin.abi} · ${guestPin.imports.length} imports`);
 
 	if (dryRun) {
-		step('rehearse the release determinism rows (the core row, then the guest built twice)');
+		step('rehearse the release determinism rows (pinned core row, then the guest built twice)');
 		try {
 			execFileSync('node', ['--test', 'tests/release/leafos-wasm.test.mjs'], { cwd: root, stdio: 'inherit' });
 		} catch (e) {
@@ -780,7 +786,7 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, gue
 		fail([
 			'the tagged bytes and the rebuilt artefact disagree',
 			`${artifactSha} / ${bytes.length} B (disk) vs ${sha256(taggedWasm)} / ${taggedWasm.length} B (tag)`
-		], 'node scripts/build-leafos-wasm.mjs   # then re-run the release');
+		], 'git checkout -- dist/leafos-core.wasm   # this release pins the core; it does not rebuild it');
 	}
 	if (taggedGuestWasm.length !== guestBytes.length || sha256(taggedGuestWasm) !== guestSha) {
 		fail([
@@ -819,7 +825,7 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, gue
 	const gitmodulesPath = join(root, '.gitmodules');
 	if (!existsSync(gitmodulesPath)) {
 		fail(['.gitmodules is missing, so the pinned engine has no remote to check'],
-			'git submodule add <url> third_party/kin-engines');
+			'git submodule add <url> third_party/kin-graphics');
 	}
 	const gitmodules = readFileSync(gitmodulesPath, 'utf8');
 	const urlMatch = new RegExp(
@@ -839,7 +845,7 @@ function proveTag({ tag, releaseCommit, bytes, artifactSha, pin, guestBytes, gue
 	const refs = remotes.filter((line) => line.startsWith(gitlink));
 	if (refs.length === 0) {
 		fail([
-			`the pinned kin-engines commit ${gitlink} is not on ${engineUrl}`,
+			`the pinned kin-graphics commit ${gitlink} is not on ${engineUrl}`,
 			'a tag whose gitlink exists only locally cannot be cloned'
 		], `cd ${GITLINK_REL} && git push origin HEAD   # then re-run`);
 	}

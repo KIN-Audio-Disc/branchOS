@@ -95,7 +95,9 @@ function collectGoldens() {
 
 if (!existsSync(wasmPath)) {
 	console.error(`publish-pin: artefact missing: ${wasmPath}`);
-	console.error('  Build it first: node scripts/build-leafos-wasm.mjs');
+	console.error('  The core artefact is PINNED, not rebuilt here: the AS World builds the');
+	console.error('  published bytes and the release commits them with this manifest. Fetch');
+	console.error('  the pinned artefact; the retired C rebuild lane cannot produce it.');
 	process.exit(1);
 }
 if (!existsSync(guestWasmPath)) {
@@ -256,14 +258,15 @@ function toolchainOf(data) {
 		fields = producerFields(data);
 	} catch (error) {
 		console.error(`publish-pin: the artefact's producers section is malformed: ${error.message}`);
-		console.error('  Rebuild with scripts/build-leafos-wasm.mjs; no compiler string is guessed.');
+		console.error('  The pinned AS-built artefact must carry its own provenance; no compiler');
+		console.error('  string is guessed and the retired C rebuild cannot stamp one.');
 		process.exit(1);
 	}
 	const clang = fields?.['processed-by']?.find(([name]) => name === 'clang');
 	if (!clang || !/^[0-9A-Za-z.+-]+$/.test(clang[1] ?? '')) {
 		console.error('publish-pin: the artefact has no clang producer version to pin');
-		console.error('  A compiler version typed here is a claim, not provenance: rebuild with a');
-		console.error('  clang that writes the producers custom section (scripts/build-leafos-wasm.mjs).');
+		console.error('  A compiler version typed here is a claim, not provenance: pin an');
+		console.error('  AS-built artefact whose producers custom section names its compiler.');
 		process.exit(1);
 	}
 	return `wasm32-clang ${clang[1]}`;

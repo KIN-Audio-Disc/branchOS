@@ -1,11 +1,11 @@
 {
 	"repo": "two1zero3/leafOS",
 	"artefact": "leafos-creative.wasm",
-	"tag": "v0.40.1",
-	"wasmSha256": "7d70ea0d190a453159b5deeb4916422ec93dae4c09dc760feed6c6b32ec6bf6c",
-	"wasmBytes": 47871,
+	"tag": "v0.41.0",
+	"wasmSha256": "3d23ab4c307cfc28370f481d4c9c24b8e011851fa3a6684e174b43944ed70e4f",
+	"wasmBytes": 55725,
 	"module": "leafos",
-	"abi": 524373,
+	"abi": 524374,
 	"memory": {
 		"initialPages": 2,
 		"maximumPages": 2,
@@ -50,11 +50,17 @@
 		"leafos.lk_wasm_text_p5",
 		"leafos.lk_wasm_toggle_play",
 		"leafos.lk_wasm_transform",
-		"leafos.lk_wasm_transform_reset"
+		"leafos.lk_wasm_transform_reset",
+		"leafos.lk_wasm_world_authored"
 	],
 	"exports": [
 		"abi",
 		"active_sketch",
+		"authoredGiftAction",
+		"authoredGiftSeq",
+		"authoredGiftTap",
+		"authoredImuAzimuthBam16",
+		"authoredImuRadiusQ16",
 		"draw",
 		"drawPage",
 		"drawWorld",

@@ -15,6 +15,17 @@ import { test } from 'node:test';
 import { root } from './harness.mjs';
 
 const gate = readFileSync(join(root, 'scripts/gate.sh'), 'utf8');
+const expectedRows = Number(/ctest_expected_rows=(\d+)/.exec(gate)?.[1]);
+assert.ok(Number.isInteger(expectedRows) && expectedRows > 0,
+  'the gate no longer declares a positive exact ctest row count');
+// INDEPENDENT of the gate script: deriving the expected count from gate.sh alone
+// would let a coordinated drop (gate and constant moved together) pass the
+// negative controls. 40 is the registered row count of this tree — the 39 rows
+// the pinned family repos register for themselves plus the node-driven
+// history-fixture row. A rise needs this number AND gate.sh updated in the same
+// change that registers the row; a drop with this number unchanged fails here.
+assert.equal(expectedRows, 40,
+  `ctest_expected_rows is ${expectedRows}, not the independently asserted 40 — a row was dropped or added without this test`);
 
 test('the gate forces host tests and refuses an inherited golden override', () => {
   assert.match(gate, /-DLEAFOS_BUILD_TESTS=ON/);
@@ -35,20 +46,20 @@ test('the embedded JUnit proof refuses a dropped row', () => {
     writeFileSync(script, proof);
     const run = (xml) => {
       writeFileSync(report, xml);
-      return spawnSync('python3', [script, report, '119'], { encoding: 'utf8' });
+      return spawnSync('python3', [script, report, String(expectedRows)], { encoding: 'utf8' });
     };
 
     const empty = run('<testsuite name="ctest" tests="0" failures="0" errors="0"></testsuite>');
     assert.notEqual(empty.status, 0, 'a zero-row report passed the gate proof');
-    assert.match(empty.stderr, /expected exactly 119/);
+    assert.match(empty.stderr, new RegExp(`expected exactly ${expectedRows}`));
 
-    const short = run('<testsuite name="ctest" tests="118" failures="0" errors="0">' +
-      '<testcase name="row"></testcase>'.repeat(118) + '</testsuite>');
+    const short = run(`<testsuite name="ctest" tests="${expectedRows - 1}" failures="0" errors="0">` +
+      '<testcase name="row"></testcase>'.repeat(expectedRows - 1) + '</testsuite>');
     assert.notEqual(short.status, 0, 'a report one row short passed the gate');
-    assert.match(short.stderr, /expected exactly 119/);
+    assert.match(short.stderr, new RegExp(`expected exactly ${expectedRows}`));
 
-    const rows = '<testcase name="row"></testcase>'.repeat(119);
-    const real = run(`<testsuite name="ctest" tests="119" failures="0" errors="0">${rows}</testsuite>`);
+    const rows = '<testcase name="row"></testcase>'.repeat(expectedRows);
+    const real = run(`<testsuite name="ctest" tests="${expectedRows}" failures="0" errors="0">${rows}</testsuite>`);
     assert.equal(real.status, 0, `the proof rejected the exact report: ${real.stderr}`);
   } finally {
     rmSync(scratch, { recursive: true, force: true });

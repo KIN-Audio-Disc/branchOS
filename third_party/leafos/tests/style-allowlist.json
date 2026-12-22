@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"scope": "T2 no-magic baseline: every bare literal left in a covered position (see the header comment in tests/test_styles.c). The gate fails on a literal not listed here (NEW) and on a listed literal that no longer occurs (STALE). Coincidences stay homesick on purpose: a literal that merely equals a token value is not that token.",
+	"scope": "T2 no-magic baseline: every bare literal left in a covered position (the retired C harness's header comment defined the covered positions; that harness is gone with the C core). The gate fails on a literal not listed here (NEW) and on a listed literal that no longer occurs (STALE). Coincidences stay homesick on purpose: a literal that merely equals a token value is not that token.",
 	"entries": [
 		{"file": "src/radial.h", "match": "#define LK_RADIAL_CX 120", "reason": "panel centre x; coincides with aperture-r but is the centre, a distinct concept."},
 		{"file": "src/radial.h", "match": "#define LK_RADIAL_CY 120", "reason": "panel centre y; coincides with aperture-r but is the centre, a distinct concept."},

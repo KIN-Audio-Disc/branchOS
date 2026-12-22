@@ -2,6 +2,10 @@
 
 Status: accepted. Applies to every library in `KIN-v2`.
 
+Sections marked **history** are records of the C→AS cutover, not live claims
+about files in this tree. The decision, its consequences and the AS-only tree
+are the live authority.
+
 ## Context
 
 The device has one display, one HID, one audio path, and a radio that mirrors the
@@ -160,7 +164,11 @@ regenerated, not hand-edited, and the gate is run on the moved tree.
    not comments. The same `(facts, input log, tick count)` still produces a
    byte-identical frame.
 
-### Port or delete
+### Port or delete — history
+
+**Status: history.** The table records the C translation units considered at
+the cutover; it is not an inventory of the tree and none of those paths is a
+live claim. The decision and the rules carried forward above are not affected.
 
 A C behaviour survives **only if** an AS domain still needs it **and** it can
 exist once as a typed module with a generated id and a byte proof. Otherwise it
@@ -179,20 +187,24 @@ one typed AS module or stays in the engine that already owns it.
 | `sketch.c`, `pen.c`, `text.c`, `text_raster.c`, `image.c`, `draw.c`, `layers.c`, `components/medallion.c`, `cd.c`, `playback.c`, `motion.c`, `transition.c`, `wasm_bridge.c` | verbs and drawing intent → AS domains + gyrfalcon ops |
 | `math.c`, `vec2.c`, `hsb.c`, `spring.c`, `ease_q16.c`, `prng.c`, `wheel.c`, `cost.c`, `wire.c` | port only if an AS domain needs the arithmetic and can prove its bytes; otherwise delete |
 
-### Shapes refused in the new tree
+### Shapes refused in the new tree — history
+
+**Status: history.** Each example below names a defect found in the C files
+that were deleted, and the paths are the record of where it was found. They
+are not live files or live rules; the AS tree must simply not reproduce the
+defect class.
 
 These are not hypotheticals: each is a defect actually found in the C files
 being deleted, and the AS tree must not reproduce it.
 
 - a god-header or a hand-written door table beside a generated one
-  (`include/leafos/leafos_core.h` is 2,025 lines; `src/wasm_bridge.c` is 2,984);
-- a module owning two nouns — the catalog TU also owned transport
-  (`src/pack.c:705`), and the sketch TU measured text (`src/sketch.c:1385`)
-  that `src/text.c` measured too;
+  (`include/leafos/leafos_core.h` was 2,025 lines; the bridge TU 2,984);
+- a module owning two nouns — the catalog TU also owned transport, and the
+  sketch TU measured text that the text TU measured too;
 - two implementations of one algorithm or draw path (the image resource emit
-  and software fallback in `src/image.c:341-533`);
-- three names for one noun (`src/state.c:184`, `src/screens/state.c` and
-  `src/generated/state.generated.ts` are all called "state");
+  and software fallback);
+- three names for one noun (the state TU, the screen state TU and
+  `src/generated/state.generated.ts` were all called "state");
 - a fill point outside the store: `core_lane_adapter.ts` is temporary and is
   removed whole at the ABI bump that publishes guest-authored doors.
 

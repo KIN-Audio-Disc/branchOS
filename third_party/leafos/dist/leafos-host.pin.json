@@ -1,6 +1,6 @@
 {
 	"repo": "two1zero3/leafOS",
-	"tag": "v0.40.1",
+	"tag": "v0.41.0",
 	"contractVersion": 1,
 	"panel": {
 		"width": 240,
@@ -199,6 +199,96 @@
 				{
 					"name": "cover",
 					"id": 69,
+					"type": "u32",
+					"width": 4
+				},
+				{
+					"name": "media_status",
+					"id": 70,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "media_release_id",
+					"id": 71,
+					"type": "u32",
+					"width": 4
+				},
+				{
+					"name": "media_track_no",
+					"id": 72,
+					"type": "u16",
+					"width": 2
+				},
+				{
+					"name": "media_pos_ms",
+					"id": 73,
+					"type": "u32",
+					"width": 4
+				},
+				{
+					"name": "media_dur_ms",
+					"id": 74,
+					"type": "i32",
+					"width": 4
+				},
+				{
+					"name": "queue_index",
+					"id": 75,
+					"type": "u16",
+					"width": 2
+				},
+				{
+					"name": "queue_count",
+					"id": 76,
+					"type": "u16",
+					"width": 2
+				},
+				{
+					"name": "queue_repeat",
+					"id": 77,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "queue_context",
+					"id": 78,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "media_refusal",
+					"id": 79,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "media_audio_asset",
+					"id": 80,
+					"type": "i32",
+					"width": 4
+				},
+				{
+					"name": "media_codec",
+					"id": 81,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "media_bits",
+					"id": 82,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "media_channels",
+					"id": 83,
+					"type": "u8",
+					"width": 1
+				},
+				{
+					"name": "media_rate",
+					"id": 84,
 					"type": "u32",
 					"width": 4
 				}

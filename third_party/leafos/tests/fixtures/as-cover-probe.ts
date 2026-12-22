@@ -12,7 +12,7 @@ import { I32 } from "../../src/types";
 
 /* The core's own channel capacity (leafos_core.h LK_STATE_ARENA_BYTES), so the
  * host can copy a complete two-lane record here without a bound of its own. */
-const CAP: i32 = 256;
+const CAP: i32 = 384;
 const bytes = new Uint8Array(CAP);
 const world = new World();
 

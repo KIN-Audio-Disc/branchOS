@@ -1,26 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { missingTool, root } from './harness.mjs';
-import { buildDir, PACK_FIXTURE, PACK_RELEASES, rasterBin, runnerBin, wasmArtifact } from './leafos_env.mjs';
+import { root } from './harness.mjs';
+import { wasmArtifact } from './leafos_env.mjs';
 
 import { expectFrame } from './expect_table.mjs';
 import { GLYPH_BYTES } from './text_run_abi.mjs';
 
-const TEXT_SKIP = missingTool('cmake') || missingTool('clang')
-  ? 'cmake + clang are required to build the native leafos runner'
-  : false;
-
-function runRasterGate(name) {
-  return execFileSync(rasterBin, ['--gate', name], { encoding: 'utf8' });
-}
-
 // ── The sampler: pixels, not runs (docs/GLYPH_RUN.md §1.1) ────────────────
-// text-run-parity proves the RUN array is identical native vs wasm. This gate
-// proves the PIXELS are: the same metrics, the same atlas bytes and the same
-// draw produce a byte-identical working plane on both. If a float sneaks into
+// The old half of this gate built the native C raster runner and compared its
+// frame hash with the wasm draw. The C runner is going away; the PIXEL claim
+// stays: two independent instances of the PUBLISHED core, fed the same
+// synthetic metrics and atlas, must produce the same pinned working plane.
+// If a float sneaks into
 // the scale, if a second sincos table appears, or if the sampler rounds
 // differently per target, this is the gate that goes red — the run array would
 // still match.
@@ -55,13 +47,7 @@ const RASTER_GLYPHS = [
 ];
 const RASTER_FACE = { upm: 1000, ascender: 958, descender: -242, pxrange: 1024, bake: 32, linegap: 0 };
 
-test('text-raster-determinism: native and wasm rasterise one draw to identical pixels', { skip: TEXT_SKIP }, () => {
-	const out = runRasterGate('text-raster-determinism');
-	const m = out.match(/TRDET frame=(0x[0-9a-f]{16})/);
-	assert.ok(m, 'the native raster gate must print its frame hash');
-	assert.equal(m[1], RASTER_FRAME, 'the pinned native frame hash moved');
-	assert.match(out, /text-raster-determinism: PASS/, 'the native half must pass on its own');
-
+test('text-raster-determinism: the published core rasterises one draw to the pinned pixels', () => {
 	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
 
@@ -142,7 +128,7 @@ test('text-raster-determinism: native and wasm rasterise one draw to identical p
 		h = ((h ^ BigInt(plane[i])) * prime) & mask;
 	}
 	const wasmFrame = '0x' + h.toString(16).padStart(16, '0');
-	assert.equal(wasmFrame, RASTER_FRAME, `wasm and native disagree on the pixels (${wasmFrame} != ${RASTER_FRAME})`);
+	assert.equal(wasmFrame, RASTER_FRAME, `the raster pixels drifted from the pin (${wasmFrame} != ${RASTER_FRAME})`);
 	// And the drawn pixels are not a blank frame (a hash of zeros would match
 	// trivially if both sides refused to draw).
 	assert.notEqual(wasmFrame, fnvZeroHash(workLen), 'the golden draw actually inked pixels');
@@ -180,13 +166,7 @@ function fnvPlane(plane) {
 	return '0x' + h.toString(16).padStart(16, '0');
 }
 
-test('text-shadow-determinism: native and wasm rasterise one shadowed draw to identical pixels', { skip: TEXT_SKIP }, () => {
-	const out = runRasterGate('text-shadow-determinism');
-	const m = out.match(/TRSHADOW frame=(0x[0-9a-f]{16})/);
-	assert.ok(m, 'the native shadow gate must print its frame hash');
-	assert.equal(m[1], RASTER_SHADOW_FRAME, 'the pinned native shadow frame moved');
-	assert.match(out, /text-shadow-determinism: PASS/, 'the native half must pass on its own');
-
+test('text-shadow-determinism: the published core rasterises one shadowed draw to the pinned pixels', () => {
 	const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmArtifact)), {}).exports;
 	assert.equal(wasm.lk_wasm_init(), 1, 'wasm init carves the static arena');
 

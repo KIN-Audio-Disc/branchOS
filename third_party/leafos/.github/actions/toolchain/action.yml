@@ -11,19 +11,21 @@
 # refuses an unmanaged pip environment, so the working incantation has to live in
 # one file or it comes back as a lane-specific failure.
 #
-# Composite actions may contain `uses:` steps, so setup-node and setup-emsdk are
-# normal steps here. Anything workflow-specific — locating a wasm32-capable clang,
-# checking the submodule pin — stays in the workflow: this action INSTALLS, it
-# does not assert.
+# Composite actions may contain `uses:` steps, so setup-node is a normal step
+# here. setup-emsdk remains only as a RETIRED/HISTORICAL compatibility input:
+# the C core rebuild it fed is gone and no lane enables it. Anything
+# workflow-specific — checking the submodule pin — stays in the workflow: this
+# action INSTALLS, it does not assert.
 #
 # The calling job must have checked out the repository before this runs, and must
-# have initialised third_party/kin-engines unless it passes python-decoders:
+# have initialised the pinned family submodules unless it passes python-decoders:
 # false — `npm ci` reads package-lock.json from the workspace and the decoder
 # install reads the pinned submodule's requirements.txt.
 name: toolchain
 description: >-
-  Install the leafos gate toolchain: apt build tools, Node, asc, emsdk and the
-  packer's declared Python decoder. One definition for every lane.
+  Install the leafos gate toolchain: apt build tools, Node, asc and the packer's
+  declared Python decoder. One definition for every lane. emsdk is a retired,
+  disabled compatibility input (the wasm bytes are built by the AS World).
 
 inputs:
   node-version:
@@ -34,7 +36,9 @@ inputs:
     required: false
     default: "22.14.0"
   emsdk-version:
-    description: emsdk release for mymindstorm/setup-emsdk.
+    description: >-
+      RETIRED / HISTORICAL: emsdk release for mymindstorm/setup-emsdk. Kept for
+      callers that still pass it; no lane installs emsdk now.
     required: false
     default: "3.1.61"
   python-decoders:
@@ -46,22 +50,22 @@ inputs:
     default: "true"
   emsdk:
     description: >-
-      Install emsdk. Set false for a lane that finds its wasm32 clang from the
-      distro clang/lld installed above: setup-emsdk unpacks a whole toolchain and
-      costs a minute or two on every run. The lane that must compile with the
-      exact compiler that produced the shipped bytes keeps it on.
+      RETIRED / HISTORICAL. Kept so existing callers keep working; every lane
+      now passes false. It existed only for the C core's wasm32 rebuild, which
+      is gone: the AS World is the build authority and dist/leafos-core.wasm is
+      the pinned published artefact. No gate probes a wasm32 clang.
     required: false
-    default: "true"
+    default: "false"
 
 runs:
   using: composite
   steps:
     - name: Install host build tools
       shell: bash
-      # clang and lld are gate dependencies, not conveniences: the node suite's
-      # replay-export row compiles a wasm module through
-      # scripts/build-leafos-wasm.mjs, which PROBES the compiler for the wasm32
-      # target rather than reading a version banner, and links it with wasm-ld.
+      # clang and lld stay in the shared image for the historical C toolchain
+      # file and local inspection, not because a lane probes them: the retired
+      # wasm rebuild was their only gate use. The host C build uses the generator
+      # below and the node suite reads the PINNED artefact; the guest is asc.
       # `make` is here for the same reason: gate.sh configures with the DEFAULT
       # generator (Unix Makefiles), not Ninja, so `cmake --build` needs it.
       # python3-pip is listed because the decoder step below runs `python3 -m pip`
@@ -92,7 +96,7 @@ runs:
         version: ${{ inputs.emsdk-version }}
 
     # BY PATH, never by name: the version lives with the tool that imports it
-    # (the pinned tree's picapack/requirements.txt), so moving the kin-engines pin
+    # (the pinned tree's picapack/requirements.txt), so moving the kin-audio pin
     # moves the decoder with it instead of leaving Pillow pinned to nothing.
     # --break-system-packages because the runner's python3 is externally managed
     # and there is no venv to activate here; a per-lane venv is the drift again.
@@ -101,4 +105,4 @@ runs:
       shell: bash
       run: >-
         python3 -m pip install --break-system-packages -q
-        -r third_party/kin-engines/pica/tools/picapack/requirements.txt
+        -r third_party/kin-audio/pica/tools/picapack/requirements.txt

@@ -33,7 +33,8 @@
     },
     {
       "name": "wasm32",
-      "displayName": "wasm32 (browser emulator, deterministic bytes)",
+      "hidden": true,
+      "displayName": "RETIRED / HISTORICAL — wasm32 C core preset",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/wasm32",
       "toolchainFile": "${sourceDir}/cmake/wasm32-toolchain.cmake",
@@ -42,7 +43,7 @@
         "LEAFOS_BUILD_TESTS": "OFF",
         "LEAFOS_STRICT_SPLITS": "ON"
       },
-      "description": "Cross-compile for wasm32 with emscripten's sysroot. The SHIPPED browser artefact is built by scripts/build-leafos-wasm.mjs; this preset compiles the same sources under CMake and builds the whole tree, with engine suites switched off."
+      "description": "RETIRED / HISTORICAL: no gate, workflow or release invokes this preset; its C product sources are gone. Hidden on purpose. The AS World is the build authority and dist/leafos-core.wasm is the pinned published artefact."
     },
     {
       "name": "arm",
@@ -69,6 +70,7 @@
     },
     {
       "name": "wasm32",
+      "hidden": true,
       "configurePreset": "wasm32"
     },
     {

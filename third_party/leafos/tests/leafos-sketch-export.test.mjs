@@ -1,9 +1,9 @@
 // leafos sketch-export gate: the ops a frame drew, read through the HOST's door.
 //
-// WHAT THIS FILE EXISTS FOR. tests/test_sketch.c proves the sketch verbs emit
-// the pen's bytes by building the same frame twice — once through the verbs,
-// once by hand from the pin's emitters. That proof is inside the C module, and
-// it says nothing about the last inch: whether a HOST, which can only call
+// WHAT THIS FILE EXISTS FOR. The retired C sketch row proved the sketch verbs
+// emit the pen's bytes by building the same frame twice — once through the
+// verbs, once by hand from the pin's emitters. That proof was inside the C
+// module, and it says nothing about the last inch: whether a HOST, which can only call
 // `lk_wasm_*` exports, can actually reach those bytes and get the same ops out.
 // `lk_sketch_frame` has answered the segment since the sketch landed; until
 // `lk_wasm_sketch` / `_len` / `_seq` existed there was no door to it, and a

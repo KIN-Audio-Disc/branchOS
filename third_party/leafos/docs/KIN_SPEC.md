@@ -13,20 +13,20 @@
 
 Three things exist as code:
 
-- the **profiles** (`src/tick.c`): `LK_PROFILE_KIN_BASE` and
+- the **profiles** (the retired C tick TU): `LK_PROFILE_KIN_BASE` and
   `LK_PROFILE_KIN_PRO`, type in `include/leafos/leafos_core.h`;
 - the **panel geometry** (`gyrfalcon/include/leafos_gfx_color.h` colour,
   `gyrfalcon/include/leafos_gfx.h` mono);
-- the **registry blob** (`src/save.c`) and the **input event set**
+- the **registry blob** (the retired C save TU) and the **input event set**
   (`include/leafos/leafos_core_events.h`).
 
 `cpu_mhz` / `audio_khz` are data rows; the only consumer that branches on the
-profile is the cost estimate (`src/cost.c`, `kin-pro` budgets
+profile is the cost estimate (the retired C cost TU, `kin-pro` budgets
 tighter). No audio, no radio, no SoC is modelled.
 
 ## 2. Profiles
 
-`src/tick.c` defines the two live rows (fields per
+the retired C tick TU defines the two live rows (fields per
 `include/leafos/leafos_core.h`):
 
 | Field         | `LK_PROFILE_KIN_BASE` | `LK_PROFILE_KIN_PRO` |
@@ -72,7 +72,7 @@ list above are ABI facts and stay stable until an owner-gated wire/pin change;
 policy, not the frame's shape.
 
 The flusher is **line-only**: `panel_bytes == dirty_lines × 240` (one MSB+LSB
-line-pair per changed line, `src/cost.c`). There is no region
+line-pair per changed line, the retired C cost TU). There is no region
 update. Colour goldens (five scenes, raw-RGB222 FNV-1a + two-buffer determinism)
 are pinned in `gyrfalcon/tests/test_color.c`.
 
@@ -82,7 +82,7 @@ The device art derivatives mirror this format (`workers/processing/src/index.ts`
 
 ## 4. Registry blob
 
-`src/save.c` writes the `LK01` sketch: magic `LK01` (4) |
+the retired C save TU writes the `LK01` sketch: magic `LK01` (4) |
 version `u16` | payload length `u32` | 32-byte payload | CRC-32 (4) = **46 B**.
 `lk_load` refuses (negative, core untouched) on bad magic, newer-than-known
 version, length mismatch, short input, or CRC mismatch, and clamps the crate
@@ -107,11 +107,11 @@ Both host maps live in that shim: the browser simulator (wheel / click / `P` / `
 / `2`) and the IQS7222C slider outputs. The IQS7222C register detail there is
 A-era and needs re-deriving from the C datasheet before firmware depends on it
 (noted inline). Gesture _meanings_ are stubbed in the core
-(`src/input.c`) — see [`LEAFOS.md`](./LEAFOS.md) §9.
+(the retired C input TU) — see [`LEAFOS.md`](./LEAFOS.md) §9.
 
 ## 6. Cost
 
-`src/cost.c` fills the `lk_cost` struct every tick; the browser
+the retired C cost TU fills the `lk_cost` struct every tick; the browser
 displays it (`apps/store/src/lib/leafos/panelView.ts`). Fields: `dirty_lines`,
 `panel_bytes`, `gfx_ops`, `touched_pixels`, `cycles_est`, `audio_margin`,
 `power_est`. `cycles_est` is an integer per-pixel + per-op estimate scaled by
@@ -138,8 +138,10 @@ mAh figure or SoC current is §9.
   configure, clean build, ctest, the node suite, generated-record checks and
   release parity. It has no skip path; there is no `scripts/test.sh`, `pnpm
   test` or `pnpm check` here.
-- `npm run wasm` — `scripts/build-leafos-wasm.mjs` rebuilds
-  `dist/leafos-core.wasm` from the pinned wasm clang.
+- No `npm run wasm`: the C core rebuild lane is retired (`CMakeLists.txt`
+  refuses `LEAFOS_CORE_WASM=ON`). `dist/leafos-core.wasm` is the pinned release
+  artefact; the AS World is the build authority and the asc guest is rebuilt by
+  `node scripts/build-creative-guest.mjs`.
 
 ## 9. Not built — aspirational machine + open questions
 

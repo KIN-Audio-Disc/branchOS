@@ -64,8 +64,8 @@ a segment.
 
 ## 3. The PLAYING sketch: World facts over the CD ground
 
-AS routing reads `world.screen` only; there is no C `lk_layer_gfx` dispatch and
-no `screens/playing/page.c`. `KestrelRouter` in `src/runtime.ts` selects
+AS routing reads `world.screen` only; there is no C layer dispatch and no
+retired C playing page. `KestrelRouter` in `src/runtime.ts` selects
 `src/pages/playing.ts` from the `src/generated/pages.ts` registry. That sketch reads
 `playing`, `mediaPos`/`mediaDur` and `selection` from the core's state record
 and `fg`/`bg`/`accent`/`layers`/`label` from the shell's half of it, and emits

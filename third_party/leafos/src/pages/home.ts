@@ -6,6 +6,7 @@
  */
 import { Graphics, CENTRE, LEFT, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
+import { authoredWorld } from "../world_author";
 import { Colour } from "../generated/sketch.generated";
 import { SketchPage } from "./interface";
 import { LAYERS, LAYER_BACKGROUND, LAYER_RING, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
@@ -32,6 +33,7 @@ export const RING: RingSector[] = [
     { id: "playlist", degrees: 180, target: "playlist", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
     { id: "history", degrees: 240, target: "history", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
     { id: "settings", degrees: 300, target: "@bump", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
+    { id: "gift", degrees: 330, target: "@gift", gestures: ["tap"], on: { tap: "", hold: "", motion: "" } },
 ];
 
 /* Page identity, read by the registry generator. */
@@ -57,6 +59,8 @@ const HOME_RING_STYLE: RingStyle = {
  * runs without touching the router. */
 class HomeActions extends RingActions {
     taps: i32 = 0;
+    /* The generated action id of the hit, set by the page before dispatch. */
+    action: u8 = 0;
 
     tap(id: string, index: i32): void {
         this.taps++;
@@ -67,9 +71,12 @@ class HomeActions extends RingActions {
     motion(steps: i32): void {
         this.taps += steps;
     }
-    /* The settings sector's target: "@bump" runs this instead of navigating. */
+    /* The settings sector's target: "@bump" runs this instead of navigating.
+     * "@gift" records an AS-ONLY fact in the ONE authored store — no C
+     * producer, no new ABI door, no wire id, no second mirror. */
     run(name: string, id: string, index: i32): void {
         if (name == "bump") this.taps += 7;
+        if (name == "gift") authoredWorld().recordGift(this.action, <u8>index);
     }
 }
 
@@ -133,6 +140,7 @@ export class HomePage implements SketchPage {
     }
 
     onHit(kind: i32, sector: i32, action: i32, target: i32): void {
+        this.actions.action = <u8>action;
         this.ring.hit(kind, sector);
         this.retarget();
     }

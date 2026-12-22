@@ -12,11 +12,14 @@ import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
 import { Device } from "../device";
 import { Albatross } from "../albatross";
 import * as sk from "../generated/sketch.generated";
+import {
+  CROSSFADE_STEP, CROSSFADE_FADE_MS_PER_UNIT, TRANSPORT_PLAYING
+} from "../sound/transport";
 
 /* The registry key is data in src/settings.c (LK_SETTING_CROSSFADE = 0);
- * the page names it once, not in every gesture. */
+ * the page names it once, not in every gesture. CROSSFADE_STEP and the
+ * crossfade ms-per-unit constant come from the sound model. */
 const CROSSFADE_KEY: i32 = 0;
-const CROSSFADE_STEP: i32 = 5;
 
 /* Fixed three-digit scratch, filled at draw time. Asc writes the digits from
  * the right, so the same buffer shows 0, 42 or 100 without allocating. */
@@ -73,7 +76,7 @@ class SettingsActions extends RingActions {
        * carries the crossfade setting in ms (value * 100); a host without the
        * bridge refuses with NO_AUTHORITY. No page-local loop or latch. */
       if (this.alb.pingpongStatus() >= 0) this.alb.pingpongStop();
-      else this.alb.pingpongStart(0, sk.settingGet(CROSSFADE_KEY) * 100);
+      else this.alb.pingpongStart(0, sk.settingGet(CROSSFADE_KEY) * CROSSFADE_FADE_MS_PER_UNIT);
     }
   }
 }
@@ -118,13 +121,13 @@ export class SettingsPage implements SketchPage {
       return;
     }
     if (layer == LAYER_INDICATOR) {
-      /* Both readbacks come from the core's own record — the one live fact
-       * the tick emits — so this page keeps no second answer to "is it
-       * playing" or "where is the position". */
+      /* The indicator reads the extended state_host model: transport status
+       * (id 70) and the host's audible position (id 73). The legacy state_core
+       * media fields are frozen and are no longer the page read path. */
       const ink = world.fg;
       g.fill(g.color(ink.r, ink.g, ink.b, 255));
-      g.rect(24, 200, (<i32>world.mediaPos & 127) + 1, 4);
-      if (world.playing != 0) g.circle(212, 202, 10);
+      g.rect(24, 200, (<i32>world.mediaPosMs & 127) + 1, 4);
+      if (world.mediaStatus == TRANSPORT_PLAYING) g.circle(212, 202, 10);
     }
   }
 

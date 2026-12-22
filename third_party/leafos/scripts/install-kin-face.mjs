@@ -83,4 +83,4 @@ if (doGenstyles) {
 	execFileSync('python3', [join(root, 'tools', 'genstyles', 'genstyles.py')], { stdio: 'inherit' });
 }
 console.log(`install-kin-face: OK fonts/${face} atlas ${atlasW}x${atlasH} metrics ${h['sepia_metrics.h'].bytes}B sha ${h['sepia_metrics.h'].sha256.slice(0, 12)}...`);
-console.log('  next: node scripts/build-leafos-wasm.mjs  (then npm test)');
+console.log('  next: npm test; the core artefact is pinned (AS World), and only the creative guest is rebuilt by node scripts/build-creative-guest.mjs');

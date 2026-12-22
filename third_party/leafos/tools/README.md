@@ -7,17 +7,19 @@ Never linked into firmware. The rules that matter here are in `AGENTS.md` §3
 
 There is no `tools/genops` in this repo. The table is the generation spine, but
 it lives with the library that defines the ops, in the pinned
-`third_party/kin-engines` submodule (`gyrfalcon/ops/ops.json` and the KDP
-table). That submodule's own CI gate regenerates and checks the committed
-artefacts; this repo consumes the result and never edits the submodule. Moving
-the pin without that gate green is the drift `AGENTS.md` §3 forbids.
+`third_party/kin-graphics` submodule (`gyrfalcon/ops/ops.json` and the KDP
+table). That family repo's own CI gate regenerates and checks the committed
+artefacts; this repo consumes the result and never edits the submodule. The
+compat symlinks under `third_party/kin-engines` keep old paths working but are
+not a second authority. Moving the pin without that gate green is the drift
+`AGENTS.md` §3 forbids.
 
 What leafos keeps is a RECORD of what the pin claims, in
 `docs/kin-engines-op-surface.json`. `scripts/gen-op-surface.mjs --check`
 re-derives those four claims from the checked-out pin and fails by name on
 drift; it checks the record, it does not generate ops. `scripts/gate.sh` runs
 that row before configure and `tests/leafos-op-surface.test.mjs` is its
-node-side proof. A table edit belongs in `kin-engines`, not here.
+node-side proof. A table edit belongs in `kin-graphics`, not here.
 
 ## golden — capture and compare
 

@@ -958,6 +958,23 @@ LK_WASM_EXPORT int32_t lk_wasm_battery_charging(void);
  * directly with the same bounds rule a (ptr, len) door applies. */
 int32_t lk_wasm_state_read_lane(uint32_t ptr, int32_t cap, int32_t lane_mask);
 
+/* THE GUEST-AUTHORED WORLD'S ONE PUBLISH DOOR. The AS store's TLV+CRC record is
+ * already encoded in guest bytes; this helper copies those bytes VERBATIM into
+ * the ONE host-side published record — no field walk, no re-encode, no second
+ * store. `ptr`/`len` name the guest bytes (a linear-memory offset in the module,
+ * an offset into LK_WASM_DATA_SCRATCH natively); `present` is the guest's named
+ * absence answer. Returns len, or one of the named refusals below. The two
+ * readers are VIEWS of that record, never copies, and answer ABSENT before the
+ * first publish. NOT LK_WASM_EXPORT: this is a host helper, like the lane read. */
+#define LK_WASM_AUTHORED_BYTES 128
+#define LK_WASM_AUTHORED_ABSENT (-4)
+#define LK_WASM_AUTHORED_REFUSED_PRESENT (-1)
+#define LK_WASM_AUTHORED_REFUSED_LEN (-2)
+#define LK_WASM_AUTHORED_REFUSED_PTR (-3)
+int32_t lk_wasm_world_authored(uint32_t ptr, int32_t len, int32_t present);
+const uint8_t *lk_wasm_world_authored_bytes(int32_t *len);
+int32_t lk_wasm_world_authored_present(void);
+
 LK_WASM_EXPORT uint32_t lk_wasm_state_ptr(void);
 LK_WASM_EXPORT int32_t lk_wasm_state_len(void);
 /* The TAIL OFFSET: the core lane's own byte count, and the boundary the

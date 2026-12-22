@@ -13,7 +13,7 @@ contract. The contract itself is `docs/effects/cd-effect.json`.
   sentence in it is a claim the pin then carries: put measurements and contracts
   there, and history here.
 - **The effect** is morpho's, not this repo's:
-  `third_party/kin-engines/morpho/docs/CD_EFFECT.md`. `src/cd.c` is the adapter
+  `third_party/kin-engines/morpho/docs/CD_EFFECT.md`. the retired C CD adapter is the adapter
   only (core words to the library's context, preset-id asserts, one draw op on
   the wire).
 - **The committed CD frame hash** is the `cd_disc` entry of the `goldens` map in

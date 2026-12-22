@@ -3,15 +3,15 @@
  * The core is instantiated with ZERO imports; only the guest imports. The
  * builder DISCOVERS the module's real import list and binds exactly those
  * names — no phantom bindings from the mapping table, and no silent skip —
- * then asserts that the shipped guest's set is the checked-in thirty-nine:
- * thirty-three legacy `leafos` doors (the v8 transform pair, text align, the
+ * then asserts that the shipped guest's set is the checked-in forty:
+ * thirty-four legacy `leafos` doors (the v8 transform pair, text align, the
  * two queue-step doors PLAYING binds to its control ring, the progress ring's
- * motionTo/motionCancel commands and SETTINGS' two generic setting doors)
- * plus six `albatross` doors: the three PLAYING uses (duration, position and
- * the play/pause toggle) and the three the SETTINGS ping-pong sector binds
- * (status, start and stop). The second module is deliberate: those doors need
- * a host that bound noctilio's authority / the WEBSITE bridge and are not part
- * of the 85-door `leafos` handshake table.
+ * motionTo/motionCancel commands, SETTINGS' two generic setting doors and the
+ * one guest→host authored-world publish) plus six `albatross` doors: the three
+ * PLAYING uses (duration, position and the play/pause toggle) and the three the
+ * SETTINGS ping-pong sector binds (status, start and stop). The second module
+ * is deliberate: those doors need a host that bound noctilio's authority /
+ * the WEBSITE bridge and are not part of the 86-door `leafos` handshake table.
  * Blob verbs name guest bytes; this builder copies them into the documented
  * core scratch BEFORE the call, so the core only ever sees (ptr, len) in its
  * own linear memory. No clock lives in either wasm module.
@@ -42,6 +42,19 @@ import { fileURLToPath } from 'node:url';
 export const root = fileURLToPath(new URL('..', import.meta.url));
 export const API = JSON.parse(readFileSync(join(root, 'tools', 'sketch-api.json'), 'utf8'));
 
+/* THE HOST HALF of the authored-world door. These are host-side bounds and
+ * NAMED REFUSALS, not product C facts: the door is implemented here, so its
+ * contract is stated here once. The byte cap must cover the pin's whole
+ * record plus its trailing CRC — tests/leafos-abi.test.mjs re-derives that
+ * length from RECORDS and refuses a cap that has gone stale. */
+export const AUTHORED_BYTES = 128;
+export const AUTHORED_REFUSALS = Object.freeze({
+  present: -1, len: -2, ptr: -3, absent: -4,
+});
+const AUTHORED_REFUSED_PRESENT = AUTHORED_REFUSALS.present;
+const AUTHORED_REFUSED_LEN = AUTHORED_REFUSALS.len;
+const AUTHORED_REFUSED_PTR = AUTHORED_REFUSALS.ptr;
+
 /* One lane bit per RECORDS row, whose order IS the pinned record-op order.
  * Both the C helper and the AS façade derive their masks the same way, so a
  * new record op moves all three views rather than one hand-typed literal. */
@@ -62,8 +75,9 @@ const stateOp = (name) => {
   assert.ok(op && op.opcode !== undefined, `the pinned table has no ${name} opcode`);
   return op.opcode;
 };
-const STATE_HOST_OP = stateOp('state_host');
-const MOTION_STATE_OP = stateOp('motion_state');
+export const STATE_CORE_OP = stateOp('state_core');
+export const STATE_HOST_OP = stateOp('state_host');
+export const MOTION_STATE_OP = stateOp('motion_state');
 /* The shipped src/entry.ts closes over exactly these thirty-one verbs. The
  * generated façade declares the full mapping, but asc tree-shakes every
  * uncalled wrapper, so the module's import set — not the façade's source —
@@ -73,6 +87,9 @@ const MOTION_STATE_OP = stateOp('motion_state');
  *   + lk_wasm_state_read_lane the guest's lane copy door: the core's record
  *                         is in the core's memory, and a sketch asks for only
  *                         the lanes it will read.
+ *   + lk_wasm_world_authored the ONE guest→host fact door: the AS store's
+ *                         encoded TLV+CRC bytes are published verbatim to
+ *                         the host; no field door and no second store.
  *   + lk_wasm_toggle_play Device.togglePlay() stopped synthesising an
  *                         addressless tap, which the core routes BY SCREEN
  *                         and refuses off PLAYING.
@@ -118,6 +135,7 @@ export const EXPECTED_SHIPPED_IMPORTS = Object.freeze([
   'lk_wasm_setting_get', 'lk_wasm_setting_set',
   'lk_wasm_sketch_begin', 'lk_wasm_sketch_color', 'lk_wasm_sketch_flush',
   'lk_wasm_sketch_stream', 'lk_wasm_state_read_lane', 'lk_wasm_style',
+  'lk_wasm_world_authored',
   'lk_wasm_text_align', 'lk_wasm_text_p5', 'lk_wasm_toggle_play',
   'lk_wasm_transform', 'lk_wasm_transform_reset',
   'albatross.alb_as_media_duration', 'albatross.alb_as_media_position',
@@ -180,17 +198,70 @@ export const ASC_BASE_ARGS = Object.freeze([
   '--runtime', 'stub', '--use', 'abort=', '--use', 'trace='
 ]);
 
-/* A core built from THIS SOURCE, for the gates that need the state channel:
- * the committed dist/leafos-core.wasm is the last RELEASE's bytes and cannot
- * export an adjective the release has not published yet (AGENTS.md §7). The
- * build is 1.7 s here and lands in a scratch dir, never in dist/. */
-export function buildCore(outDir = mkdtempSync(join(tmpdir(), 'leafos-core-'))) {
-  const result = spawnSync(process.execPath, [join(root, 'scripts', 'build-leafos-wasm.mjs'),
-                                              '--out', outDir],
-                           { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-  assert.equal(result.status, 0,
-    `the core wasm build failed:\n${result.stdout}\n${result.stderr}`);
-  return join(outDir, 'leafos-core.wasm');
+/* THE CORE THE GUEST PROOFS RUN AGAINST IS THE PUBLISHED ARTEFACT.
+ *
+ * This used to compile product C sources from THIS tree into a scratch wasm,
+ * because the local core had doors the pin had not published. The local C core
+ * is going away: the proof surface is the pinned wasm for the stable doors,
+ * and the AS store / generated views for the facts a C producer used to emit.
+ * A guest fact a gate needs that the pin cannot emit is now WRITTEN into the
+ * state lane by `withStateLanes` below from the generated record, never by a
+ * scratch C build. `outDir` is accepted so callers need no second shape; it
+ * is not used, because there is nothing to build. */
+export function buildCore(_outDir = undefined) {
+  return CORE_WASM;
+}
+
+/* Build one LANE — [record op, u8 payload length, TLVs] — from the pin's own
+ * record rows. Ids and widths come from RECORDS/encodeRecord; only the lane
+ * opcode comes from the generated ops table through stateOp above. This is the
+ * host half of the state channel: a gate states its facts and the bytes are
+ * encoded exactly as the pin defines them. */
+export function stateLane(name, fields = {}) {
+  const op = name === 'state_core' ? STATE_CORE_OP
+    : name === 'state_host' ? STATE_HOST_OP
+      : name === 'motion_state' ? MOTION_STATE_OP
+        : assert.fail(`no generated record lane named ${name}`);
+  const payload = encodeRecord(name, fields);
+  if (payload.length > 255) assert.fail(`${name} lane is too long for its u8 length`);
+  return Uint8Array.from([op, payload.length, ...payload]);
+}
+
+/* A core-like host whose state lanes are AUTHORED FROM THE GENERATED VIEW.
+ * All drawing doors stay on the published wasm; only the three state readback
+ * functions are replaced, and only for this host object. `absent` is the named
+ * no-record answer: a zero length and a zero pointer, never a screen-0 record.
+ * The lane bytes live in the host scratch above __heap_base, so no test writes
+ * into the core's own arena. */
+export function withStateLanes(core, { coreFields = {}, hostFields, motionFields, absent = false } = {}) {
+  if (absent) {
+    return { ...core, exports: {
+      ...core.exports,
+      lk_wasm_state_ptr: () => 0,
+      lk_wasm_state_len: () => 0,
+      lk_wasm_state_core_len: () => 0,
+    } };
+  }
+  const coreLane = stateLane('state_core', coreFields);
+  const hostLane = hostFields === undefined ? null : stateLane('state_host', hostFields);
+  const motionLane = motionFields === undefined ? null : stateLane('motion_state', motionFields);
+  const total = coreLane.length + (hostLane?.length ?? 0) + (motionLane?.length ?? 0);
+  const at = core.exports.lk_wasm_heap_base() >>> 0;
+  const need = at + total;
+  if (need > core.exports.memory.buffer.byteLength) {
+    core.exports.memory.grow(Math.ceil((need - core.exports.memory.buffer.byteLength) / 65536));
+  }
+  const bytes = new Uint8Array(core.exports.memory.buffer);
+  bytes.set(coreLane, at);
+  let p = at + coreLane.length;
+  if (hostLane) { bytes.set(hostLane, p); p += hostLane.length; }
+  if (motionLane) bytes.set(motionLane, p);
+  return { ...core, exports: {
+    ...core.exports,
+    lk_wasm_state_ptr: () => at,
+    lk_wasm_state_len: () => total,
+    lk_wasm_state_core_len: () => coreLane.length,
+  } };
 }
 
 export function compileSketch(source, label = 'sketch') {
@@ -225,11 +296,11 @@ export function importNames(module) {
 }
 
 /* Named assertion, shared by the page, World, replay and byte-proof gates:
- * the module either imports the shipped thirty-three + six or the test fails
+ * the module either imports the shipped thirty-four + six or the test fails
  * by name with the actual and expected sets in the diff. */
 export function assertShippedImportSet(module) {
   assert.deepEqual(importNames(module), [...EXPECTED_SHIPPED_IMPORTS],
-    'the shipped AS module must import exactly the 33 sketch doors and the 6 Albatross doors');
+    'the shipped AS module must import exactly the 34 sketch doors and the 6 Albatross doors');
 }
 
 /* Arm the capture recorder at a segment boundary, pointing at the core's OWN
@@ -399,6 +470,25 @@ export async function instantiateSketch(moduleOrPath, core,
           .set(srcBytes.subarray(at, at + need));
         return need;
       };
+    } else if (i.name === 'lk_wasm_world_authored') {
+      /* The one guest→host authored fact door: copy the guest's OWN encoded
+       * record out verbatim and keep it as the host's published world. The
+       * native helper does the same copy into one bridge record; a refusal
+       * names why and leaves the last published bytes alone. */
+      host[i.name] = (ptr, len, present) => {
+        count(i.name);
+        const n = len | 0;
+        if (present !== 0 && present !== 1) return AUTHORED_REFUSED_PRESENT;
+        if (n < 0 || n > AUTHORED_BYTES) return AUTHORED_REFUSED_LEN;
+        if (((ptr >>> 0) + n) > guest.memory.buffer.byteLength)
+          return AUTHORED_REFUSED_PTR;
+        host[i.name].published = {
+          len: n,
+          present,
+          bytes: new Uint8Array(guest.memory.buffer, ptr >>> 0, n).slice(),
+        };
+        return n;
+      };
     } else if (i.name === 'lk_wasm_sketch_frame') {
       /* THE SEGMENT DOOR, still bound: a consumer that asks for it still gets
        * the last CLOSED segment — the shipped entry no longer imports it, and
@@ -496,7 +586,26 @@ export function appendStateHost(core, values = {}) {
     label: values.label ?? 'KIN',
     /* Undefined is OMITTED, not zero: a record with no cover field is "the
      * shell bound no resource", which is the path a page must not blit. */
-    cover: values.cover
+    cover: values.cover,
+    /* Extended media/queue model fields (state_host ids 70..84). The shell
+     * mirrors the leafOS-authored fields verbatim and supplies the host-fact
+     * fields from the audible player; these defaults are the documented
+     * absent-lane defaults (idle, no cursor, unknown duration, no asset). */
+    media_status: values.mediaStatus ?? 0,
+    media_release_id: values.mediaReleaseId ?? 0,
+    media_track_no: values.mediaTrackNo ?? 0,
+    media_pos_ms: values.mediaPosMs ?? 0,
+    media_dur_ms: values.mediaDurMs ?? -1,
+    queue_index: values.queueIndex ?? 0xffff,
+    queue_count: values.queueCount ?? 0,
+    queue_repeat: values.queueRepeat ?? 0,
+    queue_context: values.queueContext ?? 0,
+    media_refusal: values.mediaRefusal ?? 0,
+    media_audio_asset: values.mediaAudioAsset ?? -1,
+    media_codec: values.mediaCodec ?? 0,
+    media_bits: values.mediaBits ?? 0,
+    media_channels: values.mediaChannels ?? 0,
+    media_rate: values.mediaRate ?? 0
   });
   const at = core.exports.lk_wasm_heap_base() >>> 0;
   const mem = new Uint8Array(core.exports.memory.buffer);

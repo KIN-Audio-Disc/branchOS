@@ -1,10 +1,10 @@
 # The leafOS song catalog — format, reader, and backend contract
 
-> **Boundary:** this file specifies the song-catalog format; `src/pack.c` reads the pica pack descriptor, a different in-tree catalog notion. The canonical device playback split is `site/docs/AUDIO_PLAYBACK_STATE.md`; leafOS names an asset id, while the device resolves bytes.
+> **Boundary:** this file specifies the song-catalog format; the retired C catalog TU reads the pica pack descriptor, a different in-tree catalog notion. The canonical device playback split is `site/docs/AUDIO_PLAYBACK_STATE.md`; leafOS names an asset id, while the device resolves bytes.
 
-> **Status: specification. Nothing in this tree implements it.** `src/layers.c` is
+> **Status: specification. Nothing in this tree implements it.** the retired C layer TU is
 > a stub file: the four layer bodies keep their visibility check and a documented
-> contract, and paint nothing (`src/layers.c:1-11`). Every layout below therefore
+> contract, and paint nothing (the retired C layer TU). Every layout below therefore
 > feeds a contract, not code. The format is frozen by *this* file until a version
 > bump; the two places it bites first are `record_stride` and the size table, so
 > both are stated as arithmetic a reader can redo with a calculator.
@@ -32,13 +32,13 @@
 
 LIBRARY and NOWPLAY have a layout and nothing to draw. The layout is written down
 in the stub contracts — eight crate rows at `y = 60 + i*12` with the accent box at
-`x 52..188` (`src/layers.c:57-58`), a NOWPLAY bar at `x 20..220, y 150`
-(`src/layers.c:59`), `"library"` plus an ART line at `y=30/44`
-(`src/layers.c:46-47`) — and every one of those bodies returns immediately after
+`x 52..188` (the retired C layer TU), a NOWPLAY bar at `x 20..220, y 150`
+(the retired C layer TU), `"library"` plus an ART line at `y=30/44`
+(the retired C layer TU) — and every one of those bodies returns immediately after
 its visibility check. The only row identity that exists today is
 `lk_crate.ids[LK_CRATE_MAX][LK_ARTID_LEN]`: 32 handles of 12 bytes holding the
 literal strings `ART0`..`ART7` (`include/leafos/leafos_core_registry.h:103`, seeded
-at `src/registry.c:139-152`). That is a placeholder for a catalog, not one.
+at the retired C registry TU). That is a placeholder for a catalog, not one.
 
 The drawing primitives already exist and were each proven on their own:
 
@@ -48,7 +48,7 @@ The drawing primitives already exist and were each proven on their own:
 | true-colour blit | `gyrfalcon/include/gyrfalcon_color.h:419` (`c_image`) | packed RGB222, stride-aware, **1:1 only — no scaling anywhere in the engine** |
 | work-buffer writer | `gyrfalcon/include/gyrfalcon_color.h:443` (`c_quantize_frame`) | legacy Bayer 4x4 pass (superseded by `site/docs/QUANTIZATION_AUTHORITY.md`), exact levels snap, panel coordinates |
 | cover binding | `include/leafos/leafos_core.h:296` (`lk_cover_bind`), `:310` (`lk_cover_blit_rows`) | a pointer, a stride, a row range — never a copy |
-| the draw site | `src/draw.c:176-177`; screen rows at `src/draw.c:53` (`k_screen_cover[3] = {0,1,1}`) | where a blitted image lands: between the wash and the layers |
+| the draw site | the retired C draw TU; screen rows at the retired C draw TU (`k_screen_cover[3] = {0,1,1}`) | where a blitted image lands: between the wash and the layers |
 
 What is missing is the **catalog model**: identity, ordering, text, images of
 several sizes, and the contract that serves them. The web consumer already
@@ -65,7 +65,7 @@ at `services/processing/src/contract.ts:102-106`).
 storage; the emulator has the same bytes in memory after one fetch. Both go through
 the same read abstraction (§4.1), so there is one code path and one set of hashes —
 the discipline the cover surface adopted for a single image
-(`include/leafos/leafos_core.h:220-233`, `src/draw.c:34-42`), extended to a file
+(`include/leafos/leafos_core.h:220-233`, the retired C draw TU), extended to a file
 that is far larger than any RAM this machine has.
 
 ## 2. Domain model
@@ -141,7 +141,7 @@ window.
 |---|---|---|---|
 | LIBRARY row label | `x 68..188` | **20** | image column 12 px at `x 52`, 4 px gutter, accent box right edge 188: `(188 - 68 + 1) / 6 = 20.17` |
 | LIBRARY header line (`y=44`) | `x 8..232` | 37 → use **32** | `(232 - 8 + 1) / 6 = 37.5`; 5 cells held back for the indicator layer |
-| NOWPLAY title / line | `x 20..220` | **33** | the bar's own inset (`src/layers.c:59`): `(220 - 20 + 1) / 6 = 33.5` |
+| NOWPLAY title / line | `x 20..220` | **33** | the bar's own inset (the retired C layer TU): `(220 - 20 + 1) / 6 = 33.5` |
 | crate grid cell (not built) | 48 px cell, 4 px inset | **6** | `(48 - 8) / 6 = 6.67` |
 
 The rule: **truncate to the longest prefix that fits, never wrap, never reflow.**
@@ -164,7 +164,7 @@ One file, one namespace of **file-relative** u32 offsets, four regions:
 ```
 
 Everything is little-endian and is written and read field by field, exactly as
-`src/save.c:16-35` does it, so no struct layout, packing pragma or ABI assumption
+the retired C save TU does it, so no struct layout, packing pragma or ABI assumption
 leaks into the format.
 
 ### 3.1 Header
@@ -212,7 +212,7 @@ tell which algorithm to re-run.
 
 The CRC covers the whole file, images included, because a torn write does not
 respect sections. It is the same polynomial and the same `0xFFFFFFFF` conditioning as
-`src/save.c:37-46` (`crc_step`), fed with the CRC field itself as four zero bytes —
+the retired C save TU (`crc_step`), fed with the CRC field itself as four zero bytes —
 a two-call update, not a second algorithm. It doubles as the file's identity (§4.4).
 
 ### 3.2 Size table — a set, not a choice
@@ -236,7 +236,7 @@ Three facts force a *set* rather than one chosen size:
    or draw nothing — and both require knowing the size is absent, which is what a
    declared table gives it.
 2. **A row image is bounded by the row pitch.** LIBRARY rows are 12 px apart
-   (`src/layers.c:57`). A row image taller than 12 px overlaps the next row, so the
+   (the retired C layer TU). A row image taller than 12 px overlaps the next row, so the
    row tier is ≤ 12x12 or the layout changes (O15).
 3. **Cost is dominated by the largest tier, so membership must vary per record.** A
    240x240 face is 57,600 B at RGB222 and 172,800 B at RGB888 *before* compression.
@@ -504,7 +504,7 @@ iteration order — §8).
 
 **Decode is row-streaming, and that is why the row-granular blit mattered.**
 `lk_cover_blit_rows` already blits a row *range* from a pointer with a stride
-(`include/leafos/leafos_core.h:300-310`, `src/draw.c:88-150`), so the decoder emits
+(`include/leafos/leafos_core.h:300-310`, the retired C draw TU), so the decoder emits
 one line at a time:
 
 ```
@@ -613,8 +613,8 @@ panel coordinates, so image placement no longer affects pixel values. The layout
   `third_party/kin-engines/sepia/docs/SEPIA_ARCHITECTURE.md:343-350` §15.1). The
   correct form is visible in the pin at
   `third_party/kin-engines/gyrfalcon/src/prims_rect.c:27-48`, and this repo already
-  follows it where it matters (`src/draw.c:107-146` intersects in `int64_t`,
-  `src/draw.c:142` refuses a row offset that `size_t` cannot represent).
+  follows it where it matters (the retired C draw TU intersects in `int64_t`,
+  the retired C draw TU refuses a row offset that `size_t` cannot represent).
 - `size_count` is 1..4 and `version` is u16 but validated ≤ 255, so no in-band value
   needs a widening.
 - Offsets are u32, which caps one file at 4 GiB. That is not a limit worth widening
@@ -853,7 +853,7 @@ Read counts per operation, from the layout (all bounded by the header):
 ### 4.2 No resident index; a window is one read
 
 A library of thousands of records cannot keep its record table in RAM. The LIBRARY
-window is **8 records** (`src/layers.c:57`: eight rows), so a screen reads exactly
+window is **8 records** (the retired C layer TU: eight rows), so a screen reads exactly
 
 ```
 read(ctx, off_records + (uint64_t)start * record_stride,
@@ -927,7 +927,7 @@ are in the header, so one read establishes identity.
   `catalog-io-failure`).
 - The save blob's selection is clamped to `cat_count` on attach, because the catalog
   can change between boots and `LK01` cannot know
-  (`src/save.c:120-127`); `crate count` is a `u8` clamped to `LK_CRATE_MAX` (32), so
+  (the retired C save TU); `crate count` is a `u8` clamped to `LK_CRATE_MAX` (32), so
   a catalog larger than 32 entries cannot round-trip its selection through `LK01` as
   it stands. That is a format fact that constrains O10.
 
@@ -966,7 +966,7 @@ keep the budget honest:
   from the caller's arena by `lk_init` — never file-scope statics. The precedent and
   the reason are in `include/leafos/leafos_core.h:194-197`: two cores in one process
   must not share a wheel, and the same holds for a ring buffer (D3/D5).
-- `src/draw.c:29-32` is the enforcement point: `sizeof(lk_core) + work + fb <=
+- the retired C draw TU is the enforcement point: `sizeof(lk_core) + work + fb <=
   LK_CORE_ARENA_BYTES` is a `_Static_assert`, so a field added here that outgrows the
   arena is a build failure, not a NULL core in the field. The 1,024 + 768 + 4,128 +
   720 of buffers are not part of `sizeof(lk_core)` unless they are made members, and
@@ -1001,7 +1001,7 @@ sorting *on attach* is impossible now, because there is no resident index to sor
 
 This is a consequence of streaming that must be stated rather than discovered. A
 240x240 face at RGB444 and 3x compression is ~28,800 B. `lk_draw` repaints the whole
-frame every tick (`src/draw.c:157-181`), so a face blitted from the file is a face
+frame every tick (the retired C draw TU), so a face blitted from the file is a face
 **decoded from the file every tick**:
 
 - 28,800 B × 60 Hz = **1,728,000 B/s** sustained from removable storage, per face on
@@ -1018,7 +1018,7 @@ what each needs:
 |---|---|---|
 | resident decoded plane in the arena | 57,600 B | **no** — 4.3x the headroom |
 | resident compressed payload for the current face | ~28,800 B | **no** — 5,264 B free |
-| retain the face in `work` and stop repainting that rect | a draw-policy change: the backdrop wash (`src/draw.c:166-168`) must skip the face rect, and every overlay drawn on top must be **idempotent** (identical pixels every tick) | **yes** — `work` is persistent memory, so no new RAM and no new engine verb; the risk is an overlay that blends |
+| retain the face in `work` and stop repainting that rect | a draw-policy change: the backdrop wash (the retired C draw TU) must skip the face rect, and every overlay drawn on top must be **idempotent** (identical pixels every tick) | **yes** — `work` is persistent memory, so no new RAM and no new engine verb; the risk is an overlay that blends |
 
 Recommendation: the third, with the idempotence requirement made a gate once the
 layers exist, and the decision recorded as O14. Until it is settled the honest
@@ -1028,13 +1028,19 @@ machine cannot pay or a resident plane it does not have. This document therefore
 **does not promise 60 Hz full-bleed faces**, and says so rather than leaving a
 reader to discover it.
 
-## 5. The C API
+## 5. The C API — history
+
+**Status: history.** This is the unimplemented C-core API proposal, kept with
+the format it was written beside; it is not a live authoring surface. The
+AS-only tree authors library facts in the one World, and the canonical rows
+stay in kin-engines/catalog (`docs/ADR/0001-the-wire-is-the-interface.md`).
+The names below are the historical record of that proposal.
 
 House style of `include/leafos/leafos_core.h`: total functions, integer only, no
 allocation, NULL-safe, bounded.
 
 ```c
-#define LK_CAT_ROWS 8          /* LIBRARY rows (src/layers.c:57)                */
+#define LK_CAT_ROWS 8          /* LIBRARY rows (the retired C layer TU)                */
 #define LK_CAT_TEXT_MAX 40     /* 33 cells + NUL + margin for a wider window    */
 
 typedef struct {
@@ -1148,7 +1154,7 @@ Three levels, each with its own refusal, and none of them repairs anything:
 
 | Level | When | On refusal |
 |---|---|---|
-| **the file** (`attach`) | header, identity, size table, section arithmetic | negative code, **nothing bound, previous handle intact** — the same failure-atomic rule as `lk_load` (`src/save.c:86-104`) and the same "a rejection must not bind, and must not silently unbind either" rule as `lk_cover_bind` (`src/components/medallion.c`) |
+| **the file** (`attach`) | header, identity, size table, section arithmetic | negative code, **nothing bound, previous handle intact** — the same failure-atomic rule as `lk_load` (the retired C save TU) and the same "a rejection must not bind, and must not silently unbind either" rule as `lk_cover_bind` (the retired C medallion TU) |
 | **the window** (`row`, `window`, `find`) | one record's fields — string bounds, NUL at `off+len`, UTF-8 well-formedness, ASCII-only folds, the empty-fold rule and the `-3` cases of §3.3, descriptor arithmetic, `raw_len`, alignment, sortedness within the window | the whole window is refused: nothing is written, nothing is drawn, `cat_fault` set for an I/O failure; a *content* refusal returns `-3` (bad field) or `-4` (bad descriptor) and the caller draws no catalog content |
 | **the image** (`image_line`) | codec known, `comp_len`/`raw_len` bounds, decode progressing, mask flag legal for the blit | negative, no pixels for that line; lines already blitted stay (which is the argument for O22) |
 
@@ -1176,7 +1182,7 @@ host-triggered check, never part of the draw path.
 ## 6. Render contract
 
 The layers paint nothing today. This section is the mapping a body must implement,
-and it is the only place that depends on `src/layers.c`'s numbers. Under the
+and it is the only place that depends on the retired C layer TU's numbers. Under the
 historical strategy (B) the dither is applied once by the frame writer (§3.6,
 superseded by `site/docs/QUANTIZATION_AUTHORITY.md`), so image placement no
 longer constrains pixel values and none of these origins has to be 4-aligned.
@@ -1198,7 +1204,7 @@ bump, no re-bake, no new field.
 | row label | `(68, 60 + 12i + 2)`, 20 cells | `title` (the fold), already truncated by `lk_catalog_fit` | impossible — `title` is required (§2) and its fold is non-empty by contract (§3.3) |
 | accent box | `x 52..188` on row `selection - cat_win_start` | `lk_selection` (`include/leafos/leafos_core.h:270`) | the box still draws; there is no "no selection" state |
 | header `"library"` | `(8, 30)`, 6x8 | literal | — |
-| header ART line | `(8, 44)`, 32 cells | the **selected** row's `line` (the fold) | falls back to the crate handle (`ART0..7`, `src/registry.c:139-152`) |
+| header ART line | `(8, 44)`, 32 cells | the **selected** row's `line` (the fold) | falls back to the crate handle (`ART0..7`, the retired C registry TU) |
 
 The row band is 12 px and the image is 12 px, so the image *is* the row: it cannot
 overlap its neighbour and needs no band clip — one `lk_catalog_image_line` per row,
@@ -1209,7 +1215,7 @@ than an oversight.
 Unbound behaviour: with no catalog attached (or faulted), LIBRARY draws today's
 `ART0..7` labels from the crate array, so every existing frame stays byte-identical
 when nothing is attached — the guarantee cover art made for its unbound case
-(`src/draw.c:170-177`).
+(the retired C draw TU).
 
 ### 6.2 Crate grid — not built
 
@@ -1222,7 +1228,7 @@ file.
 
 | Element | Geometry | Source | When absent |
 |---|---|---|---|
-| face | `(0,0)`, 240x240, line-streamed | the `(240,240)` tier of the selected record | nothing is blitted: the backdrop wash shows (`src/draw.c:176-177` early-outs), text still draws |
+| face | `(0,0)`, 240x240, line-streamed | the `(240,240)` tier of the selected record | nothing is blitted: the backdrop wash shows (the retired C draw TU early-outs), text still draws |
 | title | `(20, 190)`, 33 cells | `title` (the fold) | — (required, and its fold is non-empty) |
 | line | `(20, 202)`, 33 cells | `line` (the fold) | nothing on that row; no placeholder — this covers both `line_len == 0` and `line_fold_len == 0` (§3.3) |
 | progress trough | `x 20..220`, `y 150` | literal | — |
@@ -1393,7 +1399,7 @@ condition, because "it passes" is only evidence if a mutation makes it fail
 | `catalog-io-failure` | does a short read draw nothing? | a `read` that fails or returns fewer bytes than asked at any point — mid-window, mid-string, mid-payload — renders a partially-read record as if it were real. The required behaviour: refuse, set the sticky fault, draw no catalog content, and stay deterministic |
 | `catalog-seek` | is a window at *N* the same as the slice? | the 8 records read at `off_records + N*stride` differ from records `N..N+7` of a sequential read of the whole table; also covers `find` at every boundary (first, last, missing, duplicate) |
 | `catalog-swap` | does a rebind invalidate everything? | attaching catalog B leaves any offset, window or generation from A observable; a swapped card renders stale offsets instead of faulting; re-attaching A's identity is not treated as the same catalog |
-| `catalog-budget` | does the state fit? | `sizeof(lk_core) + work + fb > LK_CORE_ARENA_BYTES` (already a build failure at `src/draw.c:29-32`), or peak decode state + buffers + rows exceeds the 13,456 B budget of §4.5, or a fixture file exceeds the flash budget line for its record count |
+| `catalog-budget` | does the state fit? | `sizeof(lk_core) + work + fb > LK_CORE_ARENA_BYTES` (already a build failure at the retired C draw TU), or peak decode state + buffers + rows exceeds the 13,456 B budget of §4.5, or a fixture file exceeds the flash budget line for its record count |
 | `catalog-truncation` | does text stay in its window? | a 63-byte fold in a 20-cell row draws more than 20 cells, wraps, or lands one pixel outside `x 68..188`; asserted on the dirty-line mask (no line outside the row band changes) as well as the ink bbox |
 | `catalog-fold-determinism` | is the fold the one the algorithm names? | folding a fixture's canonical string at the header's `fold_version` gives a different byte sequence on two runs, two hosts, or two producer builds; or the same string folds differently under `LC_ALL=C` and under a UTF-8 locale (no ICU, no locale-sensitive case rules — §3.3.1); or a blob whose `fold_version` disagrees with the version that actually produced its folds is accepted, and a host re-folding it at the recorded version cannot reproduce the bytes. A different version **may** produce different bytes; the gate asserts that the difference is *recorded*, not that it is impossible |
 | `catalog-fold-nosplit` | does truncation leave valid text? | cutting a canonical string to any prefix length 1..63 leaves a byte sequence that is not well-formed UTF-8 — a dangling lead byte or a truncated continuation — for any fixture containing 2-, 3- or 4-byte code points; or a stored canonical whose last code point runs past `off + len` (so the NUL lands mid-sequence) is read instead of refused with `-3`; or copying into `lk_cat_row`'s 39-byte cap splits a code point |
@@ -1416,7 +1422,7 @@ reference to O22 still lands on the checksum question.
 tens, or a library of thousands? *For thousands:* the format scales arithmetically
 (§4.3 allows 200k records with per-record faces), and storage is expandable — that is
 the premise of §4. *Against:* §3.9 shows records × tiers dominates bytes, `LK01`'s
-`crate count` is a `u8` clamped to 32 (`src/save.c:120-127`) so selection cannot
+`crate count` is a `u8` clamped to 32 (the retired C save TU) so selection cannot
 round-trip past 32, and there is no text-entry input in the tree
 (`host/sim_input.h` has wheel, tap, hold, swipe). *Recommendation:* size the format
 for **100,000** (nothing in it changes), but ship v1 with a curated crate and treat
@@ -1462,7 +1468,7 @@ visible?** At 8 rows starting `y = 60`: pitch 12 ends at 152; pitch 16 at 188 (s
 rows); pitch 20 at 220 (8 rows, inside the aperture chord); pitch 24 ends at 252, which
 **does not fit**, so 24x24 row images cost a visible row (7). *For taller:* a 24 px row
 is far more legible and a 24x24 thumb is 576 B. *Against:* it changes the documented
-LIBRARY ledger (`src/layers.c:57`), the text row, and §2's cell arithmetic.
+LIBRARY ledger (the retired C layer TU), the text row, and §2's cell arithmetic.
 *Recommendation:* keep 12 px for v1; if legibility is the complaint, move the pitch to
 16 and keep 12x12 images — 4 px of leading for zero flash and no new tier.
 
@@ -1623,7 +1629,7 @@ nobody has seen.
 `pica/docs/FORMAT_V2.md` is the wire authority — this section records what
 leafOS does with it, not what the wire is.
 
-**One parser, and it is the pin's.** `src/pack.c` is the only translation unit
+**One parser, and it is the pin's.** the retired C catalog TU is the only translation unit
 in this repo that includes `<pica/pica.h>`. The mount calls `pica_open`; the
 release list calls `pica_record_at` and `pica_string_fold`; the tile and the
 medallion call `pica_release_art_at`. There is no second decoder, no byte
@@ -1647,7 +1653,7 @@ was 1,103,671 B for 16 releases at `619ce71` — with
 The record pass is linear **because `pica_record_at` is not**: it walks from
 `records_off` on every call, so asking it for all 213 records in one sweep reads
 1,506,556 B (measured: the transport's two-pass fill is 3,013,112 B,
-`tests/test_pack_bind.c --gate mount`) — more than the image. `src/pack.c`
+`tests/test_pack_bind.c --gate mount`) — more than the image. the retired C catalog TU
 therefore advances a CATALOG CURSOR (`pica_record_end` gives the next record's
 offset; a one-record view of the catalog lets `pica_record_at` parse it). pica
 still reads and validates every byte; the cursor only says where this step's
@@ -1662,7 +1668,7 @@ cursor.
 
 **The grid's row count is armed, and that is not decoration.** Every INPUT path
 resolves against `crate.count`, not against the render's list: the pointer tap
-rejects `cell >= c->reg.crate.count` (`src/input.c:395-398`), the absolute
+rejects `cell >= c->reg.crate.count` (the retired C input TU), the absolute
 select repeats the bound (`:515-519`), and the wheel clamps its selection to it
 (`:107-113`). A mount that left the demo eight in place therefore painted
 sixteen cells and made cells 8..15 **untappable and unselectable** — a second
@@ -1672,19 +1678,19 @@ never reach PLAYING. Measured both ways on one probe: with the count at 8,
 `20/20 Y`. So
 `lk_pack_mount` arms `crate.count` to the release count and `lk_pack_unmount`
 restores the crate's own and clamps a cursor that no longer has a cell under it
-(`src/pack.c` mount/unmount). Gates: `pack-reach` (all 20 by index, a pointer
+(the retired C catalog TU mount/unmount). Gates: `pack-reach` (all 20 by index, a pointer
 tap on the ninth drawn tile, and the unmounted grid refusing cell 8 again) and
 `browse-pack` (a tap on cell 12 selects release 12 and opens PLAYING).
 
 **One persisted byte, named.** `crate.count` IS in the save blob
-(`src/save.c:92`, offset 37), so a save taken while a catalog is mounted records
+(the retired C save TU, offset 37), so a save taken while a catalog is mounted records
 20 rows, and a resume without the catalog would show that many placeholder
 cells. On the device the pack is the catalog in flash and is remounted at boot,
 so the two agree. `PACKSTATE` (`tests/test_core.c`) states the claim exactly:
 the mounted blob differs from the plain core's in byte 37 **and in no other
 byte** (46 bytes total, `LK_SAVE_LEN` 32), and after the unmount the two blobs
 are byte-identical. The transport's queue is deliberately NOT in that blob:
-`src/pack.c` static-asserts `LK_SAVE_LEN == 32` so a queue byte cannot creep
+the retired C catalog TU static-asserts `LK_SAVE_LEN == 32` so a queue byte cannot creep
 into the wire.
 
 **The grid cell** is the same 52 px tile as before: the placeholder ink first
@@ -1700,7 +1706,7 @@ the historical strategy (§3.6) is no longer live policy — see
 `site/docs/QUANTIZATION_AUTHORITY.md`. The medallion is
 quantised once into the medallion snapshot at 176x176 — the same pipeline, the
 same matrix and the same exact-level snap the host-bound cover gets
-(`src/components/medallion.c` `lk_cover_resample`) — and the end-of-frame pass leaves those exact
+(the retired C medallion TU `lk_cover_resample`) — and the end-of-frame pass leaves those exact
 levels alone. Both artefacts are read per release, never per record.
 
 **The caption is the lead track's title, and that is a wire limit.**
@@ -1728,7 +1734,7 @@ the BASE disc + rim + pip.
 
 **What is deliberately not here.** A scaler (the renderer has none), art in the
 record section (v2 moved it to the release), a per-frame copy of the image, and
-a second dither. `src/pack.c` owns one 61,952 B decode buffer — a buffer, not
+a second dither. the retired C catalog TU owns one 61,952 B decode buffer — a buffer, not
 state: pica fills it immediately before the frame that reads it and no refusal
 path reads it.
 
@@ -1739,7 +1745,7 @@ transport side: **NEXT and PREV walk the TRACKS of the release you are on;
 a ONE-TRACK release steps to the neighbouring release.**
 
 Before this the transport arithmetic was
-`sel = (sel + 1) % crate.count` (`src/input.c`, `playing_next_prev`).
+`sel = (sel + 1) % crate.count` (the retired C input TU, `playing_next_prev`).
 `crate.count` is BROWSE's **row count** — one row per RELEASE (§12) — so a
 press moved the user to a different **album**, and on the last release it
 wrapped to the first. There was no track transport at all; the grid cursor was
@@ -1749,14 +1755,14 @@ persists in the save blob and it is what the medallion shows).
 **The queue is the pin's.** `weaver` (kin-engines, same pin) is a fixed-capacity
 (64), no-heap, integer-only queue of `(release_id, track_no)` entries with a
 playback cursor and three repeat modes; its wire and semantics are
-`weaver/docs/FORMAT.md`. `src/pack.c` is the only translation unit that includes
+`weaver/docs/FORMAT.md`. the retired C catalog TU is the only translation unit that includes
 `<weaver/weaver.h>`, exactly as it is the only one that includes
 `<pica/pica.h>` — and that is structural, not stylistic: weaver's loaders read
 the catalog **through pica** (`weaver/src/load_pica.c` calls `pica_record_at`
 and nothing else), so the order the transport walks is the pin's parser's
 answer, not a second enumeration written here.
 
-**One loader, one trigger.** `queue_load_current` (`src/pack.c`) loads the
+**One loader, one trigger.** `queue_load_current` (the retired C catalog TU) loads the
 release `lk_pack_current` names, via `weaver_load_release`, which returns the
 records sharing that `album_id` **sorted by `track_no`**. It is called:
 
@@ -1772,7 +1778,7 @@ holds a queue, and holding the previous release's tracks under the new
 release's medallion would play the wrong album. An empty queue makes NEXT/PREV
 refuse with `NO RECORDS`.
 
-**Three outcomes, each named** (`src/input.c`, `playing_next_prev`):
+**Three outcomes, each named** (the retired C input TU, `playing_next_prev`):
 
 | outcome | return | what the user sees |
 |---|---|---|
@@ -1791,7 +1797,7 @@ because a load is not a settings reset (`weaver.h`).
 catalog's region (`leafos_pack.h`, `LK_PACK_ARENA_BYTES`) — 460 B, per core, so
 two cores in one process cannot share a transport. It is **not** in the LK01
 save blob: the blob is 46 bytes and frozen, the queue is a projection of a
-catalog a resume cannot replay (a mount names memory), and `src/pack.c`
+catalog a resume cannot replay (a mount names memory), and the retired C catalog TU
 static-asserts `LK_SAVE_LEN == 32` so a queue byte cannot creep into the wire.
 `PACKSTATE` (`tests/test_core.c`) still finds exactly one differing payload
 byte between a mounted and an unmounted core — offset 37, `crate.count`.
@@ -1812,9 +1818,10 @@ the loader has its own counter, so "a draw's cost" still means a draw's cost.
 the 65,536 B page the earlier builds were reviewed against, so the artefact is
 **not** a one-page module and has not been since the mounted catalog went in
 (70,004 B = 106.8%). The declared budget is restated at **two pages,
-131,072 B** (`scripts/build-leafos-wasm.mjs`), of which this artefact is 55.4%;
-the script prints the exact bytes, the page count and the percentage against
-both figures on every build.
+131,072 B**, of which this artefact is 55.4%. The C build script that used to
+print the exact bytes, the page count and the percentage is retired with the
+product C sources: the AS World is the build authority and the pinned artefact
+is what the release publishes.
 
 **Gates.** `test_weaver_queue` (`tests/test_weaver_queue.c`) mounts the pinned
 fixture and pins each claim: the mount loads release 0 (album 1 of the fixture:
@@ -1834,16 +1841,16 @@ ORDER the user chose — and left the transport's queue in the arena, re-derived
 per mount. This section is the other half: **user state is persisted, in its own
 image, at its own address.**
 
-**Why not the save blob.** The LK01 settings blob (`src/save.c`) is 46 bytes:
+**Why not the save blob.** The LK01 settings blob (the retired C save TU) is 46 bytes:
 magic `LK01` | version u16 | payload length u32 | a 32-byte payload of settings |
 crc32. It is FROZEN — a resume restores registry state, never where the finger
 was — and it is settings-shaped. A like, a playlist and a listening session are
 none of those things, and `LK_SAVE_LEN` stays **32** (46 with head and crc).
-`src/user.c` static-asserts that number, `src/pack.c` already did, and
+the retired C user TU static-asserts that number, the retired C catalog TU already did, and
 `tests/test_core.c` (`USERSTATE`) proves the claim the other way round: fill the
 user image as far as one core can and the 46 settings bytes are **byte-identical**.
 
-**The image.** `include/leafos/leafos_user.h` owns the contract; `src/user.c`
+**The image.** `include/leafos/leafos_user.h` owns the contract; the retired C user TU
 implements it. Little-endian, written and read FIELD BY FIELD — never a struct
 cast at a wire — over a **caller buffer**:
 
@@ -1858,7 +1865,7 @@ Payload **4,800 B**; image = head 10 + payload 4,800 + crc 4 = **4,814 B**. A
 field that moves a region is a build error rather than a silent format change.
 The state lives in the arena tail's THIRD region (`leafos_core.h`
 `lk_user_mem`, `LK_USER_ARENA_BYTES` = 4,864): `sizeof(lk_core)` does not move,
-the `text-raster-headroom` figure does not move, and `src/user.c` is the only TU
+the `text-raster-headroom` figure does not move, and the retired C user TU is the only TU
 that asserts the arena end to end (struct + work + fb + snapshot + pack + user).
 
 **LIKED is over RECORD index, not crate row.** `playing_liked` (leafos_core.h)
@@ -1872,7 +1879,7 @@ deliberately NOT merged in this stage — the PLAYING hold still writes
 
 **A playlist is a weaver queue's entry list.** An entry is **6 bytes** —
 `release_id` u32 LE then `track_no` u16 LE — which is weaver's entry byte for
-byte (`src/user.c` static-asserts both against `WEAVER_ENTRY_BYTES`, and that the
+byte (the retired C user TU static-asserts both against `WEAVER_ENTRY_BYTES`, and that the
 64-entry capacity *is* `WEAVER_CAPACITY`). Playing a playlist is
 `lk_playlist_load(post, queue)`: it REPLACES a caller-supplied `weaver_queue_t`
 through weaver's own `weaver_append`, in the playlist's order, so **there is one
@@ -1882,8 +1889,8 @@ leaves the caller's queue exactly as it was (built in a local, assigned on
 success). The ops and their refusals: `create` (`LK_USER_ERR_DUP` for a name
 already in use, `LK_USER_ERR_FULL` for a ninth slot, a name longer than the
 16-byte field truncates), `delete`, `append` (`LK_USER_ERR_FULL` at 64),
-`remove`, `move` (the set preserved exactly). Src: `src/user.c` — and it is the
-**second** TU that includes `<weaver/weaver.h>`; `src/pack.c`'s header comment
+`remove`, `move` (the set preserved exactly). Src: the retired C user TU — and it is the
+**second** TU that includes `<weaver/weaver.h>`; the retired C catalog TU's header comment
 still says it is the only one, one sentence stale, because this stage's contract
 excluded that file.
 
@@ -1914,7 +1921,7 @@ LK_USER_SESSION_GAP_S      1800     the rule, in seconds
 LK_USER_SESSION_GAP_TICKS  108000   1800 s x LK_TICK_HZ (60)
 ```
 
-`src/user.c` static-asserts the second is exactly the first times `LK_TICK_HZ`:
+the retired C user TU static-asserts the second is exactly the first times `LK_TICK_HZ`:
 the gap is **converted at the fixed tick rate**, never assumed to be a round
 number of ticks. The host clock observes the same boundary — a reading at least
 `LK_USER_SESSION_GAP_S` past the epoch of the **last playback advance** closes the

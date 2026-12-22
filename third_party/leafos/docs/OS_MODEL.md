@@ -68,7 +68,11 @@ Each of those had a device truth *and* a host copy that drifted.
 | screens | core registry | host console |
 | layers, channels, transitions | core registry | host console |
 | design tokens | core registry | host console |
-| playing / paused | core | host badge reads core state |
+| transport status, pair, refusal | **leafOS** transport machine (`src/sound/transport.ts`), published in `state_host` ids 70..72,79 | shell mirrors `worldAuthored` verbatim; host badge reads state_host |
+| queue order, cursor, repeat, context | **leafOS** queue machine (`src/sound/queue.ts`), published in `state_host` ids 75..78 | shell mirrors `worldAuthored` verbatim; host executes the audible move |
+| audible position/duration, audio asset, codec/bits/channels/rate | **host** audible player, as `state_host` host-fact ids 73,74,80..84 | read-only in leafOS `World` getters; never decided or encoded by leafOS |
+| playing view mode, scrub window, progress latch | **leafOS** playing-view machine (`src/sound/playing-view.ts`) | page draws from it; host supplies the sampled seconds |
+| legacy `state_core` media fields (`playing`, `media_pos`, `media_dur`, `seek`, `scrub`, `volume`, `queue_index`, `queue_count`, `repeat`) | frozen pinned core projection | NOT the page read path; pages read `state_host` 70..79 |
 | polar menu mode | core flag (state); `nautilus` owns the detent model | host console |
 | time | core tick index | ports quantise real time → ticks |
 | device save state | core `LK01` blob | host preference store is a **different noun**, named differently |
@@ -76,6 +80,11 @@ Each of those had a device truth *and* a host copy that drifted.
 | cost and power | core computes | host displays; never recomputes |
 
 A mirror may not write. A second writer is a design defect, not a convenience.
+
+Shape A (owner decision 2026-12-22, `docs/STATE.md`): leafOS owns the transport
+and queue **logic** in pure AssemblyScript; the host owns the audible player,
+decoding and audio facts. The shell mirrors the leafOS-authored values into
+the extended `state_host` lane verbatim and never decides them.
 
 ## 5. The generated surface — the split that prevents drift
 

@@ -17,6 +17,10 @@
  */
 
 import * as sk from "./generated/sketch.generated";
+import {
+  TRANSPORT, UNKNOWN_TIME_MS, REFUSAL_NO_AUTHORITY
+} from "./sound/transport";
+import { QUEUE } from "./sound/queue";
 
 /** The authority's UNKNOWN sentinel, passed through unchanged. */
 export const UNKNOWN_MS: i32 = -1;
@@ -69,24 +73,48 @@ export class Albatross {
    * authority has no track or the position is UNKNOWN (leafOS has no unknown
    * POSITION sentinel, so the door refuses instead of inventing 0). */
   load(releaseId: i32, trackNo: i32, durationMs: i32, positionMs: i32): i32 {
-    return rawLoad(releaseId, trackNo, durationMs, positionMs);
+    const answer: i32 = rawLoad(releaseId, trackNo, durationMs, positionMs);
+    if (answer == 1)
+      TRANSPORT.adoptAuthorityLoad(<u32>releaseId, <u16>trackNo, durationMs);
+    else
+      TRANSPORT.recordRefusal(REFUSAL_NO_AUTHORITY);
+    return answer;
   }
 
   /* Whole seconds already projected into lk_media_set. An unmeasured duration
-   * reads -1 here, never 0: the conversion happens once, in the host. */
-  durationSeconds(): i32 { return rawMediaDuration(); }
-  positionSeconds(): i32 { return rawMediaPosition(); }
+   * reads -1 here, never 0: the conversion happens once, in the host. The
+   * answer is fed into the leafOS transport machine as a host FACT. */
+  durationSeconds(): i32 {
+    const v: i32 = rawMediaDuration();
+    TRANSPORT.reportDuration(v < 0 ? UNKNOWN_TIME_MS : v * 1000);
+    return v;
+  }
+  positionSeconds(): i32 {
+    const v: i32 = rawMediaPosition();
+    if (v < 0) TRANSPORT.reportPosition(UNKNOWN_TIME_MS);
+    else TRANSPORT.reportPosition(v * 1000);
+    return v;
+  }
 
   /* Ask the host to flip play/pause through noctilio's one authority. The
-   * answer is 1 (now playing), 0 (now paused) or NO_AUTHORITY; AS neither
-   * reads nor copies the transport's state machine. */
-  toggle(): i32 { return rawToggle(); }
+   * answer is 1 (now playing), 0 (now paused) or NO_AUTHORITY; it is a host
+   * fact that feeds the leafOS transport machine. */
+  toggle(): i32 {
+    const answer: i32 = rawToggle();
+    TRANSPORT.reportHostPlaying(answer);
+    return answer;
+  }
 
-  /* NEXT / PREV on the authority's queue. A one-track release steps the
-   * BROWSE cursor in the core and reloads that release; AS sees only the
-   * transport door and keeps no queue of its own. */
-  next(): i32 { return sk.queueNext(); }
-  prev(): i32 { return sk.queuePrev(); }
+  /* NEXT / PREV: advance the leafOS queue when it holds entries, then emit
+   * the host intent through the authority's queue door. */
+  next(): i32 {
+    if (QUEUE.count > 0) QUEUE.next();
+    return sk.queueNext();
+  }
+  prev(): i32 {
+    if (QUEUE.count > 0) QUEUE.prev();
+    return sk.queuePrev();
+  }
 
   /* Pack-backed readbacks, deliberately unmounted here: 0 means no audio
    * descriptor and -1 means no record ordinal. A key alone is not a catalog. */

@@ -17,36 +17,15 @@ import * as st from "./generated/state.generated";
 import { copyStateLanes } from "./state_lane_io";
 import { NavResolver, NavStack, HIT_SECTOR_HOLD } from "./nav";
 import { LK_NAV_SCREEN_HOME } from "./generated/nav.generated";
+import {
+  CURSOR_PRESENTATION, CursorPresentation
+} from "./sound/playing-view";
 import { U32, I32, Slot, i32FromU8 } from "./types";
+
+export { CURSOR_PRESENTATION, CursorPresentation };
 
 export const SCREEN_COUNT: Slot = 6;
 export const PRESENT_DIVISOR: I32 = 2;
-
-/* The core owns the cursor reset and its generation. This is the AS
- * OBSERVATORY only: it notices a generation changed by a command at dispatch
- * time, and holds the notice until the page that paints the cursor consumes
- * it. Hidden layers and crossfades therefore cannot swallow the event. */
-export class CursorPresentation {
-  generation: I32 = -1;
-  pending: bool = false;
-
-  observe(world: World): void {
-    const gen: I32 = st.motionStateMotionCursorResetGeneration(world.bytes, world.len);
-    if (gen == st.STATE_ABSENT) return;
-    /* A jump can land before this page is ever presented: the first
-     * observation is a GENUINE one, not a baseline to swallow it. */
-    if (this.generation < 0 ? gen != 0 : gen != this.generation) this.pending = true;
-    this.generation = gen;
-  }
-
-  consume(): bool {
-    const pending = this.pending;
-    this.pending = false;
-    return pending;
-  }
-}
-
-export const CURSOR_PRESENTATION: CursorPresentation = new CursorPresentation();
 
 /* Only the SCROLL count is still read straight from the hit record: the four
  * input facts used for routing come from state_core's generated accessors. */
@@ -110,7 +89,7 @@ export class KestrelRouter {
         <i32>world.motionBytes.dataStart, world.motionBytes.length,
         st.STATE_LANE_MOTION);
       world.parseMotion(world.motionBytes, motionLen > 0 ? motionLen : 0);
-      CURSOR_PRESENTATION.observe(world);
+      CURSOR_PRESENTATION.observe(world.bytes, world.len);
       PRESENTATION.draw(g, world, tick, PAGES, route);
     }
   }

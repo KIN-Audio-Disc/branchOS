@@ -1,19 +1,26 @@
-# Toolchain: wasm32 (the `wasm32` preset).
+# Toolchain: wasm32 — RETIRED / HISTORICAL (Phase 4, AS cutover).
 #
-# WHY THIS FILE EXISTS
-# --------------------
-# CMakePresets.json has named this path since the presets were written, and the file
-# did not exist: `cmake --preset wasm32` could not configure. The SHIPPED browser
-# artefact is built by scripts/build-leafos-wasm.mjs (which pins emscripten's clang and
-# records the toolchain in dist/leafos-core.pin.json); this preset exists to configure
-# and compile the same sources under CMake, for a build that is inspectable with the
-# rest of the project rather than only through that script.
+# No gate, workflow or release configures the `wasm32` preset any more; it is
+# hidden in CMakePresets.json, CMakeLists.txt refuses LEAFOS_CORE_WASM=ON, and
+# the C product sources this file compiled are gone. The AS World is the build
+# authority for wasm bytes and dist/leafos-core.wasm is the pinned published
+# artefact. This file is kept only with the hidden preset for historical
+# inspection: nothing below is a release build authority.
+#
+# WHY THIS FILE EXISTED
+# ---------------------
+# CMakePresets.json named this path since the presets were written, and the file
+# did not exist: `cmake --preset wasm32` could not configure. The historical
+# browser artefact was built by the now-retired scripts/build-leafos-wasm.mjs
+# (which pinned emscripten's clang and recorded the toolchain in
+# dist/leafos-core.pin.json); this preset configured and compiled the same C
+# sources under CMake, for a build inspectable with the rest of the project.
 #
 # THE COMPILER CHOICE IS DELIBERATE. A compiler whose DEFAULT target is wasm32 is used
 # (emscripten's bundled clang, installed as `wasm32-clang` on this machine), not a
 # multi-target clang with `--target=wasm32`: Apple clang cannot target wasm at all, and
 # a multi-target clang silently resolves to its host default when the target flag is
-# lost. build-leafos-wasm.mjs probes that capability for the same reason.
+# lost. The retired build-leafos-wasm.mjs probed that capability for the same reason.
 
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR wasm32)

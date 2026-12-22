@@ -28,6 +28,25 @@ import {
 import { OPS, fixedPayloadSize } from '../third_party/kin-engines/kdp/ops/generated/ops_host.mjs';
 import { root } from './harness.mjs';
 
+/* The authored record's CRC is the STORE's reflected CRC-32, read from the
+ * one AS implementation; the host's published bytes must carry it unchanged. */
+const CRC_SOURCE = fs.readFileSync(
+  path.join(root, 'src', 'world_author.ts'), 'utf8');
+const CRC_POLY = (() => {
+  const match = /0xEDB88320/i.exec(CRC_SOURCE);
+  assert.ok(match, 'src/world_author.ts must name the reflected CRC-32 polynomial');
+  return Number(match[0]);
+})();
+function crc32(bytes) {
+  let sum = 0xffffffff;
+  for (const byte of bytes) {
+    sum ^= byte;
+    for (let bit = 0; bit < 8; bit++)
+      sum = (sum >>> 1) ^ ((sum & 1) ? CRC_POLY : 0);
+  }
+  return (sum ^ 0xffffffff) >>> 0;
+}
+const le32 = (bytes) => bytes.reduce((v, b, i) => v | (b << (8 * i)), 0);
 
 /* Op sizes are DERIVED from the pinned table, not restated here. A hand-kept
  * copy is how a retired opcode (0x06 text, 0x07 blit, 0x51 pen_rect, 0x52
@@ -133,6 +152,18 @@ const builtCorePath = () => (corePath ??= buildCore());
 let entryWasm;
 const shippedEntry = () => (entryWasm ??= compileSketch(path.join(root, 'src', 'entry.ts'), 'as-world'));
 
+/* The lane bridge is gone: the shipped World view only holds bytes and ink
+ * views, and hands both read phases to the store's ONE fill method. */
+test("the shipped World view delegates every fill to the store's one method", () => {
+  const world = fs.readFileSync(path.join(root, 'src', 'world.ts'), 'utf8');
+  assert.doesNotMatch(world, /core_lane_adapter|adoptCoreLanes|adoptHostLanes/,
+    "the deleted C-lane adapter is not referenced by the World view");
+  assert.match(world, /authoredWorld\(\)\.adoptLanes\(/,
+    "the view hands its lane bytes to the ONE fill method");
+  assert.doesNotMatch(world, /\.imu(?:AzimuthBam16|RadiusQ16)\s*=/,
+    "the view never writes an authored fact");
+});
+
 test("the core emits its own state record and the sketch draws from it", async () => {
   const wasm = shippedEntry();
   const module = new WebAssembly.Module(fs.readFileSync(wasm));
@@ -175,6 +206,32 @@ test("the core emits its own state record and the sketch draws from it", async (
   assert.equal(x.screen(), 0, "the router read the live screen fact");
   assert.equal(x.active_sketch(), 0, "HOME is the active sketch");
   assert.equal(x.presented_ticks(), 1, "tick 0 was presented once");
+
+  /* THE ONE GUEST→HOST FACT DOOR. The host receives the AS store's OWN
+   * TLV+CRC bytes, not a C lane and not a re-encode: its field walk and its
+   * CRC are the authored record's, and the value is the fact the guest read.
+   */
+  const authoredDoor = sketch.host.lk_wasm_world_authored;
+  assert.equal(sketch.crossings.byName.lk_wasm_world_authored, 1,
+    "one authored-world publish per presented tick");
+  assert.equal(authoredDoor.published.present, 1,
+    "the guest named the core lane as present");
+  const authoredBytes = authoredDoor.published.bytes;
+  assert.equal(authoredBytes.length, authoredDoor.published.len,
+    "the host received exactly the bytes the door was handed");
+  const authoredCrc = new DataView(authoredBytes.buffer, authoredBytes.byteOffset,
+    authoredBytes.byteLength).getUint32(authoredBytes.length - 4, true);
+  assert.equal(authoredCrc, crc32(authoredBytes.subarray(0, authoredBytes.length - 4)),
+    "the published record's CRC covers exactly the authored TLV bytes");
+  const authoredFields = decodeRecord("state_core",
+    authoredBytes.subarray(0, authoredBytes.length - 4)).fields;
+  assert.equal(le32(authoredFields.screen), core.exports.lk_wasm_screen() >>> 0,
+    "an authored fact reached the host side through the door");
+  assert.equal(le32(authoredFields.playing), core.exports.lk_wasm_playing() >>> 0,
+    "the host's published record carries the guest's playing fact");
+  console.log(`AUTHORED_DOOR bytes=${authoredBytes.length} present=${authoredDoor.published.present} ` +
+              `screen=${le32(authoredFields.screen)} playing=${le32(authoredFields.playing)} ` +
+              `publishes=${sketch.crossings.byName.lk_wasm_world_authored}`);
 
   const full = frameBytes(sketch, fullLen);
   const fullOps = opSpans(full);
@@ -226,9 +283,17 @@ test("the core emits its own state record and the sketch draws from it", async (
   /* 30 Hz, not 60: odd and repeated ticks are refused by name. */
   assert.equal(x.present(1), -5, "an odd logical tick is not a presentation tick");
   assert.equal(x.presented_ticks(), 1, "a refused tick is not counted");
+  assert.equal(sketch.crossings.byName.lk_wasm_world_authored, 1,
+    "a refused tick publishes no new authored fact");
 
   const baseLen = x.present(2);
   assert.ok(baseLen > 0, `present(2) returned ${baseLen}`);
+  const movedFields = decodeRecord("state_core",
+    authoredDoor.published.bytes.subarray(0, authoredDoor.published.len - 4)).fields;
+  assert.equal(le32(movedFields.playing), playingBefore === 0 ? 1 : 0,
+    "the host's published record carries the NEW authored fact");
+  assert.notDeepEqual([...authoredDoor.published.bytes], [...authoredBytes],
+    "the second publish replaced the first record, not cached it");
   assert.equal(x.presented_ticks(), 2, "tick 2 was presented");
   assert.equal(x.present(2), -5, "a repeated tick is refused");
   const base = frameBytes(sketch, baseLen);

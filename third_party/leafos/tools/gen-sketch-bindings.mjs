@@ -7,13 +7,14 @@
 // Usage: node tools/gen-sketch-bindings.mjs [--check] [--strict]
 //        LEAFOS_KIN_ENGINES_DIR=/path/to/kin-engines node tools/gen-sketch-bindings.mjs --check
 //
-// sketch.generated.ts is the sketch import mapping, checked against three
-// authorities: the C semantic authority (include/leafos/leafos_sketch.h), the
-// bridge definitions (src/wasm_bridge.c) for the host-only emitters, and the
-// published export list plus the CMake link list. --strict adds the dist wasm
-// export comparison, allowing doors that are linked and declared but not yet
-// published in that last-release artefact; the release lane proves the bytes
-// when they ship. A wrapper that is not linked cannot pass as "generated".
+// sketch.generated.ts is derived from the AS-side door table alone: every
+// door's name, façade name, parameter shapes, declared arity, forwarding call
+// and return type are validated here before a wrapper is emitted, and drift
+// fails by door name. CMake's LEAFOS_WASM_EXPORTS is no longer an authority:
+// the generator says plainly whether that legacy list is still present, and
+// --strict proves the surface against the published exports of
+// dist/leafos-core.wasm instead. A wrapper the module does not export cannot
+// pass as "generated".
 //
 // state.generated.ts is the READER for the table's state records (state_core,
 // state_host and motion_state). Its opcodes, field ids and widths are the table's
@@ -21,7 +22,7 @@
 // emitter compiles against — so the reader and the producer cannot disagree
 // about a number.
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,45 +44,107 @@ const strict = argv.includes('--strict');
 
 const api = JSON.parse(readFileSync(mapPath, 'utf8'));
 const opTable = JSON.parse(readFileSync(join(kin, 'kdp', 'ops', 'ops.json'), 'utf8'));
-const header = readFileSync(join(root, 'include', 'leafos', 'leafos_sketch.h'), 'utf8');
-const wasmHeader = readFileSync(join(root, 'include', 'leafos', 'leafos_wasm.h'), 'utf8');
 const entry = readFileSync(join(root, 'src', 'entry.ts'), 'utf8');
-const bridge = readFileSync(join(root, 'src', 'wasm_bridge.c'), 'utf8');
-const cmake = readFileSync(join(root, 'CMakeLists.txt'), 'utf8');
-
-// Declaration names and arities, with comments stripped so prose cannot
-// satisfy a check that is supposed to find a function.
-const uncomment = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
-function arity(source, name) {
-  const pattern = new RegExp(`\\b${name}\\s*\\(([^;{]*?)\\)\\s*(?:;|\\{)`, 'm');
-  const match = pattern.exec(uncomment(source));
-  if (!match) return -1;
-  const inside = match[1].trim();
-  if (inside === '' || inside === 'void') return 0;
-  // Count top-level comma separators; nested parameter types use none here.
-  return inside.split(',').length;
-}
-
-for (const entry of api.imports) {
-  assert.ok(entry.c, `${entry.export}: mapping has no C authority`);
-  const source = entry.c.startsWith('lk_wasm_') ? bridge : header;
-  const found = arity(source, entry.c);
-  assert.ok(found >= 0, `${entry.export}: ${entry.c} is not declared in ${source === header ? 'leafos_sketch.h' : 'wasm_bridge.c'}`);
-  assert.equal(found, entry.cArity,
-    `${entry.export}: ${entry.c} arity drifted from the checked-in mapping`);
-  assert.ok(cmake.includes(entry.export),
-    `${entry.export}: missing from the CMake LEAFOS_WASM_EXPORTS link list`);
-}
-for (const entry of api.hostImports) {
-  assert.ok(!cmake.includes(`${entry.export} `),
-    `${entry.export}: a host helper must not be named as a core export`);
-}
 
 const all = [...api.imports, ...api.hostImports];
+
+/* ── THE AS-SIDE DOOR CONTRACT ───────────────────────────────────────────
+ * The door table is the ONE hand-authored description of the guest-facing
+ * surface. Every field the façade emits is checked here, from the AS side:
+ * a C declaration cannot make a bad door look valid, and each drift fails
+ * naming the door responsible.
+ */
+const asTypes = new Set(['i32', 'u32', 'u8', 'i16', 'u16', 'i8', 'f32', 'f64', 'bool']);
+/* Wrapper-only AS types: the colour out slot, byte/matrix views and a
+ * defaulted offset are consumed by the generated façade, never by an
+ * @external import. Still an explicit allowlist — not any arbitrary string. */
+const wrapperTypes = new Set(['Colour', 'Uint8Array', 'StaticArray<i32>', 'i32=0']);
+const returnTypes = new Set([...asTypes, 'void']);
+const identifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const exportName = /^lk_wasm_[a-z0-9_]+$/;
+/* Casts and member names used inside forwarding expressions; they are AS
+ * syntax, not undeclared façade parameters. */
+const exprWords = new Set([...asTypes, 'usize', 'changetype', 'dataStart']);
+const callArgs = (call) => call.trim() === '' ? [] : call.split(',').map((part) => part.trim());
+
+function validateParams(door, key, allowed) {
+  const list = door[key];
+  assert.ok(Array.isArray(list), `${door.export}: ${key} must be an array of [name, AS type]`);
+  const names = [];
+  for (const pair of list) {
+    assert.ok(Array.isArray(pair) && pair.length === 2 &&
+      typeof pair[0] === 'string' && typeof pair[1] === 'string',
+    `${door.export}: ${key} has a parameter that is not [name, AS type]`);
+    assert.ok(identifier.test(pair[0]), `${door.export}: ${key} name ${JSON.stringify(pair[0])} is not an AS identifier`);
+    assert.ok(allowed.has(pair[1]),
+      `${door.export}: ${key}.${pair[0]} has type ${JSON.stringify(pair[1])}, outside the AS allowlist`);
+    names.push(pair[0]);
+  }
+  assert.equal(new Set(names).size, names.length, `${door.export}: ${key} repeats a parameter name`);
+  return names;
+}
+
+function validateDoor(door) {
+  assert.ok(typeof door.export === 'string' && exportName.test(door.export),
+    `${JSON.stringify(door.export)}: export must match lk_wasm_[a-z0-9_]+`);
+  assert.ok(typeof door.as === 'string' && identifier.test(door.as),
+    `${door.export}: AS façade name ${JSON.stringify(door.as)} is not an identifier`);
+
+  const externNames = validateParams(door, 'externParams', asTypes);
+  const publicNames = validateParams(door, 'publicParams', new Set([...asTypes, ...wrapperTypes]));
+  assert.equal(door.cArity, externNames.length,
+    `${door.export}: declared cArity ${door.cArity} is not the ${externNames.length} AS external parameter(s)`);
+
+  const args = callArgs(door.call);
+  assert.equal(args.length, externNames.length,
+    `${door.export}: call forwards ${args.length} argument(s), the external declaration takes ${externNames.length}`);
+  const used = new Set();
+  if (args.every((arg) => identifier.test(arg))) {
+    assert.deepEqual(args, externNames,
+      `${door.export}: call names [${args.join(', ')}] do not match externParams [${externNames.join(', ')}] in order`);
+    assert.deepEqual(args, publicNames.filter((name) => externNames.includes(name)),
+      `${door.export}: call names [${args.join(', ')}] do not match the forwarded publicParams [${publicNames.filter((name) => externNames.includes(name)).join(', ')}] in order`);
+    for (const name of args) {
+      assert.ok(externNames.includes(name),
+        `${door.export}: call name ${name} is not an external parameter`);
+      used.add(name);
+    }
+  } else {
+    // Transformed wrappers (colour, byte/matrix views, defaults) forward
+    // expressions. Every identifier in them must be a declared façade param,
+    // and no façade param may be dropped on the way to the import.
+    for (const [i, arg] of args.entries()) {
+      assert.ok(arg.length > 0, `${door.export}: call argument ${i + 1} is empty`);
+      for (const word of arg.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? []) {
+        if (exprWords.has(word)) continue;
+        assert.ok(publicNames.includes(word),
+          `${door.export}: call argument ${i + 1} uses ${word}, which is not a façade parameter`);
+        used.add(word);
+      }
+    }
+    for (const name of publicNames) {
+      assert.ok(used.has(name), `${door.export}: façade parameter ${name} is never forwarded by call`);
+    }
+  }
+
+  const result = door.result ?? 'i32';
+  assert.ok(returnTypes.has(result),
+    `${door.export}: result ${JSON.stringify(door.result)} is not a valid AS return type`);
+}
+
+for (const door of all) validateDoor(door);
+
 const names = all.map((e) => e.as);
-assert.equal(new Set(names).size, names.length, 'the mapping uses a generated name twice');
-assert.equal(new Set(all.map((e) => e.export)).size, all.length,
-  'the mapping uses an export name twice');
+const seenNames = new Set();
+for (const name of names) {
+  assert.ok(!seenNames.has(name), `${name}: the mapping uses a generated name twice`);
+  seenNames.add(name);
+}
+const seenExports = new Set();
+for (const door of all) {
+  assert.ok(!seenExports.has(door.export), `${door.export}: the mapping uses an export name twice`);
+  seenExports.add(door.export);
+}
 
 // ── THE HANDSHAKE AND THE REFUSAL LIST (E2) ───────────────────────────────
 // Two facts are DERIVED from this one table and are allowed no other home:
@@ -107,44 +170,50 @@ assert.equal(new Set(refused).size, refused.length, 'refusedDoors names one door
 assert.ok(api.imports.length > 0 && api.hostImports.length > 0,
   'the door table has an empty core-import or host-helper half; no door-count split can be derived from it');
 
-// The export set as the two C authorities declare it. Comments are stripped:
-// prose that MENTIONS a symbol must not satisfy a check about linking one.
-const declaredExports = new Set(
-  [...uncomment(wasmHeader).matchAll(/LK_WASM_EXPORT\s+[A-Za-z_][\w\s*]*?\b(lk_wasm_\w+)\s*\(/g)]
-    .map((m) => m[1]));
-const exportBlock = cmake.slice(cmake.indexOf('set(LEAFOS_WASM_EXPORTS'),
-                                cmake.indexOf('set(LEAFOS_WASM_EXPORT_FLAGS'))
-  .replace(/#[^\n]*/g, ' ');
-const linkedExports = new Set(exportBlock.match(/\blk_wasm_[a-z0-9_]+\b/g) ?? []);
+/* CMake's LEAFOS_WASM_EXPORTS used to be the linked-export authority: a door
+ * could pass on the strength of a symbol in a list, whether or not the module
+ * exported it. That list is no longer read for any door. Say plainly which
+ * world this tree is in; the absence of the list is a supported input, not a
+ * reason to stop generating. The AS table is the surface authority and, in
+ * strict mode, the published module is its proof. */
+const cmakePath = join(root, 'CMakeLists.txt');
+const cmakeHasExportList = existsSync(cmakePath) &&
+  /set\(\s*LEAFOS_WASM_EXPORTS\b/.test(readFileSync(cmakePath, 'utf8'));
+console.log(cmakeHasExportList
+  ? 'CMake still carries LEAFOS_WASM_EXPORTS, but it is no longer an export authority'
+  : 'CMake no longer carries LEAFOS_WASM_EXPORTS: the AS door table and strict published wasm exports are the authority');
 
-/* The committed artefact is the LAST RELEASE's bytes. Between a source change
- * and the release that publishes it, a new door is necessarily absent there;
- * rebuilding dist by hand would contradict the pin. Strict mode therefore
- * allows a door to be PENDING when it is explicitly in the CMake link list and
- * declared in this table; every already-published door is still checked
- * against the actual module. The release lane compares fresh bytes to the
- * committed artefact when the release lands. */
+/* The committed artefact is the LAST RELEASE's bytes, which the pin names;
+ * rebuilding dist by hand would contradict it. Strict mode reads its actual
+ * export section: every core import must be published, every host helper must
+ * stay out of the core module, and a refusal must name a real export. There
+ * is no link-list escape hatch for a door the module does not carry — a new
+ * door becomes checkable when the release lane ships the bytes. */
+let publishedExports = null;
 if (strict) {
   const bytes = readFileSync(join(root, 'dist', 'leafos-core.wasm'));
-  const exports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(bytes))
+  publishedExports = new Set(WebAssembly.Module.exports(new WebAssembly.Module(bytes))
     .map((e) => e.name));
-  const pending = [];
-  for (const entry of api.imports) {
-    if (exports.has(entry.export)) continue;
-    assert.ok(linkedExports.has(entry.export),
-      `${entry.export}: neither exported by dist/leafos-core.wasm nor linked into the wasm build`);
-    assert.ok(declaredExports.has(entry.export),
-      `${entry.export}: pending door is not declared LK_WASM_EXPORT in leafos_wasm.h`);
-    pending.push(entry.export);
+  for (const door of api.imports) {
+    assert.ok(publishedExports.has(door.export),
+      `${door.export}: not exported by dist/leafos-core.wasm (a CMake list cannot stand in for a published door)`);
   }
-  console.log(`strict: ${pending.length} pending door(s) linked but not yet published (${pending.join(', ') || 'none'})`);
+  for (const door of api.hostImports) {
+    assert.ok(!publishedExports.has(door.export),
+      `${door.export}: a host helper must not be a published core wasm export`);
+  }
+  console.log(`strict: ${publishedExports.size} published export(s) checked against ${all.length} door(s) in the AS table`);
+} else {
+  console.log('non-strict: published-export authority not checked (pass --strict to prove it)');
 }
 
 const doorExports = new Set(all.map((e) => e.export));
 for (const name of refused) {
   assert.equal(typeof name, 'string', `refusedDoors entry ${JSON.stringify(name)} is not a name`);
-  assert.ok(declaredExports.has(name) || linkedExports.has(name),
-    `${name}: refusedDoors must name a real export (leafos_wasm.h LK_WASM_EXPORT or LEAFOS_WASM_EXPORTS)`);
+  if (publishedExports) {
+    assert.ok(publishedExports.has(name),
+      `${name}: refusedDoors must name a real export in dist/leafos-core.wasm`);
+  }
   assert.ok(!doorExports.has(name),
     `${name}: a refused door cannot also be a door the guest is offered`);
   assert.ok(!names.includes(name), `${name}: a refused door has no AS façade entry`);
@@ -162,19 +231,15 @@ assert.equal(abi & 0xffff, api.imports.length + api.hostImports.length,
 assert.equal(all.length, abi & 0xffff,
   'the emitted door list and the abi low half disagree');
 
-// The number has ONE home, generated below, and two readers: the guest's
-// abi() and the core's lk_wasm_abi(). Neither entry.ts nor leafos_wasm.h may
-// carry a typed copy of it, and the façade must not grow an abi wrapper.
+// The number has ONE home, generated below, read by the guest's abi().
+// entry.ts must not type a copy of it, and the façade must not grow an abi
+// wrapper. The C-side reader is checked from the C side, not from here.
 assert.doesNotMatch(entry, /const\s+ABI\s*:\s*i32\s*=\s*\d+\s*;/,
   'src/entry.ts must import ABI from ./generated/abi.generated, not declare a second copy');
 assert.match(entry, /import\s*\{\s*ABI\s*\}\s*from\s*"\.\/generated\/abi\.generated"/,
   'src/entry.ts must import ABI from ./generated/abi.generated');
 assert.ok(/export function abi\(\): i32 \{\s*return ABI;\s*\}/.test(entry),
   'src/entry.ts must export abi(): i32 returning the generated ABI');
-assert.doesNotMatch(wasmHeader, /#define\s+LK_WASM_ABI\s*\d+/,
-  'include/leafos/leafos_wasm.h must include leafos_abi.generated.h, not define LK_WASM_ABI');
-assert.ok(/int32_t lk_wasm_abi\(void\)\s*\{\s*return LK_WASM_ABI;\s*\}/.test(bridge),
-  'src/wasm_bridge.c must define lk_wasm_abi() as LK_WASM_ABI');
 
 const abiBanner = '// GENERATED by tools/gen-sketch-bindings.mjs from tools/sketch-api.json — DO NOT EDIT.\n' +
   '// Regenerate: node tools/gen-sketch-bindings.mjs\n';

@@ -14,13 +14,14 @@ import { Albatross } from "../albatross";
 import { World, TOKEN_SELECTION, TOKEN_TEXT } from "../world";
 import { Coverflow, TextLabel } from "../components";
 import { Colour, motionTo, motionCancel } from "../generated/sketch.generated";
-import {
-    STATE_ABSENT, motionStateMotionSlot, motionStateMotionValueQ16,
-    motionStateMotionCursorResetTargetQ16
-} from "../generated/state.generated";
 import { Device } from "../device";
 import { SketchPage, pageWash } from "./interface";
-import { CURSOR_PRESENTATION } from "../runtime";
+import {
+    PlayingViewState, FULL_TURN_DEGREES
+} from "../sound/playing-view";
+import {
+    SEEK_STEP, TRANSPORT_PLAYING
+} from "../sound/transport";
 import {
     LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_RING, LAYER_TEXT,
     LAYER_INDICATOR, NO_SCOPE
@@ -68,19 +69,9 @@ const PLAYING_RING_STYLE: RingStyle = {
     paintArcs: false,
 };
 
-/* The seek step is the core's LK_PLAYING_FF_STEP / LK_PLAYING_RW_STEP. It is
- * named here because no generated AS view carries that playback constant yet;
- * ff and rewind call the one Device.seek axis with its sign. */
-const SEEK_STEP: I32 = 32;
-
-/* PLAYING owns registry slot 0; slot 1 and the transition pseudo-slot belong
- * to the core. The sampled position is an authority EDGE, so a 60 Hz LINEAR
- * tween presents the 60 ticks between two 30 Hz frames. */
-const PROGRESS_SLOT: I32 = 0;
-const TWEEN_TICKS: I32 = 60;
-const LINEAR: I32 = 0;
-const FULL_TURN_DEGREES: I32 = 360;
-const MAX_DEGREES: I32 = 359;
+/* The seek step and the progress protocol now live in the sound model
+ * (src/sound/transport.ts and src/sound/playing-view.ts); the page names
+ * them, it does not type them. */
 
 /* PLAYING's cover size is a page choice, not a component default. 96 px keeps
  * the square inside the 88 px hub aperture while showing the authored art at
@@ -113,11 +104,9 @@ export class PlayingPage implements SketchPage {
     private label: TextLabel = new TextLabel();
     private actions: PlayingActions = new PlayingActions();
     private ring: RingComponent = new RingComponent(RING, this.actions);
-    /* Edge latches, never the animated value: the core owns the tween. A
-     * settled or cancelled slot has no value for the page to draw, so the
-     * last accepted target keeps the final frame on screen. */
-    private lastSample: I32 = -1;
-    private lastTargetQ16: I32 = 0;
+    /* The PLAYING view-mode machine owns the mode, the progress latch and the
+     * cursor-reset generation consumption (src/sound/playing-view.ts). */
+    private view: PlayingViewState = new PlayingViewState();
 
     constructor() {
         /* Cover art is the hub. A separate blue medallion disc used to sit at the
@@ -145,44 +134,17 @@ export class PlayingPage implements SketchPage {
         g.flush();
     }
 
-    /* Stop the page's own tween once, when its authority goes away. The
-     * sample latch is also the 'a tween was commissioned' bit: before the
-     * first accepted sample there is nothing of ours to cancel. */
-    private stopProgress(): void {
-        if (this.lastSample < 0) return;
-        if (motionCancel(PROGRESS_SLOT) == 0) {
-            this.lastSample = -1;
-            this.lastTargetQ16 = 0;
-        }
-    }
-
     /* The coloured half of the control ring, painted over the white track.
-     * Draw FIRST from this frame's state; only then command the next tween,
-     * so a new sample cannot jump the frame the panel is presenting. */
+     * The view machine owns the reset-generation consumption, mode, progress
+     * latch and tween decision; the page draws FIRST from the frame's state and
+     * only then commands the one tween or cancel the machine asked for. */
     private drawProgress(g: Graphics, world: World): void {
-        /* The core issued the jump when the command was dispatched. Its
-         * generation is the ONLY reset fact here: consume it before the stale
-         * slot, the pause gate or an UNKNOWN authority can decide the frame.
-         * The target is the generation-scoped field, not the first generic
-         * motion value in the lane; the page never commands a tween. */
-        const resetFrame: bool = CURSOR_PRESENTATION.consume();
-        const slot: I32 = motionStateMotionSlot(world.bytes, world.len);
-        const resetTargetQ16: I32 =
-            motionStateMotionCursorResetTargetQ16(world.bytes, world.len);
-        const liveQ16: I32 = motionStateMotionValueQ16(world.bytes, world.len);
-        /* ONE projection per presentation. On a reset frame the current
-         * position latches WITH the target, so an unchanged sample cannot
-         * commission a stale ramp on the next frame. -1 is the sentinel. */
         const dur: I32 = alb.durationSeconds();
         const atSec: I32 = dur > 0 ? alb.positionSeconds() : -1;
-        if (resetFrame) {
-            this.lastTargetQ16 =
-                resetTargetQ16 == STATE_ABSENT ? 0 : resetTargetQ16;
-            this.lastSample = atSec < 0 ? -1 : atSec;
-        }
-        let valueQ16: I32 = this.lastTargetQ16;
-        if (!resetFrame && world.present && slot == PROGRESS_SLOT && liveQ16 != STATE_ABSENT)
-            valueQ16 = liveQ16;
+        const playing: bool = world.mediaStatus == TRANSPORT_PLAYING;
+        const valueQ16: I32 = this.view.frame(
+            world.bytes, world.len, world.present,
+            atSec, dur, playing, world.mediaStatus);
         /* One turn is 360<<16 Q16 degrees or 65536 wire angle units. */
         const bam: I32 = valueQ16 / FULL_TURN_DEGREES;
         if (bam > 0) {
@@ -204,20 +166,13 @@ export class PlayingPage implements SketchPage {
             g.flush();
         }
 
-        if (resetFrame) return;
-        if (world.playing == 0) { this.stopProgress(); return; }
-        /* ONE projection: an unmeasured duration or position is a refusal, so
-         * no core-record fallback supplies a second clock. */
-        if (dur <= 0 || atSec < 0) { this.stopProgress(); return; }
-        if (atSec != this.lastSample) {
-            let degrees: I32 = (FULL_TURN_DEGREES * atSec) / dur;
-            if (degrees < 0) degrees = 0;
-            else if (degrees > MAX_DEGREES) degrees = MAX_DEGREES;
-            const targetQ16: I32 = degrees << 16;
-            if (motionTo(PROGRESS_SLOT, targetQ16, TWEEN_TICKS, LINEAR) == 0) {
-                this.lastSample = atSec;
-                this.lastTargetQ16 = targetQ16;
-            }
+        if (this.view.wantsTween) {
+            if (motionTo(this.view.slot(), this.view.tweenTargetQ16,
+                        this.view.tweenTicks(), this.view.tweenCurve()) == 0)
+                this.view.tweenAccepted();
+        } else if (this.view.wantsCancel) {
+            if (motionCancel(this.view.slot()) == 0)
+                this.view.cancelAccepted();
         }
     }
 

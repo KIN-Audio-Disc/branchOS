@@ -3,7 +3,7 @@
 // CI verifies with: node tools/gen-nav-registry.mjs --check
 // Ids, angles and links are page-owned; this file is derived, never edited.
 export const LK_NAV_PAGE_COUNT: i32 = 6;
-export const LK_NAV_SECTOR_COUNT: i32 = 6;
+export const LK_NAV_SECTOR_COUNT: i32 = 7;
 export const LK_NAV_BAM_TURN: i32 = 65536;
 export const LK_NAV_LINK_POP: i32 = 255;
 export const LK_NAV_LINK_ACTION: i32 = 254;
@@ -29,6 +29,7 @@ export const LK_NAV_PAGES: NavPage[] = [
 export const ACTION_NAMES = [
   "none",
   "bump",
+  "gift",
   "next",
   "ff",
   "select",
@@ -44,7 +45,7 @@ export const ACTION_NAMES = [
 
 // [screen id][sector id]: BAM16 clock angle.
 export const RING_ANGLES = [
-  [0, 10923, 21845, 32768, 43691, 54613],
+  [0, 10923, 21845, 32768, 43691, 54613, 60075],
   [0, 10923, 21845, 32768, 43691, 54613],
   [0, 10923, 21845, 32768, 43691, 54613],
   [0, 10923, 21845, 32768, 43691, 54613],
@@ -54,7 +55,7 @@ export const RING_ANGLES = [
 
 // [screen id][sector id]: target page name, "pop", or @action.
 export const RING_TARGETS = [
-  ["pop", "browse", "play", "playlist", "history", "@bump"],
+  ["pop", "browse", "play", "playlist", "history", "@bump", "@gift"],
   ["pop", "browse", "play", "playlist", "history", "settings"],
   ["pop", "@next", "@ff", "@select", "@rewind", "@prev"],
   ["pop", "browse", "play", "playlist", "history", "settings"],
@@ -63,7 +64,7 @@ export const RING_TARGETS = [
 ];
 
 export const RING_IDS = [
-  ["back", "browse", "play", "playlist", "history", "settings"],
+  ["back", "browse", "play", "playlist", "history", "settings", "gift"],
   ["back", "browse", "play", "playlist", "history", "settings"],
   ["back", "next", "ff", "select", "rewind", "prev"],
   ["back", "browse", "play", "playlist", "history", "settings"],
@@ -72,7 +73,7 @@ export const RING_IDS = [
 ];
 
 export const RING_COUNTS: i32[] = [
-  6,
+  7,
   6,
   6,
   6,
@@ -81,7 +82,7 @@ export const RING_COUNTS: i32[] = [
 ];
 
 export const RING_GESTURES = [
-  [["tap"], ["tap", "motion"], ["tap", "hold"], ["tap"], ["tap"], ["tap"]],
+  [["tap"], ["tap", "motion"], ["tap", "hold"], ["tap"], ["tap"], ["tap"], ["tap"]],
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]],
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]],
   [["tap"], ["tap"], ["tap"], ["tap"], ["tap"], ["tap"]],
@@ -90,7 +91,7 @@ export const RING_GESTURES = [
 ];
 
 export const RING_ACTIONS = [
-  [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
+  [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
   [["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""], ["", "", ""]],
@@ -100,12 +101,12 @@ export const RING_ACTIONS = [
 
 // [screen id][action id]: the page that owns the action (none owns none).
 export const ACTION_LINKS = [
-  ["", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home"],
-  ["", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse"],
-  ["", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play"],
-  ["", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist"],
-  ["", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history"],
-  ["", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings"],
+  ["", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home", "home"],
+  ["", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse", "browse"],
+  ["", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play", "play"],
+  ["", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist", "playlist"],
+  ["", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history", "history"],
+  ["", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings", "settings"],
 ];
 
 export const SCREEN_MEDALLION: i32[] = [

@@ -542,3 +542,9 @@ export function stateReadLane(ptr: i32, cap: i32, laneMask: i32): i32 {
   return raw_stateReadLane(ptr, cap, laneMask);
 }
 
+@external("leafos", "lk_wasm_world_authored")
+declare function raw_worldAuthored(ptr: i32, len: i32, present: i32): i32;
+export function worldAuthored(ptr: i32, len: i32, present: i32): i32 {
+  return raw_worldAuthored(ptr, len, present);
+}
+

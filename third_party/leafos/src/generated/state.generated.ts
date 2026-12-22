@@ -57,6 +57,21 @@ export const STATE_HOST_ID_ACCENT: i32 = 66;
 export const STATE_HOST_ID_LAYERS: i32 = 67;
 export const STATE_HOST_ID_LABEL: i32 = 68;
 export const STATE_HOST_ID_COVER: i32 = 69;
+export const STATE_HOST_ID_MEDIA_STATUS: i32 = 70;
+export const STATE_HOST_ID_MEDIA_RELEASE_ID: i32 = 71;
+export const STATE_HOST_ID_MEDIA_TRACK_NO: i32 = 72;
+export const STATE_HOST_ID_MEDIA_POS_MS: i32 = 73;
+export const STATE_HOST_ID_MEDIA_DUR_MS: i32 = 74;
+export const STATE_HOST_ID_QUEUE_INDEX: i32 = 75;
+export const STATE_HOST_ID_QUEUE_COUNT: i32 = 76;
+export const STATE_HOST_ID_QUEUE_REPEAT: i32 = 77;
+export const STATE_HOST_ID_QUEUE_CONTEXT: i32 = 78;
+export const STATE_HOST_ID_MEDIA_REFUSAL: i32 = 79;
+export const STATE_HOST_ID_MEDIA_AUDIO_ASSET: i32 = 80;
+export const STATE_HOST_ID_MEDIA_CODEC: i32 = 81;
+export const STATE_HOST_ID_MEDIA_BITS: i32 = 82;
+export const STATE_HOST_ID_MEDIA_CHANNELS: i32 = 83;
+export const STATE_HOST_ID_MEDIA_RATE: i32 = 84;
 
 /* motion_state (0xCF) field ids. */
 export const MOTION_STATE_ID_MOTION_SLOT: i32 = 32;
@@ -364,6 +379,126 @@ export function stateHostLabelLen(b: Uint8Array, len: i32): i32 {
 /* state_host.cover: u32, 4 wire byte(s). */
 export function stateHostCover(b: Uint8Array, len: i32): i32 {
   const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_COVER);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* state_host.media_status: u8, 1 wire byte(s). */
+export function stateHostMediaStatus(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_STATUS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_host.media_release_id: u32, 4 wire byte(s). */
+export function stateHostMediaReleaseId(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_RELEASE_ID);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* state_host.media_track_no: u16, 2 wire byte(s). */
+export function stateHostMediaTrackNo(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_TRACK_NO);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* state_host.media_pos_ms: u32, 4 wire byte(s). */
+export function stateHostMediaPosMs(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_POS_MS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* state_host.media_dur_ms: i32, 4 wire byte(s). */
+export function stateHostMediaDurMs(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_DUR_MS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* state_host.queue_index: u16, 2 wire byte(s). */
+export function stateHostQueueIndex(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_QUEUE_INDEX);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* state_host.queue_count: u16, 2 wire byte(s). */
+export function stateHostQueueCount(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_QUEUE_COUNT);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 2);
+  return v;
+}
+
+/* state_host.queue_repeat: u8, 1 wire byte(s). */
+export function stateHostQueueRepeat(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_QUEUE_REPEAT);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_host.queue_context: u8, 1 wire byte(s). */
+export function stateHostQueueContext(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_QUEUE_CONTEXT);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_host.media_refusal: u8, 1 wire byte(s). */
+export function stateHostMediaRefusal(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_REFUSAL);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_host.media_audio_asset: i32, 4 wire byte(s). */
+export function stateHostMediaAudioAsset(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_AUDIO_ASSET);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 4);
+  return v;
+}
+
+/* state_host.media_codec: u8, 1 wire byte(s). */
+export function stateHostMediaCodec(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_CODEC);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_host.media_bits: u8, 1 wire byte(s). */
+export function stateHostMediaBits(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_BITS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_host.media_channels: u8, 1 wire byte(s). */
+export function stateHostMediaChannels(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_CHANNELS);
+  if (at < 0) return STATE_ABSENT;
+  const v: i32 = leValue(b, at, 1);
+  return v;
+}
+
+/* state_host.media_rate: u32, 4 wire byte(s). */
+export function stateHostMediaRate(b: Uint8Array, len: i32): i32 {
+  const at: i32 = fieldAt(b, stateHostAt(b, len), STATE_HOST_ID_MEDIA_RATE);
   if (at < 0) return STATE_ABSENT;
   const v: i32 = leValue(b, at, 4);
   return v;

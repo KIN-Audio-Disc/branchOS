@@ -49,16 +49,14 @@ const read32 = (bytes, at) =>
   (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) | 0;
 const read8 = (bytes, at) => bytes[at];
 
-/* The core header owns the transition-kind domain, not this test. */
-const coreHeader = fs.readFileSync(path.join(root, 'include', 'leafos', 'leafos_core.h'), 'utf8');
-const arena = /#define\s+LK_STATE_ARENA_BYTES\s+(\d+)u/.exec(coreHeader);
-assert.ok(arena, 'the core header declares LK_STATE_ARENA_BYTES');
+/* The state lane's capacity is the AS channel's one declaration; the four
+ * transition kinds are the published motion_state.transition_kind domain.
+ * Neither is read from a C header, which this tree is retiring. */
+const laneIO = fs.readFileSync(path.join(root, 'src', 'state_lane_io.ts'), 'utf8');
+const arena = /STATE_LANE_BYTES: i32 = (\d+);/.exec(laneIO);
+assert.ok(arena, 'src/state_lane_io.ts declares STATE_LANE_BYTES');
 const STATE_ARENA = Number(arena[1]);
-const TR = Object.fromEntries(['VISIBLE', 'FADE', 'RISE', 'ZOOM'].map((name) => {
-  const m = new RegExp(`LK_TR_${name}\\s*=\\s*(\\d+)`).exec(coreHeader);
-  assert.ok(m, `the core header has no LK_TR_${name}`);
-  return [name, Number(m[1])];
-}));
+const TR = Object.freeze({ VISIBLE: 0, FADE: 1, RISE: 2, ZOOM: 3 });
 
 /* The pin's BAM turn and Q16 one; both halves of the sweep span the SAME
  * 0..Q16_ONE ease, so the midpoint and the end are zero-slope. */
@@ -391,7 +389,7 @@ test('the shipped guest adds no wasm import for the crossfade', () => {
   const imports = importNames(module);
   assert.deepEqual(imports, [...EXPECTED_SHIPPED_IMPORTS],
     'the guest still imports only the shipped sketch and Albatross doors');
-  assert.equal(imports.length, 39, 'the shipped import set is 33 leafos doors + 6 Albatross doors');
+  assert.equal(imports.length, 40, 'the shipped import set is 34 leafos doors + 6 Albatross doors');
   assert.ok(!imports.some((name) => /transition|bam|cos/.test(name)),
     'no easing, transition or trigonometry door was added');
   assertShippedImportSet(module);

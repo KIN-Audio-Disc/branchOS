@@ -14,7 +14,8 @@ screen inherits, and nothing here is a mock-up.
 - **Input** is a clickwheel: a 4-fang capacitive slider reporting one *absolute*
   angle, 0..`Slider Resolution`, with on-chip tap/swipe/flick. One dimension.
 - **Display** is a round 240×240 panel behind a circular aperture (r ≈ 120, a
-  measured 45,223 px of visible area — see `docs/DISPLAY.md`).
+  measured 45,223 px of visible area in the panel work buffer; see
+  `docs/GRAPHICS_API.md`).
 
 Both are angular, so the OS is described in polar terms end to end:
 
@@ -57,23 +58,23 @@ measurement:
   again at angle 0.
 
 Both behaviours are correct for an arc STROKE and both violate §8's "exactly
-once at alpha 255". So the retired C renderer's item band used a **scanline with an exact integer
-angular ownership test** (`src/radial.c`), one exact per-pixel ink through
-`lk_chrome_point` (the retired `src/components/chrome.c`, the chrome component) per pixel: n−1 boundary
-rays at `edge + k*spacing`, and `owner(p) = |{k : rel(b_k) <= rel(p)}|`, which is
-the number of boundaries at or before the pixel's direction in the linear frame
-whose origin is the ring's leading edge. The boundaries are strictly increasing,
-so a binary search is exact (4 comparisons at the 16-item ceiling). `c_arc` is
-still the verb for the bezel's outline; it is not the verb for a pie fill.
+once at alpha 255". The shipped item band therefore does not fill sectors with
+`c_arc`: `src/pages/home.ts` declares the sectors once and `src/graphics.ts`
+emits one thick stroked arc per sector and one radial spoke per boundary.
+Where a pixel-exact ownership test is still needed, the AS page performs it
+against the same declared boundaries: n−1 rays at `edge + k*spacing`, with
+`owner(p) = |{k : rel(b_k) <= rel(p)}|`, the count of boundaries at or before
+the pixel's direction in the linear frame whose origin is the ring's leading
+edge. The boundaries are strictly increasing, so a binary search is exact
+(4 comparisons at the 16-item ceiling). `c_arc` is still the verb for the
+bezel's outline; it is not the verb for a pie fill.
 
-**The ring model owned no renderer verb.** In the retired C composition its
-per-pixel band ink and its transient tap-flash ring were painted through the
-retired `src/components/chrome.c`'s named helpers (`lk_chrome_point`,
-`lk_chrome_ring`); that component also owned the status band's chrome for every
-screen (the retired `lk_layer_ind`, `lk_layout_bezel`, `lk_layout_wash`,
-`lk_layout_scrim`). The helpers kept the exact RGB888 ink and alpha the wire's
-RGB565 half would move, so the ring's frame bytes did not change when the
-direct `c_*` calls left `src/radial.c`.
+**The ring model owns no renderer verb.** The page declares the sectors; the
+generated doors deliver the finger angle and the authored World holds the
+selection, context parameter and status overlays (`src/world.ts`). The ring,
+the indicator band and the labels are all painted from those one-set facts
+through `src/graphics.ts`; no per-pixel chrome component is a second writer of
+them.
 
 Consequence to respect rather than fight: **text is not horizontal**. A label in
 a sector is rotated to its sector's bisector, which is why the text engine
@@ -92,7 +93,7 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
 2. **Item ring** (r ≈ 88..116): the pie menu — HOME's six named sectors
    (back, browse, play, playlist, history, settings), whose angles and
    targets are declared in `src/pages/home.ts` and generated into
-   `lk_nav_page_ring_angles` / `lk_nav_page_ring_links`. Drawn on HOME as
+   `the retired C view of ring angles` / `the retired C view of ring links`. Drawn on HOME as
    SIX FILLED SECTORS with a
    STROKED SPOKE between them and a tangential label per sector at r 103.
    The band is r 91..116 and each sector is ONE op: a thick stroked arc
@@ -102,15 +103,15 @@ Four bands, drawn in this order (`GYRFALCON` z-order is call order):
    spoke (`lk_arc` with `ang0 == ang1`) in the dim spike ink, drawn over the
    sectors. This is the primary navigation surface.
    **What it replaced, stated because it is gone:** the annulus used to be
-   filled per pixel by `lk_radial_band_fill` — dark slices with a 1.2-degree
-   GAP at each boundary, one dim spike TRIANGLE per boundary, and the
-   slice-below-SLICE_IN wash — which was ~4,000 `c_point` composites a frame
-   and a second picture to keep in step with the tap geometry. The gaps and
-   the triangles are the part of §10's ornament this picture deliberately
-   drops; the separators are the sectors' stroked spokes now. `lk_radial_band_fill`
-   was retired with the C-page layer, its standalone renderer and its tests. The
-   shipped picture belongs to AS World and the live wasm bridge, not to that C
-   renderer.
+   filled per pixel by the retired C scanline fill — dark slices with a
+   1.2-degree GAP at each boundary, one dim spike TRIANGLE per boundary, and
+   the slice-below-SLICE_IN wash — which was ~4,000 per-pixel composites a
+   frame and a second picture to keep in step with the tap geometry. The gaps
+   and the triangles are the part of §10's ornament this picture deliberately
+   drops; the separators are the sectors' stroked spokes now. That renderer
+   was retired with the C-page layer, with its standalone renderer and its
+   tests. The shipped picture belongs to the AS pages and the one executor,
+   not to that C renderer.
 3. **Bezel** (r ≈ 116..118): the index ring — one quiet SELECTION outline
    at the outer radius (the per-item ticks are gone: the slices and their
    labels carry position now, and a bright bar at a bisector would flank a
@@ -126,12 +127,10 @@ in screen space (see `docs/INTERACTION.md` §2).
 
 ## 4. Navigation model
 
-- **One resolver, two views.** Sector ids/screens/modules and rings live in
+- **One resolver, one view.** Sector ids/screens/modules and rings live in
   `src/pages/<module>.ts`; `tools/gen-nav-registry.mjs` derives
-  `src/generated/nav.generated.ts` (the routing authority) and the C compatibility view
-  (`include/leafos/leafos_nav.h`, `src/nav.generated.c`) from those rows.
-  `lk_nav_resolve` reads that generated view and the nav stack is
-  `lk_nav_stack_t` (src/screens.c overlays it) for native hosts and parity.
+  `src/generated/nav.generated.ts`, the routing authority. The C compatibility
+  view was retired with the C core, so there is no second nav table to drift.
   A page moves a sector by editing its own `RING`; `sync-page-rings.mjs` then
   copies the declaration into the pin for the consumer. A self-link stays put.
   With a guest bound the C core records the hit but does not navigate it: the
@@ -145,7 +144,8 @@ in screen space (see `docs/INTERACTION.md` §2).
   AS reads through `stateRead`; AS classifies the zone from that radius and the
   generated page-layer boundaries, then resolves page targets through the one
   shipped doors `lk_wasm_screen_req` and the two SETTINGS doors `settingGet` /
-  `settingSet` (ABI 524373, version 8, 85 doors: 79 core imports + 6 host helpers).
+  `settingSet` and the authored-world publish `worldAuthored` (`lk_wasm_world_authored`)
+  (ABI 524374, version 8, 86 doors: 79 core imports + 7 host helpers).
 - **Binding layer (milestone 4).** `src/pages/ring.ts` exports `RingActions`
   and `RingComponent`: a page passes its own `RING` and an action object, and
   the component dispatches tap (`LK_NAV_HIT_SECTOR`), hold
@@ -159,7 +159,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   the named function. HOME's settings sector demonstrates it. A page target
   routes, `pop` requests the declared root id from AS (the native fallback
   pops one stack entry), and `@name` calls code — all declared on the same `RING` row.
-- **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `lk_nav_page_ring_actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **`target` decides navigation; `on` decides code.** The guest runs the bound action, and the core follows only a page `target` when no guest is bound; with a guest, the guest's `screenReq` is the one navigation. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates three bindings with an empty target; HOME keeps its shipped links untouched.
+- **Per-gesture bindings (`on`).** A row may add the OPTIONAL `on: {tap: "@name", hold: "@name", motion: "@name"}` map. Each named gesture overrides that gesture's default for that sector; a gesture absent from `on` keeps today's behaviour (tap follows `target`, hold/motion call `RingActions.hold`/`motion`). The old form without `on` is still valid, the parser rejects unknown gesture keys and non-`@` values, and the bindings are generated into `the retired C view of ring actions[screen][sector][gesture]` (fixed slots tap, hold, motion) and `RING_ACTIONS`. The handler receives the bare name (without `@`), exactly as an `@name` target does. **`target` decides navigation; `on` decides code.** The guest runs the bound action, and the core follows only a page `target` when no guest is bound; with a guest, the guest's `screenReq` is the one navigation. To have a tap call ONLY code, set `target: ""` (a self-link) and bind the gesture. SETTINGS' `togglePlay` row demonstrates three bindings with an empty target; HOME keeps its shipped links untouched.
 - **Reusable component surface.** `RingStyle` declares the band's radii, stroke weight, label radius/size and a World ink slot (never a packed pixel colour); `RingComponent.draw(g, world, RING, style)` draws one arc per declared sector between neighbour midpoints using `ringMidpoint`. HOME and PLAYING call it instead of repeating arc geometry, so the declared angles still drive both the picture and the hit sectors.
 - **Ring labels are transformed, not hand-trigged (KDP v8).** Each sector scopes one `push()`, translates to its ring-edge anchor using the engine's committed BAM16 unit vector, rotates by the sector's BAM16 direction, draws the label at local `(0, -labelSize/2)` — vertical centring is caller-side — and `pop()`s. The run angle is the quarter-turn that cancels the matrix rotation, so the composed angle the executor reads remains the sector's clock angle. `labelRadius` and `labelSize` stay the owner's controls in `RingStyle`; the private band weight and blue/white inks are unchanged. The matrix lives in the same AS scope as the style, so the medallion and the arcs are untouched.
 - **Device-backed actions.** `src/device.ts` wraps the core's own verbs:
@@ -179,16 +179,12 @@ in screen space (see `docs/INTERACTION.md` §2).
 - **Back is the back SECTOR, never a gesture (kestrel era).** Sector 0 sits
   at 12 o'clock (clock-frame BAM16 angle 0) and resolves to LK_NAV_LINK_POP
   on every screen: a 13x3 SELECTION bar on the top bezel plus the `BACK HIGH`
-  band hint for two seconds after arrival still mark it. In the retired C
-  composition the hint rode the item band tangentially on the screen's free arc
-  (HOME 17 deg clock, PLAYING 65 deg, every other screen the 180 deg bottom arc
-  — layers.c `lk_status_arc_bam`, placed through the retired radial.c
-  `lk_status_band_pen`, the sector labels' own machinery), and so did the
-  refusal and the tick clock:
-  the three overlays never print across the medallion any more. A refusal on
+  band hint for two seconds after arrival still mark it. The hint, the refusal
+  and the tick clock are painted by the AS pages from one set of typed facts
+  (`src/world.ts`); they never print across the medallion any more. A refusal on
   HOME or PLAYING keeps the centre — no arc fits the longest refusal there,
   and a transient refusal over art beats an invisible one. It pops exactly ONE
-  screen off the kestrel stack (`lk_screen_back`, src/screens.c), so PLAYING
+  screen off the kestrel stack (`lk_screen_back`, the retired C screens TU), so PLAYING
   reached from BROWSE returns to BROWSE, not HOME; pop at root is refused.
   Long-press no longer navigates: a hold is only recorded where a ring
   sector declared the HOLD gesture. Transport verbs are called directly.
@@ -221,19 +217,19 @@ in screen space (see `docs/INTERACTION.md` §2).
   A radius inside 88 px is the cover: no navigation — the medallion is
   swallowed on every page; BROWSE's grid covers its centre instead. TAP
   follows the sector's declared link, LONGPRESS records a declared sector
-  hold (`lk_pointer_tap`/`lk_pointer_hold`, src/input.c). The centre shows
+  hold (`lk_pointer_tap`/`lk_pointer_hold`, the retired C input TU). The centre shows
   the bound album COVER, rotating one small step a second, by default and the
   CD plate only while a scrub is live (`LK_PLAYING_SCRUB_TICKS`): the CD is the flip
   side of the cover, revealed at scrub moments at medallion scale
-  (LK_CD_SCRUB_R, confined to the cover circle, never panel scale), and the
+  (the retired C CD scrub radius, confined to the cover circle, never panel scale), and the
   face returns to the cover when the window expires
-  (`src/components/medallion.c`, `lk_medallion_draw`). A quiet 2 px SELECTION
+  (the retired C medallion TU, `lk_medallion_draw`). A quiet 2 px SELECTION
   rim at r 89..90 edges the
   medallion, and a quiet 2 px SELECTION rim at r 118..119 edges every PLAYING
   frame, rest or scrub, so the panel keeps its silhouette with the plate
   gone. The screen itself was renamed PLAYING (was NOW PLAY) in v0.13.0.
-- **PLAYING carries two text rows in the annulus corner lobes** (T2 text
-  layer, src/layers.c `lk_layer_text`): the transport state — PLAYING while
+- **PLAYING carries two text rows in the annulus corner lobes** (the AS text
+  layer in `src/layers.ts`): the transport state — PLAYING while
   the transport bit is set, PAUSED otherwise — at the label step (em 12),
   and the normalised-track time — elapsed / total from seek and
   LK_SEEK_MAX, rendered as m:ss — at the label-small step (em 9), both in
@@ -258,7 +254,7 @@ in screen space (see `docs/INTERACTION.md` §2).
   owner directive: *"I want to be able to tap the ring and rotating it is just
   for actions like volume / seek etc"*). This reverses the old "turning moves the
   selection highlight". Both entry points agree: `LK_EV_ROTATE` and the steps
-  `nt_wheel` emits from a physical panel (`lk_apply_param`, src/input.c).
+  `nt_wheel` emits from a physical panel (`lk_apply_param`, the retired C input TU).
 
   | screen | the wheel drives | shown by |
   |---|---|---|
@@ -274,24 +270,24 @@ in screen space (see `docs/INTERACTION.md` §2).
 - **Fast travel collapses the ring.** Past the index stage the item labels are
   replaced by one large glyph: the initial of the range being crossed. This is
   the contextual UI shift, and the model reports the range — the renderer picks
-  the glyph. **Wired (see §11):** `lk_radial_wheel_scroll()` mirrors
-  `nt_scroll_fast()` into `lk_radial_set_index_mode()` and derives the glyph
-  from the ring's own labels, uppercased.
+  the glyph. **Wired (see §11):** the input path mirrors `nt_scroll_fast()`
+  into one generated index-mode fact and derives the glyph from the ring's own
+  labels, uppercased.
 
 ## 5. Ownership
 
 | concern | owner |
 |---|---|
-| ring sectors, links, screen stack (the navigation view) | `src/pages/*.ts` declarations → generated `src/generated/nav.generated.ts` + `include/leafos/leafos_nav.h` / `src/nav.generated.c` (`lk_nav_resolve`, `lk_nav_stack_t`) |
+| ring sectors, links, screen stack (the navigation view) | `src/pages/*.ts` declarations → generated `src/generated/nav.generated.ts` (one table; the C view was retired) |
 | detent quantisation, reversal hysteresis, velocity | `nautilus/nt_wheel` |
 | the *conversion* velocity ↔ permille of a revolution (needs `period`) | `leafos` / the platform that reads the sensor config |
 | velocity → gear, exponential gain, index mode, click cadence | `nautilus/nt_scroll` |
 | window/seam/damped angle/settle (standalone renderer only, not the shipped ring) | `nautilus/nt_polar_i` |
-| BROWSE cursor, filter, cell geometry | `leafos/browse.c` (`leafos_browse.h`); the face is `leafos/screens/browse/page.c` over `leafos/coverflow.c` |
-| glyph runs, tracking, alignment | `leafos/text.c` |
+| BROWSE cursor, filter, cell geometry | pinned core (`dist/leafos-core.wasm`) readbacks; the face is `src/pages/browse.ts` (AS) |
+| glyph runs, tracking, alignment | `src/graphics.ts` façade over the generated text/transform doors; the atlas and sampler are `sepia` in the pin |
 | coverage, sectors, rings, compositing, quantise | `gyrfalcon` |
 | what an item *is*, what tap does, click volume | `leafos` / platform |
-| which glyph index mode shows (the initial of a label) | `leafos/radial.c` — `nt_scroll` reports distance, never a character |
+| ring labels and what the index mode shows | `src/pages/ring.ts` and the page ring declarations in `src/pages/*.ts` — `nt_scroll` reports distance, never a character; the retired C radial/text/browse page files are history only |
 
 ## 6. Budget (measured, not estimated)
 
@@ -341,12 +337,12 @@ the polar goldens would move. They did not — that is what the retired
 `radial-shadow-off-golden` gate measured, and what `text-shadow-headroom` still
 asserts about a fresh core (its ring-shadow record is the all-zero one).
 
-The C renderer's hub label and index-mode glyph were NOT shadowed (§3: the hub
-is the quiet band), and slice-SHAPE shadows are out of v1: the atlas carries
-glyphs, not wedges, so a shape shadow needs an SDF bake per slice.
+The retired renderer's hub label and index-mode glyph were NOT shadowed (§3:
+the hub is the quiet band), and slice-SHAPE shadows are out of v1: the atlas
+carries glyphs, not wedges, so a shape shadow needs an SDF bake per slice.
 
-The C implementation lived in `tests/test_radial.c` (one CTest row per
-`--gate` entry) until the C-page layer retired it. The old wasm half of
+Those gates were CTest rows (one per `--gate` entry) until the C-page layer
+retired them. The old wasm half of
 `radial-frame-determinism` built a separate, unpublished module; it is gone, and
 the published module's native-vs-wasm determinism is checked in the release
 lane. Two notes on what the retired gates forced:
@@ -422,7 +418,7 @@ gates live in `tests/test_pack_bind.c` (five rows) and are described in
 ### 8.3 The centre's content: pack, then cover, then placeholder
 
 Every screen's centre goes through ONE composer
-(`src/components/medallion.c`, `lk_medallion_draw`), and its content is a
+(the retired C medallion TU, `lk_medallion_draw`), and its content is a
 precedence, not a mode:
 
 1. **the mounted catalog's MEDALLION** for the CURRENT release — the BROWSE
@@ -433,7 +429,7 @@ precedence, not a mode:
    never in a draw body) and rotated there by the same 1 Hz step the cover uses.
    The dither happens in the rotation, at the destination pixel.
 2. **the host-bound cover**, area-averaged into the same snapshot
-   (`src/components/medallion.c` `lk_cover_resample`, RGB444, undithered), when no pack medallion
+   (the retired C medallion TU `lk_cover_resample`, RGB444, undithered), when no pack medallion
    is live. This is the pre-pack behaviour, minus the pre-quantise.
 3. **the placeholder disc**: BASE at the ground alpha, the SELECTION rim and
    the TEXT pip. Never garbage, never a blank.
@@ -501,7 +497,7 @@ that coincidence is exactly how a wrong index ships.
   and `lk_wasm_record` reads the same number back.
 
 **ONE WALK, NOT TWO.** Both public accessors go through a single private helper
-(`src/pack.c` `find_current_record`), because they are both answering "the record
+(the retired C catalog TU `find_current_record`), because they are both answering "the record
 whose `(album_id, track_no)` is the transport's current entry". A second search
 would be a second definition of "current record", and the two could disagree.
 Cost is unchanged from §8.4 and stated again: one pass over the record section
@@ -539,8 +535,8 @@ move it, and an unmount answers `-1` again.
 - **The hub's authority.** Whether the hub always shows detail, or only when a
   sector is focused. Affects the dirty-line budget, not the shape.
 - **Antialiasing.** Sectors are hard-edged today (`c_arc` has no edge coverage;
-  the retired scanline fill in `src/radial.c` was hard-edged per pixel too, and
-  it is 2x2 supersampling away from being able to say otherwise). A pie menu is *all*
+  the retired scanline fill was hard-edged per pixel too, and it is 2x2
+  supersampling away from being able to say otherwise). A pie menu is *all*
   edges, so this is the strongest argument yet for the AA decision — but the
   algorithm is the same whichever door AA enters by. **Still open.**
 
@@ -550,9 +546,9 @@ Two of the items above are now decided and moved to §10: label orientation and
 
 ## 10. Decided while implementing the skeleton (2026-10-26)
 
-Every number below was chosen here because §1–§8 did not fix it, and each one was
-implemented in the retired C renderer (`src/radial.c`) and gated in the retired
-`tests/test_radial.c`; the shipped picture belongs to AS World.
+**Status: history.** Every number below was chosen here because §1–§8 did not
+fix it. These were implemented and gated in the retired C renderer; the
+shipped picture belongs to the AS pages (`src/pages/`) and one executor.
 
 **Bands are r² thresholds, and they partition.** `hub: r² <= 88²`,
 `item: 88² < r² <= 116²`, `bezel: 116² < r² <= 118²`, rim: `118² < r² <= 120²`
@@ -565,15 +561,15 @@ are the same pixel's two sides of one inequality.
 
 **The approved sp_rays ring (slices, gaps, spikes).** The item band is not a
 full disc of sectors. The SLICES are the dark annular band r 91..116
-(`LK_RADIAL_SLICE_IN`..`LK_RADIAL_RING_OUT`): unselected slices paint the
-device SELECTION token at `LK_RADIAL_SLICE_DIM` (44/255 — dark, not black),
+(`the retired C slice inner edge`..`the retired C ring outer edge`): unselected slices paint the
+device SELECTION token at `the retired C slice dim token` (44/255 — dark, not black),
 the selected slice paints it at full alpha. Between neighbouring slices sits
-a 1.2-degree GAP at each boundary (half-width `LK_RADIAL_GAP_HALF_BAM` = 109
+a 1.2-degree GAP at each boundary (half-width `the retired C ring gap half-width` = 109
 BAM each side); between the medallion rim (88..90) and the slices sits a 1 px
 wash hairline. On every boundary sits ONE dim spike: an isosceles triangle in
-(radius, angle) with its apex at `LK_RADIAL_SPIKE_APEX_R` (72 — hidden behind
-the medallion) widening linearly to `LK_RADIAL_SPIKE_HALF_BAM` (2.6 deg)
-half-width at the outer edge, painted at `LK_RADIAL_SPIKE_DIM` (96/255) under
+(radius, angle) with its apex at `the retired C spike apex radius` (72 — hidden behind
+the medallion) widening linearly to `the retired C spike half-width` (2.6 deg)
+half-width at the outer edge, painted at `the retired C spike dim token` (96/255) under
 the slices — visible as short stubs in the 88..91 annulus and as thin
 separators inside the gaps, never as a bright bar flanking a label. The per-item
 bezel ticks are gone with the spikes' arrival (a bar at a bisector would flank
@@ -583,7 +579,7 @@ no roots — and every pixel is still painted exactly once, so the tiling gate's
 single-composite arithmetic holds (the dim inks quantise their alphas, and the
 gate allows the ±1 cascade that costs).
 
-**The reading slot is the top of the panel** (`LK_RADIAL_SLOT_BAM = 49152`,
+**The reading slot is the top of the panel** (`the retired C reading slot angle = 49152`,
 i.e. −16384 in the y-down frame). §3 does not name one; a wheel read by a thumb
 is read at 12 o'clock. The sectors are fixed; the grid's leading edge is
 `SLOT - s/2`, so item 0's bisector is the top:
@@ -688,7 +684,7 @@ ink the code produces).
 color."** The three-token rule above governs the OS chrome — bands, sectors, ticks,
 text, the status ring. It does **not** govern the disc.
 
-The CD data side (`src/cd.c` adapter over morpho's `mg_cd_draw`) computes an
+The CD data side (the retired C CD adapter adapter over morpho's `mg_cd_draw`) computes an
 interference pattern: diffracted order sums with wear, grooves and a key light,
 quantised through the same RGB222 pack. Its spectral wedges are the point of the
 effect and cannot be expressed as a blend of three tokens — desaturating it would
@@ -705,12 +701,12 @@ needs its own named decision; a shape, a band, a tick or a glyph does not, no
 matter how vivid it would look in orange.
 
 **Index mode is an input, and the trigger is `nt_scroll`'s — now WIRED (§11).**
-`lk_radial_set_index_mode(r, glyph_or_index)`: `>= 0` shows the FIRST GLYPH of
-`labels[i]` (uppercased, §11) at em 56 centred on the hub with the ring's labels
-suppressed, `< 0` restores them. When this section was written the trigger was a
-follow-up because `nautilus/nt_scroll` was not in the pin; it is in the pin now
-(nautilus 0.5.0) and `lk_radial_wheel_scroll()` is the single call site that
-reads it. There is still no local velocity model anywhere in this tree.
+A non-negative index-mode fact shows the FIRST GLYPH of `labels[i]` (uppercased,
+§11) at em 56 centred on the hub with the ring's labels suppressed; a negative
+one restores them. The trigger used to be a follow-up because
+`nautilus/nt_scroll` was not in the pin; it is in the pin now (nautilus 0.5.0)
+and the input path is the single call site that reads it. There is still no
+local velocity model anywhere in this tree.
 
 **Touch is ABSOLUTE, not a relative cursor (2026-10-31).** The ring is an
 absolute slider: the sectors are fixed in panel space, so the sector under the
@@ -726,10 +722,10 @@ class of bug does: when HOME went from 3 sectors to 2, one third of the ring
 mapped to an index the core refused, so **taps there did nothing**, and LIBRARY's
 eight crate items were only ever reachable at 0..2 (owner report: "the direct tap
 is broken"). The page now sends the finger's absolute angle in BAM16
-(`lk_wasm_radial_select_bam`) and the core answers with
-`lk_radial_sector_at_bam` — one point at `LK_RADIAL_MID_R` along the angle, handed
-to `lk_radial_sector_at`, the documented owner of "which sector owns this pixel".
-No second derivation exists; `lk_wasm_radial_count()` publishes the count for any
+(`lk_wasm_radial_select_bam`) and the core answers through the generated
+sector lookup — one point at `the retired C ring mid radius` along the angle, resolved by the
+documented owner of "which sector owns this pixel". No second derivation
+exists; `lk_wasm_radial_count()` publishes the count for any
 host that needs to size an overlay.
 
 There is no accumulated step cursor between the finger and the highlight, and
@@ -741,7 +737,7 @@ corners are dead.
 **The hub shows the selected item's label** (one line, em capped at 14) when
 labels are on, and the index glyph when index mode is on. If a COVER is bound,
 the medallion is instead the WHOLE cover AREA-AVERAGED into the 176x176
-snapshot and ROTATED one small step a second (src/components/medallion.c:
+snapshot and ROTATED one small step a second (the retired C medallion TU:
 `lk_medallion_draw` → `lk_cover_blit_medallion`): the disc and the repeated
 label are skipped,
 because the medallion is the album. The step is `((tick / 60) % 64) * 1024`
@@ -794,7 +790,7 @@ retired polar context (32 B) and its last-input word (4 B) are gone, so the net
 struct cost after alignment is 32 B — headroom 12,032 → 11,760 B, still > 0 and
 still asserted by `text-raster-headroom`. The renderer's wasm parity is now
 checked on the shipped module in the release lane; the HOME ring is drawn by
-`lk_layer_menu` in that same module.
+the HOME page's ring layer in `src/pages/home.ts`.
 
 ## 10.2 The hub cover's depth constraint (decided 2026-11-01; order half shipped)
 
@@ -859,23 +855,25 @@ If a later change wants to relax this — for instance because flash pressure
 forces 222 covers — it is a NEW named decision that must state what happens to
 the magnified dither pattern, not a quiet re-use of the 222 binding for the hub.
 
-## 11. Decided while wiring the collapse (2026-10-26, second pass)
+## 11. Decided while wiring the collapse (2026-10-26, second pass) — history
 
-Every number and every rule below was implemented in `src/wheel.c` + the
-retired `src/radial.c` and gated by the retired `radial-scroll-*` rows in
-`tests/test_radial.c`.
+**Status: history.** These numbers were chosen for the retired C wiring of
+`nt_scroll`. The transport input facts now travel through generated doors and
+the AS ring (`src/nav.ts`, `src/pages/home.ts`); the guest carries no second
+velocity model.
 
 **The trigger was `nt_scroll`, and it was the ONLY trigger.** §4 wanted fast
 travel to collapse the ring and §5 gave the policy to `nautilus/nt_scroll`; that
 model was in the pin (nautilus 0.5.0) and this was its C wiring. Its one call
-site was `lk_radial_wheel_scroll(c, r, remaining_items, dt_ticks)` →
+site was a now-retired adapter from wheel detent edges to `nt_scroll` that
+returned **items** →
 
-1. `lk_wheel_scroll()` (src/wheel.c) drained the wheel's detent edges, converted
+1. the retired C wheel driver drained the wheel's detent edges, converted
    the wheel velocity and pushed the model, returning **items**;
 2. those items went through `nt_polar_i` as one push of `items × spacing_bam`
    (the model's own grid unit — §4's "one detent is one item" was preserved by
    construction, because at gear 0 `out == steps`);
-3. `nt_scroll_fast()` drove the retired `lk_radial_set_index_mode()`. There is
+3. `nt_scroll_fast()` drove the retired index-mode renderer. There is
    no second velocity test anywhere in this tree, which is the point of §5.
 
 **The velocity conversion, and why it is the easy bug.** `nt_scroll` is specified
@@ -890,7 +888,7 @@ no division, no motion. Divisor is 1 detent per item, so a slow turn is exact
 rather than merely close (no carry to lose).
 
 **The glyph was derived, uppercased, and non-letters were first-class.**
-The retired `lk_radial_initial()` took the first UTF-8 scalar of `labels[item]`
+The retired C glyph derivation took the first UTF-8 scalar of `labels[item]`
 — the ring's OWN label, never a hard-coded alphabet — and uppercased ASCII a..z
 and the Latin-1 supplement's lowercase letters with the range rule (subtract
 0x20). Everything else passed through: a ring labelled "01", "#tags"
@@ -942,13 +940,13 @@ whether the glyph should be one letter or a letter plus a count, are undecided.
 ## 12. Wired: the HOME pie is the landing screen (2026-10-30)
 
 This is the change that turned §3's composition into the product's first frame.
-Every rule below is implemented in `src/tick.c`, `src/input.c`, `src/layers.c`,
-`src/radial.c` and `src/wasm_bridge.c`; the `/kin` host side is in the website
-repo and is a CONSUMER of the pin, not a second renderer.
+The display facts now come from the authored World (`src/world.ts`) through
+generated doors; the ring is painted by `src/pages/home.ts`; the `/kin` host
+side is in the website repo and is a CONSUMER of the pin, not a second renderer.
 
-**The menu is on by default, and HOME never shows a cover.** `lk_init` arms the
-radial context; `lk_layer_menu` draws all three bands on HOME while
-`lk_menu_polar` is on. `lk_menu_polar_set(0)` is the dev escape hatch that
+**The menu is on by default, and HOME never shows a cover.** The HOME page
+draws all three ring bands from the polar-menu fact while that fact is on.
+Turning the fact off is the dev escape hatch that
 leaves the empty backdrop (the website console exposes it as "radial home").
 `k_screen_cover[0]` is 0: a bound cover no longer paints on HOME — the pie owns
 the aperture.
@@ -964,16 +962,15 @@ the aperture.
   random pic instead of a CD, it's been showing this pic since the start."* The
   face is now **armed at init** (`lk_init`, HOVER preset — one revolution per
   tick, so it costs nothing per frame). Since the medallion flip the armed face
-  is a SCRUB moment, not the ground: at rest `lk_cd_draw` is not called and the
-  decided look is the whole picture (src/components/medallion.c
-  `lk_medallion_draw` + `lk_playing_ctrl`) — the ONE 88 px medallion (the
-  averaged rotating cover
+  is a SCRUB moment, not the ground: at rest the CD effect is not emitted and
+  the decided look is the whole picture — the ONE 88 px medallion
+  (`src/pages/playing.ts`'s medallion composer, the averaged rotating cover
   bound, the dark disc unbound, the CD plate on a hold), 3 px SELECTION
   divider rays on the quadrant boundaries from r 89.1, one glyph per quadrant
   centred on its mid radius (back chevron, play/pause, next/prev, the touched
   one in SELECTION), and the 2 px SELECTION rim at r 89..90. While a rewind /
   fast-forward hold is live the centre shows the CD plate instead — a
-  medallion-scale disc (LK_CD_SCRUB_R, radius 32 inside the 88 clip), the rim
+  medallion-scale disc (the retired C CD scrub radius, radius 32 inside the 88 clip), the rim
   edging the plate. A host
   that applies its own preset or config still wins, because the arming happens
   once.
@@ -992,7 +989,7 @@ name, `pop`, or empty for a self-link (a hit with no navigation). `gestures`
 lists what the sector can bind (`tap`, `hold`, `motion`); Kestrel emits the
 same list as a C bitmask and an AS table. The sync tool converts degrees to
 clock units for the resolver, which reads
-`lk_nav_page_ring_angles` / `lk_nav_page_ring_links`. Ids and sector counts
+`the retired C view of ring angles` / `the retired C view of ring links`. Ids and sector counts
 are page-local (up to 12); the legacy global sector enum mirrors HOME only.
 HOME draws its arcs from those same rows, so picture and hit sectors cannot
 drift. It was TWO
@@ -1026,11 +1023,11 @@ that wants to step screens calls `lk_screen_request` (the dashboard already has
 lights the existing ticks; it adds no colour and moves no selection. A REFUSAL
 does not flash: a lit ring after a failed action is a lie.
 
-**Input is the grid, NOT the detent count.** `lk_radial_input` feeds the same
+**Input is the grid, NOT the detent count.** `the retired C radial input` feeds the same
 96-grid steps the wheel emitted into `nt_polar_i_push_steps` (`steps * 65536 /
 96`), so the grid moves the selection while the sectors stay fixed and the
 nearest-item reselect fires only when the command angle crosses a sector
-midpoint. `lk_radial_turn` (one item per detent) stays the helper for a
+midpoint. The retired per-detent helper (one item per detent) stayed for a
 per-detent caller and the radial gates; using it for the wheel would be a 16x
 gain at 96 grid steps per turn, the jumpy ring this change replaced. The
 wheel's `detents` count is therefore CLICK FEEDBACK ONLY — the web host
@@ -1105,7 +1102,7 @@ contract forbids.
 sizeof(lk_browse_t) + sizeof(lk_text_shadow_t) + 4`), and that gate belongs to the
 text stage. So the list cursor is the legacy screen-selection field
 `lk_selection()` already answers "otherwise" for a ringless screen — the field the
-settings blob has always carried as `selection` (i16, `src/save.c:77`). Nothing in the
+settings blob has always carried as `selection` (i16, the retired C save TU). Nothing in the
 blob changes SHAPE: `tests/test_screens_lists.c` (`blob-of-46`) proves the model
 is byte-identical after a make, an append, a like and a session, and that a
 cursor step moves the selection field and its crc **in place** — 46 bytes before
@@ -1160,7 +1157,8 @@ is the pair `tests/test_screens_lists.c` (`history-newest-first`) asserts.
 one bit of the USER IMAGE's LIKED bitset at the record the catalog owner named,
 and the pip *shows* what it did: a 5x5 SELECTION pip in the bottom quadrant's
 outer corner, present for as long as
-THAT record is liked (`layers.c` `lk_playing_ctrl`, reading the same bit). That is
+THAT record is liked (the PLAYING page's control layer in
+`src/pages/playing.ts`, reading the same bit). That is
 state feedback, not a flash — the flash does not distinguish a like from a
 pause. The pip used to read `playing_liked`, a
 core bitset over crate rows, while the PLAYLIST screen counted the image: two
@@ -1180,26 +1178,23 @@ both are the status band's SELECTION arc crossing the row band at r ≈ 116
 `NEUTRAL rows=4 inked=606 nonneutral=2` (the frame tool binds the baked Book face
 and its atlas, then scans each row band for `r != g || g != b`).
 
-**TWO NAMED GAPS, both closed by one accessor each in `src/pack.c`.** This stage's
-contract excluded `src/pack.c`, so neither gap is papered over:
+**TWO NAMED GAPS, both closed by one accessor each in the retired C catalog TU.** This stage's
+contract excluded the retired C catalog TU, so neither gap is papered over:
 
 1. **LOAD cannot reach the transport.** `lk_playlist_load_row` takes the queue the
    CALLER owns (`lk_playlist_load`'s own discipline — a load replaces the queue
    through weaver's own `weaver_append` and keeps repeat/shuffle/seed). The
-   transport's queue is `lk_pack_state.queue`, private to `src/pack.c`, so the
+   transport's queue is `the retired C pack state.queue`, private to the retired C catalog TU, so the
    input path passes no queue and the tap refuses by NAME: `LK_REASON_NO_QUEUE` —
    on PLAYLIST the refusal rides the band's bottom arc (it keeps the band
-   wherever the band has room). Close: export
-   `struct weaver_queue *lk_transport_queue(lk_core *c)` from `src/pack.c` and pass
-   it in `src/screens/playlist/page.c` `tap_edit`.
+   wherever the band has room). Close: publish the queue through a generated
+   door and pass it to the PLAYLIST page's edit handler.
 2. **LIKED cannot be turned into entries.** The image's LIKED is a bitset over
    RECORD index and a weaver entry is `(release_id, track_no)`; the map needs the
-   pica reader, which is behind `src/pack.c` (`pica_record_at`). So the LIKED row
+   pica reader, which is behind the retired C catalog TU (`pica_record_at`). So the LIKED row
    reports its real count (`lk_liked_count`) and its load refuses by name:
-   `LK_REASON_NO_CATALOG`, **NO CATALOG MAP**. Close: export
-   `int32_t lk_pack_record_entry(const lk_core *c, int32_t record_index,
-   uint32_t *release_id, uint16_t *track_no)` and build the entries in
-   `lk_playlist_load_row`'s LIKED branch.
+   `LK_REASON_NO_CATALOG`, **NO CATALOG MAP**. Close: publish a typed
+   record-entry door and build the entries in the PLAYLIST page's LIKED branch.
 
    **The same missing map is what the PLAYING hold needed, and v0.16.1 answered
    it the only way that does not lie: NO SECOND STORE, NO GUESSED INDEX.** The
@@ -1213,7 +1208,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
 
    **The one thing this release could not close inside its own contract, said
    plainly:** a like names a RECORD index and PLAYING knows a `(release, track)`
-   entry, and the map between them is pica's, behind `src/pack.c`. The catalog
+   entry, and the map between them is pica's, behind the retired C catalog TU. The catalog
    owner NAMES the record instead (`lk_record_bind`, `lk_record_current`,
    `lk_record_unbind` — `leafos_user.h` "WHICH record"); until something names it
    the hold REFUSES by name (`LK_REASON_NO_CATALOG`, **NO CATALOG MAP**) and
@@ -1222,7 +1217,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    song. That refusal, not a fallback, is what `tests/test_liked_unify.c` pins in
    `no-name-refuses` and `mounted-unmapped-refuses`.
 
-   **THE GUESS IS GONE (v0.12.4).** `src/pack.c` is no longer excluded, so the
+   **THE GUESS IS GONE (v0.12.4).** the retired C catalog TU is no longer excluded, so the
    map is ANSWERED instead of assumed: `lk_record_ordinal_current` (§8.5) returns
    the current transport entry's record index — from the SAME single walk
    `lk_audio_current` makes — and `lk_wasm_record_current` exposes it. A host
@@ -1234,24 +1229,24 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    a HOST through the module's own exports (`lk_wasm_record_current` for the
    ordinal, `lk_wasm_record_bind` to name it, and `lk_wasm_record` to read the
    answer back — all three in `LEAFOS_WASM_EXPORTS` and in the v0.12.4 pin), and,
-   on a device, `src/pack.c` when it loads a release's queue. The device call is
+   on a device, the retired C catalog TU when it loads a release's queue. The device call is
    the OPEN half and it is one line in `queue_load_current`: `enumerate_releases`
    already walks the record section with the record ordinal in hand
-   (`src/pack.c:313-370`), so naming the entry's record is a stamp plus a read,
-   and its inverse is the `lk_pack_record_entry` accessor gap 2 already asks for.
+   (the retired C catalog TU), so naming the entry's record is a stamp plus a read,
+   and its inverse is the record-entry door gap 2 already asks for.
    **A name is VALIDATED, never trusted:** `lk_record_bind` records the transport
    ENTRY it was made for beside the index, and every read compares that pair with
    `lk_queue_release` / `lk_queue_track`. So a NEXT, a BROWSE move or absolute
    select, a release change, a playlist LOAD, a mount and an unmount all
    invalidate it BY THEMSELVES — there is no list of "paths that must remember to
    unbind", which is exactly how the first cut shipped a hole: a BROWSE ROTATION
-   reloads the queue inside `src/pack.c`'s tick observer and touched no input
+   reloads the queue inside the retired C catalog TU's tick observer and touched no input
    path. `tests/test_liked_unify.c` (`browse-move-invalidates`) is that hole as a
    regression CASE — with the validation removed, twelve assertions in this gate
    go red.
 
    **What a reader will notice, stated plainly:** with nothing named — a demo
-   core, or a device before the `src/pack.c` line above — the hold refuses NO
+   core, or a device before the the retired C catalog TU line above — the hold refuses NO
    CATALOG MAP. The verb, the flash and the pip are unchanged; the like simply
    cannot be attributed, and saying so beats persisting it onto a
    different song. Name it once (a host can, today) and the same gesture lands on
@@ -1262,7 +1257,7 @@ contract excluded `src/pack.c`, so neither gap is papered over:
    RECORD, so this release feeds it `0u` — "no cell is known to be liked" —
    rather than the image's first 32 record bits, which would have made a like on
    record N decide whether RELEASE N could be opened (the predicate is also the
-   cell-entry guard, `src/input.c`). The armed filter therefore hides every cell
+   cell-entry guard, the retired C input TU). The armed filter therefore hides every cell
    until a release-grain mask exists. That is a display-and-guard consequence of
    the missing map, named here rather than papered over with a coincidence.
 
@@ -1297,7 +1292,7 @@ with a byte-identical image around it (unmounted AND mounted on the pinned
 fixture), the pip following the IMAGE rather than the gesture, two holds
 restoring the serialized image byte for byte, the 256 bound refusing without
 writing, a transport step (NEXT) invalidating the record name, and a BROWSE
-ROTATION doing the same through `src/pack.c`'s queue reload — the path no input
+ROTATION doing the same through the retired C catalog TU's queue reload — the path no input
 code sees. The two review frames are
 `/tmp/leafos-frames/PLAYLIST.png` (three playlists with 4/7/2 entries, the cursor
 accented) and `/tmp/leafos-frames/HISTORY.png` (three rows: two timed sessions and
@@ -1329,7 +1324,7 @@ avoid. `node tools/make-history-fixture.mjs` regenerates the blob;
 one.** A session record on the wire is 24 bytes — start, end, first entry, last
 entry and a flag byte whose only defined bit is `LK_USER_SESSION_UNTIMED`
 (`docs/CATALOG.md` §14). `lk_user_load` REFUSES any other flag bit as
-`LK_USER_ERR_LENGTH` (`src/user.c`), so a "synthetic" bit cannot be added without
+`LK_USER_ERR_LENGTH` (the retired C user TU), so a "synthetic" bit cannot be added without
 changing the format, its version and its CRC rule. The binary therefore carries no
 flag, and that is stated rather than invented: the JSON says
 `"synthetic": true` and a note that these sessions were written by a generator,

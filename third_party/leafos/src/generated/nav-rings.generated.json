@@ -88,6 +88,19 @@
             "hold": "",
             "motion": ""
           }
+        },
+        {
+          "id": "gift",
+          "angle": 60075,
+          "target": "@gift",
+          "gestures": [
+            "tap"
+          ],
+          "on": {
+            "tap": "",
+            "hold": "",
+            "motion": ""
+          }
         }
       ]
     },

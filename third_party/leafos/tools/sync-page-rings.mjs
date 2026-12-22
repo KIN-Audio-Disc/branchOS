@@ -6,8 +6,8 @@
 // The page files are the source of truth for their own clock angles and link
 // targets. Kestrel is retired: this tool now writes a generated VIEW inside
 // leafOS so the declaration has a byte-checkable mirror without a cross-repo
-// hop. Both the C compatibility view and src/generated/nav.generated.ts are generated
-// from the same page files by gen-nav-registry.mjs.
+// hop. src/generated/nav.generated.ts is generated from the same page files by
+// gen-nav-registry.mjs; the C compatibility view was retired with the C core.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';

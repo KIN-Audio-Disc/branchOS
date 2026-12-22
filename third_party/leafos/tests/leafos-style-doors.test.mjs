@@ -11,6 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -580,7 +581,7 @@ test(`HOME ring label: blue ${HOME_STROKE_WEIGHT} px stroke before the text op, 
   console.log(`HOME_STROKE blue=${blue.bytes.join(',')} text_at=${textAt} pop_at=${popAt} rect_at=${rectAt}`);
 });
 
-test('HOME ring labels: six rotated sector names on the ring edge', async () => {
+test('HOME ring labels: seven rotated sector names on the ring edge', async () => {
   const guestWasm = shippedEntry();
   assertShippedImportSet(new WebAssembly.Module(readFileSync(guestWasm)));
   const core = await createCore(builtCore());
@@ -590,14 +591,14 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   const len = guest.exports.present(0);
   const stream = frameBytes(guest, len);
   const texts = frameTexts(stream);
-  assert.equal(texts.length, 7,
-    'six ring labels, one per declared sector, plus the centred KIN run');
+  assert.equal(texts.length, 8,
+    'seven ring labels, one per declared sector, plus the centred KIN run');
 
   const nAt = fieldOff('text', 'n');
   const angleAt = fieldOff('text', 'angle_bam16');
   const emAt = fieldOff('text', 'em_q8');
   const alignAt = fieldOff('text', 'align');
-  const labels = texts.slice(0, 6).map((b) => {
+  const labels = texts.slice(0, 7).map((b) => {
     const n = b[nAt];
     return {
       text: b.subarray(16, 16 + n).toString('utf8'),
@@ -609,14 +610,14 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
     };
   });
   assert.deepEqual(labels.map((l) => l.text),
-    ['back', 'browse', 'play', 'playlist', 'history', 'settings']);
+    ['back', 'browse', 'play', 'playlist', 'history', 'settings', 'gift']);
   assert.ok(labels.every((l) => l.em === HOME_LABEL_SIZE * Q8_ONE),
-    `all six labels use em ${HOME_LABEL_SIZE} as true Q8`);
+    `all seven labels use em ${HOME_LABEL_SIZE} as true Q8`);
   /* Local origin: the matrix owns the ring-edge anchor AND the label's
    * tangent orientation; the run stays upright in that local frame so the
    * wire's horizontal CENTRE align subtracts along the advance axis. */
   assert.deepEqual(labels.map((l) => [l.x, l.y, l.align]),
-    Array.from({ length: 6 }, () => [0, centreBaseline(HOME_LABEL_SIZE), 1]),
+    Array.from({ length: 7 }, () => [0, centreBaseline(HOME_LABEL_SIZE), 1]),
     'every label is locally centred: x=0, y=+92/256 em baseline, align CENTRE');
   assert.ok(labels.every((l) => l.angle === 0),
     'the run carries 0deg; the matrix rotation is the label angle');
@@ -624,9 +625,9 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
   const ops = segments(stream);
   const textOps = ops.filter((o) => o.name === 'text');
   const transforms = ops.filter((o) => o.name === 'transform');
-  assert.equal(transforms.length, 12, 'one translate and one rotate per label');
-  const degrees = [0, 60, 120, 180, 240, 300];
-  for (let i = 0; i < 6; i++) {
+  assert.equal(transforms.length, 14, 'one translate and one rotate per label');
+  const degrees = [0, 60, 120, 180, 240, 300, 330];
+  for (let i = 0; i < 7; i++) {
     const radial = deg(degrees[i] - 90);
     const tangent = deg(degrees[i]);
     const direction = labelDirection(tangent);
@@ -662,7 +663,7 @@ test('HOME ring labels: six rotated sector names on the ring edge', async () => 
    * split leaves the retried text verb with no face and silently drops the
    * label. This is the regression that hid `history` at v8. */
   const records = segmentOps(stream);
-  for (const name of ['back', 'browse', 'play', 'playlist', 'history', 'settings']) {
+  for (const name of ['back', 'browse', 'play', 'playlist', 'history', 'settings', 'gift']) {
     const record = records.find((r) => r.some((o) => o.name === 'text' &&
       Buffer.from(o.blob).toString('utf8') === name));
     assert.ok(record, `${name}: its text reached a closed segment`);
@@ -700,12 +701,12 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
 
   /* The handshake encodes the wire version and the door COUNT, not a door's
    * arity: the text arity stayed put, and the lane helper moved the count. */
-  assert.equal(API.imports.length, 79, 'two generic setting doors joined the core half');
-  assert.equal(API.hostImports.length, 6, 'the lane helper joined the host half');
+  assert.equal(API.imports.length, 79, 'the core-import half is unchanged by the authored-world door');
+  assert.equal(API.hostImports.length, 7, 'the authored-world publish joins the host half');
   const abi = API.abi;
-  assert.equal(abi, 524373, 'the two setting doors moved the handshake to 0x80055');
+  assert.equal(abi, 524374, 'the authored-world door moved the handshake to 0x80056');
   assert.equal(abi >>> 16, 8, 'the high half is still the pinned wire version');
-  assert.equal(abi & 0xffff, 85, 'the low half counts 79 + 6 doors');
+  assert.equal(abi & 0xffff, 86, 'the low half counts 79 + 7 doors');
   const generated = readFileSync(join(root, 'src', 'generated', 'sketch.generated.ts'), 'utf8');
   assert.equal(generated.split('@external("leafos",').length - 1, abi & 0xffff,
     'the generated façade emits exactly the handshake door count');
@@ -714,9 +715,15 @@ test('text door: one trailing alpha scalar, and the handshake now counts the lan
   assert.equal(generated.match(/export function textP5\(/g)?.length, 1,
     'the generated façade still wraps that one text door once');
   assert.match(readFileSync(join(root, 'src', 'generated', 'abi.generated.ts'), 'utf8'),
-    /export const ABI: i32 = 524373;/, 'the generated guest handshake did not move');
-  assert.match(readFileSync(join(root, 'include', 'leafos', 'leafos_abi.generated.h'), 'utf8'),
-    /#define LK_WASM_ABI 524373/, 'the generated core handshake did not move');
+    /export const ABI: i32 = 524374;/, 'the generated guest handshake did not move');
+  /* The generated C view used to be asserted here by text. The generator's
+   * own --check proves both generated views still agree with the door table,
+   * without this test depending on a C header the C-free tree will not have. */
+  const checked = spawnSync(process.execPath,
+    [join(root, 'tools', 'gen-sketch-bindings.mjs'), '--check'],
+    { cwd: root, encoding: 'utf8' });
+  assert.equal(checked.status, 0,
+    `the generated door views drifted from the table:\n${checked.stdout}\n${checked.stderr}`);
 });
 
 test('text door alpha: the bridge refuses out-of-range alpha instead of clamping', async () => {

@@ -4,9 +4,9 @@
 // Usage: node tools/gen-nav-registry.mjs [--check]
 //
 // The checked-in `src/pages/<module>.ts` declarations are the ONE authority:
-// PAGE names the screen/module/medallion and RING names the sectors. This tool generates both the AS
-// router's view and leafOS's C compatibility view from those rows, so there is
-// no second hand-maintained table and no dependency on a pin for routing.
+// PAGE names the screen/module/medallion and RING names the sectors. This tool emits
+// only the AS router views; the C compatibility view was retired with the C core,
+// so routing has one table and no dependency on a pin.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -70,8 +70,8 @@ function navRadius(name) {
 const radii = {
   medallion: navRadius('NAV_MEDALLION_R')
 };
-/* Row geometry is page-owned too. The widest declared list sizes the fixed
- * registry: both views pad shorter lists, never type a second maximum. */
+/* Row geometry is page-owned too: a page with no rows is a broken declaration,
+ * and its ids/radii must stay the same length. */
 const maxListRows = Math.max(...pages.map((p) => p.rows.centres.length));
 assert.ok(maxListRows > 0, 'gen-nav: no page declared list rows');
 pages.forEach((p) => assert.equal(p.rows.centres.length, p.rows.radii.length,
@@ -91,16 +91,16 @@ for (const p of pages) {
   }
 }
 assert.deepEqual(actions,
-  ['none', 'bump', 'next', 'ff', 'select', 'rewind', 'prev',
+  ['none', 'bump', 'gift', 'next', 'ff', 'select', 'rewind', 'prev',
    'togglePlay', 'like', 'seekUp', 'crossfade', 'seekDown', 'pingpong'],
   'gen-nav: declared ring action vocabulary drifted');
 const pageId = (name) => screens.indexOf(name);
 const linkName = (target) => target === 'pop' ? 'pop' : '';
 const linkValue = (target) => target === 'pop' ? 255 : '';
 
-/* The generated AS view: the router reads these through the same page rows
- * the C view was generated from. Numeric link constants mirror the C ABI;
- * names stay as strings so an @action is visibly not a page target. */
+/* The generated AS view: the router reads the declared page rows. Link
+ * constants are numeric; names stay as strings so an @action is visibly not
+ * a page target. */
 const q = (s) => JSON.stringify(s);
 const asRows = (rows, indent = '  ') => rows.map((r) => indent + r + ',\n').join('');
 const navLines = [
@@ -176,185 +176,12 @@ const pagesTs = [
   'export const PAGE_COUNT: i32 = PAGES.length;\n'
 ].join('');
 
-/* The C compatibility view: same rows, lk_nav_* spelling. It exists so a
- * native host keeps byte-identical behaviour while the AS layer owns routing. */
-const upper = (s) => s.toUpperCase();
-const cEnum = (prefix, names, skip = []) => names
-  .map((n, i) => `  ${prefix}_${upper(n)} = ${i},\n`).join('');
-const cRow = (values, label) =>
-  '  { ' + values.join(', ') + ' }, /* ' + label + ' */\n';
-const pad = (values, n) => [...values, ...Array(n - values.length).fill(0)];
-const pageRingAngles = pages.map((p) => pad(p.ring.angles, MAX_SECTORS));
-const pageRingLinks = pages.map((p) => pad(p.targets.map((t) =>
-  t === '@' ? 254 : t.startsWith('@') ? 254 : t === 'pop' ? 255 : pageId(t)), MAX_SECTORS));
-const screenLinks = pages.map((p) => pad(p.targets.map((t) =>
-  t.startsWith('@') ? 254 : t === 'pop' ? 255 : pageId(t)), MAX_SECTORS));
-const ringGestureBits = pages.map((p) => pad(p.ring.gestures.map((g) =>
-  g.map((name) => 1 << ['tap', 'hold', 'motion'].indexOf(name))
-    .reduce((a, b) => a | b, 0)), MAX_SECTORS));
-const ringActionNames = pages.map((p) => pad(p.ring.bindings.map((b) =>
-  [b.tap, b.hold, b.motion].map((a) => a.replace(/^@/, ''))), MAX_SECTORS)
-  .map((row) => Array.isArray(row) ? row : ['', '', '']));
-/* A declared @target is an action id on the C view, not a page id. Keep the
- * id beside the link so the core can publish it in state_core field 23. */
-const targetActions = pages.map((p) => pad(p.targets.map((t) =>
-  t.startsWith('@') ? actions.indexOf(t.slice(1)) : 0), MAX_SECTORS));
-targetActions.forEach((row, i) => row.forEach((id, sector) => {
-  assert.ok(id >= 0 && (id === 0 || id < actions.length),
-    `gen-nav: ${pages[i].file} sector ${sector} has an undeclared @target action`);
-}));
-const headerLines = [
-  banner('/*'),
-  '#ifndef LEAFOS_NAV_H\n#define LEAFOS_NAV_H\n\n',
-  '#include <stdint.h>\n\n',
-  '/* BAM16 clock angles: 0 is 12 o\'clock, values grow clockwise. */\n',
-  '#define LK_NAV_BAM_TURN 65536U\n',
-  '#define LK_NAV_LINK_POP 255U\n',
-  '#define LK_NAV_LINK_ACTION 254U\n',
-  '#define LK_NAV_RADIUS_MEDALLION ' + radii.medallion + 'U\n',
-  '#define LK_NAV_MAX_SECTORS 12U\n',
-  '#define LK_NAV_MAX_LIST_ROWS ' + maxListRows + 'U\n',
-  '#define LK_NAV_STACK_DEPTH 8U\n',
-  '#define LK_NAV_OK 0\n',
-  '#define LK_NAV_REFUSED -1\n',
-  '#define LK_NAV_GESTURE_TAP 1U\n',
-  '#define LK_NAV_GESTURE_HOLD 2U\n',
-  '#define LK_NAV_GESTURE_MOTION 4U\n',
-  '#define LK_NAV_GESTURE_SLOTS 3U\n\n',
-  '/* HOME\'s legacy sector ids; each page owns its own ring row. */\n',
-  'typedef enum lk_nav_sector {\n',
-  cEnum('LK_NAV_SECTOR', pages[0].ring.ids),
-  '} lk_nav_sector_t;\n',
-  '#define LK_NAV_SECTOR_COUNT ' + pages[0].ring.ids.length + 'U\n\n',
-  'typedef enum lk_nav_screen {\n',
-  cEnum('LK_NAV_SCREEN', screens),
-  '} lk_nav_screen_t;\n',
-  '#define LK_NAV_SCREEN_COUNT ' + screens.length + 'U\n\n',
-  'typedef enum lk_nav_action {\n',
-  cEnum('LK_NAV_ACTION', actions),
-  '} lk_nav_action_t;\n',
-  '#define LK_NAV_ACTION_COUNT ' + actions.length + 'U\n\n',
-  '#define LK_NAV_PAGE_COUNT ' + pages.length + 'U\n\n',
-  ...pages[0].ring.ids.map((id, i) =>
-    `#define LK_NAV_SECTOR_ANGLE_${upper(id)} ${pages[0].ring.angles[i]}U\n`),
-  '\n',
-  'typedef struct {\n',
-  '  uint8_t kind; /* LK_NAV_RESOLVE_* */\n  uint8_t screen;\n',
-  '  uint8_t sector;\n  uint8_t target;\n',
-  '} lk_nav_resolve_hit_t;\n\n',
-  'typedef struct {\n',
-  '  uint8_t ids[LK_NAV_STACK_DEPTH];\n  uint8_t depth;\n',
-  '} lk_nav_stack_t;\n\n',
-  '#define LK_NAV_RESOLVE_NONE 0U\n',
-  '#define LK_NAV_RESOLVE_SECTOR 2U\n',
-  '#define LK_NAV_ZONE_MEDALLION 0U\n',
-  '#define LK_NAV_ZONE_RING 2U\n\n',
-  'extern const uint16_t lk_nav_sector_angles[LK_NAV_SECTOR_COUNT];\n',
-  'extern const char *const lk_nav_sector_names[LK_NAV_SECTOR_COUNT];\n',
-  'extern const char *const lk_nav_screen_names[LK_NAV_SCREEN_COUNT];\n',
-  'extern const char *const lk_nav_action_names[LK_NAV_ACTION_COUNT];\n',
-  'extern const uint8_t lk_nav_screen_medallion[LK_NAV_SCREEN_COUNT];\n',
-  'extern const uint8_t lk_nav_screen_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
-  'extern const uint16_t lk_nav_page_ring_angles[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
-  'extern const uint8_t lk_nav_page_ring_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
-  'extern const uint8_t lk_nav_page_ring_counts[LK_NAV_SCREEN_COUNT];\n',
-  'extern const char *const lk_nav_page_ring_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
-  'extern const uint8_t lk_nav_page_ring_gestures[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
-  'extern const char *const lk_nav_page_ring_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS][LK_NAV_GESTURE_SLOTS];\n',
-  'extern const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS];\n',
-  'extern const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT];\n',
-  'extern const char *const lk_nav_list_row_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];\n',
-  'extern const uint16_t lk_nav_list_row_centres[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];\n',
-  'extern const uint8_t lk_nav_list_row_radii[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS];\n',
-  'extern const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT];\n',
-  'extern const char *const lk_nav_page_names[LK_NAV_PAGE_COUNT];\n',
-  'extern const char *const lk_nav_page_modules[LK_NAV_PAGE_COUNT];\n',
-  'extern const uint8_t lk_nav_action_links[LK_NAV_SCREEN_COUNT][LK_NAV_ACTION_COUNT];\n\n',
-  'void lk_nav_stack_init(lk_nav_stack_t *s, uint8_t root);\n',
-  'int lk_nav_stack_push(lk_nav_stack_t *s, uint8_t screen);\n',
-  'int lk_nav_stack_pop(lk_nav_stack_t *s);\n',
-  'uint8_t lk_nav_stack_current(const lk_nav_stack_t *s);\n',
-  'uint8_t lk_nav_stack_depth(const lk_nav_stack_t *s);\n',
-  'lk_nav_resolve_hit_t lk_nav_resolve(uint8_t screen, uint16_t angle_bam, uint8_t zone);\n',
-  'uint8_t lk_nav_screen_has_medallion(uint8_t screen);\n\n',
-  '#endif /* LEAFOS_NAV_H */\n'
-].join('');
+/* No C view: the cutover retired src/nav.generated.c and * include/leafos/leafos_nav.h. src/generated/nav.generated.ts is the one * routing table; a second C copy would be a second nav table to drift. */
 
-const srcLines = [
-  banner('/*'),
-  '#include "leafos_nav.h"\n\n',
-  'const uint16_t lk_nav_sector_angles[LK_NAV_SECTOR_COUNT] = {\n',
-  asRows(pages[0].ring.angles.map(String)),
-  '};\n\n',
-  'const char *const lk_nav_sector_names[LK_NAV_SECTOR_COUNT] = {\n',
-  asRows(pages[0].ring.ids.map(q)),
-  '};\n\n',
-  'const char *const lk_nav_screen_names[LK_NAV_SCREEN_COUNT] = {\n',
-  asRows(screens.map(q)),
-  '};\n\n',
-  'const char *const lk_nav_action_names[LK_NAV_ACTION_COUNT] = {\n',
-  asRows(actions.map(q)),
-  '};\n\n',
-  'const uint8_t lk_nav_screen_medallion[LK_NAV_SCREEN_COUNT] = {\n',
-  asRows(pages.map((p) => p.medallion ? '1U' : '0U')),
-  '};\n\n',
-  'const uint8_t lk_nav_screen_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {\n',
-  ...pages.map((p, i) => cRow(screenLinks[i].map((v) => v === 255 ? 'LK_NAV_LINK_POP' : v === 254 ? 'LK_NAV_LINK_ACTION' : `${v}U`), p.screen)),
-  '};\n\n',
-  'const uint16_t lk_nav_page_ring_angles[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {\n',
-  ...pages.map((p, i) => cRow(pageRingAngles[i].map((v) => `${v}U`), p.screen)),
-  '};\n\n',
-  'const uint8_t lk_nav_page_ring_links[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {\n',
-  ...pages.map((p, i) => cRow(pageRingLinks[i].map((v) => v === 255 ? 'LK_NAV_LINK_POP' : v === 254 ? 'LK_NAV_LINK_ACTION' : `${v}U`), p.screen)),
-  '};\n\n',
-  'const char *const lk_nav_page_ring_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {\n',
-  ...pages.map((p) => cRow(pad(p.ring.ids, MAX_SECTORS).map((v) => v ? q(v) : '0'), p.screen)),
-  '};\n\n',
-  'const uint8_t lk_nav_page_ring_counts[LK_NAV_SCREEN_COUNT] = {\n',
-  asRows(pages.map((p) => `${p.ring.ids.length}U`)),
-  '};\n\n',
-  'const uint8_t lk_nav_page_ring_gestures[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {\n',
-  ...pages.map((p, i) => cRow(ringGestureBits[i].map((v) => `${v}U`) , p.screen)),
-  '};\n\n',
-  'const char *const lk_nav_page_ring_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS][LK_NAV_GESTURE_SLOTS] = {\n',
-  ...pages.map((p, i) => '  { ' + ringActionNames[i]
-    .map((row) => '{ ' + row.map(q).join(', ') + ' }').join(', ') + ' }, /* ' + p.screen + ' */\n'),
-  '};\n\n',
-  'const uint8_t lk_nav_page_ring_target_actions[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_SECTORS] = {\n',
-  ...pages.map((p, i) => cRow(targetActions[i].map((v) => `${v}U`), p.screen)),
-  '};\n\n',
-  'const uint8_t lk_nav_page_ids[LK_NAV_PAGE_COUNT] = {\n',
-  asRows(pages.map((p) => `${p.id}U`)),
-  '};\n\n',
-  'const char *const lk_nav_page_names[LK_NAV_PAGE_COUNT] = {\n',
-  asRows(pages.map((p) => q(p.screen))),
-  '};\n\n',
-  'const char *const lk_nav_page_modules[LK_NAV_PAGE_COUNT] = {\n',
-  asRows(pages.map((p) => q(p.module))),
-  '};\n\n',
-  'const uint8_t lk_nav_action_links[LK_NAV_SCREEN_COUNT][LK_NAV_ACTION_COUNT] = {\n',
-  ...pages.map((p, i) => cRow(actions.map((a) =>
-    a === 'none' ? '0U' : `${p.id}U`), p.screen)),
-  '};\n\n',
-  'const uint8_t lk_nav_list_row_counts[LK_NAV_SCREEN_COUNT] = {\n',
-  asRows(pages.map((p) => `${p.rows.centres.length}U`)),
-  '};\n\n',
-  'const char *const lk_nav_list_row_ids[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {\n',
-  ...pages.map((p) => cRow(pad(p.rows.ids, maxListRows).map((v) => v ? q(v) : '0'), p.screen)),
-  '};\n\n',
-  'const uint16_t lk_nav_list_row_centres[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {\n',
-  ...pages.map((p) => cRow(pad(p.rows.centres, maxListRows).map((v) => `${v}U`), p.screen)),
-  '};\n\n',
-  'const uint8_t lk_nav_list_row_radii[LK_NAV_SCREEN_COUNT][LK_NAV_MAX_LIST_ROWS] = {\n',
-  ...pages.map((p) => cRow(pad(p.rows.radii, maxListRows).map((v) => `${v}U`), p.screen)),
-  '};\n'
-].join('');
 
 const outputs = [
   [join(root, 'src', 'generated', 'nav.generated.ts'), navLines],
-  [join(root, 'src', 'generated', 'pages.ts'), pagesTs],
-  [join(root, 'include', 'leafos', 'leafos_nav.h'), headerLines],
-  [join(root, 'src', 'nav.generated.c'), srcLines]
+  [join(root, 'src', 'generated', 'pages.ts'), pagesTs]
 ];
 let failed = false;
 for (const [path, content] of outputs) {

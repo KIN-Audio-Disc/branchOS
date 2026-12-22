@@ -1,42 +1,31 @@
-# wasm-artifact.yml — the source ↔ published-bytes lane.
+# wasm-artifact.yml — the published-bytes ↔ pin lane.
 #
-# Path-filtered on purpose. This gate rebuilds wasm from source and compares
-# the result with dist/leafos-core.wasm; it exists to catch "edited C, forgot
-# to rebuild the artefact", which is a supply-chain fault, not a UI check.
-# It has no business running on a docs or style edit, so GitHub only schedules
-# it when an INPUT TO THE BYTES changes. The path list is the dependency
-# declaration: miss a path and drift through it goes unchecked.
+# Path-filtered on purpose. The C core rebuild lane is RETIRED: this gate no
+# longer builds wasm from source. It checks the PINNED dist/leafos-core.wasm
+# against its derived manifest (digest, size, exports) and asserts ZERO imports,
+# which catches a stale or hand-edited artefact — a supply-chain fault, not a
+# UI check. It has no business running on a docs or style edit, so GitHub only
+# schedules it when an INPUT TO THE PROOF changes. The path list is the
+# dependency declaration: miss a path and drift through it goes unchecked.
 #
-# There is no native runner, no frame comparison and no pin publication here.
-# The release job runs determinism; this lane runs artefactidentity.
+# The AS World is the build authority for wasm bytes; this lane verifies the
+# published artefact, it does not produce one. There is no native runner, no
+# frame comparison and no pin publication here. The release job runs
+# determinism; this lane runs artefact identity.
 name: wasm artefact
 
 on:
   push:
     paths:
-      - 'src/**'
-      - 'include/**'
-      - 'CMakeLists.txt'
-      - 'third_party/kin-engines'
-      - 'scripts/build-leafos-wasm.mjs'
       - 'dist/leafos-core.wasm'
       - 'dist/leafos-core.pin.json'
       - 'tests/artifact/**'
-      - 'tests/release/**'
-      - '.gitmodules'
       - '.github/workflows/wasm-artifact.yml'
   pull_request:
     paths:
-      - 'src/**'
-      - 'include/**'
-      - 'CMakeLists.txt'
-      - 'third_party/kin-engines'
-      - 'scripts/build-leafos-wasm.mjs'
       - 'dist/leafos-core.wasm'
       - 'dist/leafos-core.pin.json'
       - 'tests/artifact/**'
-      - 'tests/release/**'
-      - '.gitmodules'
       - '.github/workflows/wasm-artifact.yml'
   workflow_dispatch:
 
@@ -49,40 +38,24 @@ concurrency:
 
 jobs:
   artefact:
-    name: artefact · source ↔ dist
+    name: artefact · published bytes ↔ pin
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Check out the pinned private submodule
-        env:
-          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${CROSS_REPO_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git submodule update --init --recursive --depth=1
+      - name: Check out the pinned family submodules
+        run: git submodule update --init --recursive --depth=1
       # ONE toolchain definition for every lane: .github/actions/toolchain. This
       # lane used to pin its own node and emsdk and nothing else, which is how the
       # three copies diverged. Node 22.14.0 is the one declared pin in every
-      # lane; emsdk 3.1.61 is the action's default. The action also installs
-      # apt build tools and asc this lane does not use: that is the price of one
-      # definition, and it is cheaper than a fourth copy drifting.
+      # lane; emsdk is OFF because no row here compiles C for wasm — the
+      # exported surface is read from the PUBLISHED bytes, not a fresh build.
+      # The action also installs apt build tools and asc this lane does not use:
+      # that is the price of one definition, and it is cheaper than a fourth
+      # copy drifting.
       - uses: ./.github/actions/toolchain
         with:
           node-version: "22.14.0"
-      - name: Locate a wasm32-capable clang
-        # The gate compares EXPORTS here: emsdk's toolchain differs from the
-        # pinned macOS clang, so byte equality is not defined for this lane.
-        # Byte drift is still enforced locally where PINNED_CLANG exists.
-        run: |
-          if command -v wasm32-clang >/dev/null 2>&1; then
-            CLANG="$(command -v wasm32-clang)"
-          elif [ -n "${EMSDK:-}" ] && [ -x "$EMSDK/upstream/bin/clang" ]; then
-            CLANG="$EMSDK/upstream/bin/clang"
-          else
-            echo "::error::no wasm32-capable clang found"
-            exit 1
-          fi
-          echo "LEAFOS_WASM_CLANG=$CLANG" >> "$GITHUB_ENV"
-          "$CLANG" --version
-      - name: source ↔ published artefact
+          emsdk: "false"
+      - name: published artefact ↔ derived pin
         run: node --test tests/artifact/leafos-wasm.test.mjs

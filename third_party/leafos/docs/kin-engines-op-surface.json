@@ -1,9 +1,9 @@
 {
-  "note": "What the PINNED kin-engines commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-engines ONLY, never a checkout of kin-engines elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. The sha is the COMMITTED gitlink (git rev-parse HEAD:third_party/kin-engines); a staged pin that has not been committed is not this record's authority. At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version is 8 and flag bit 0 selects the extension walk.",
+  "note": "What the PINNED kin-graphics commit CLAIMS about its op surface, recorded once so a check can assert the tree still says it. This is not the artefact pin (dist/leafos-core.pin.json, which keeps its tag and its bytes) and it is not a second copy of the table: it is the four values a consumer of the pin relies on, each with the file:line in the pinned tree it was read from. `tests/leafos-op-surface.test.mjs` re-reads both sides and fails, by name, when they disagree \u2014 so moving the pin without re-stating these values is a red build, not a silent drift. It reads third_party/kin-graphics ONLY, never a checkout of an engine elsewhere: a HEAD that has advanced in another clone is a legitimate state and must not fail here. The tracked symlinks under third_party/kin-engines preserve old paths but are not the pin. The sha is the staged kin-graphics gitlink (git rev-parse :third_party/kin-graphics) when a pin move is pending in the index, otherwise the committed gitlink (git rev-parse HEAD:third_party/kin-graphics). At this pin KDP v0.0.1 is the table authority; gyrfalcon/ops is its byte-identical compatibility mirror, wire version is 8 and flag bit 0 selects the extension walk.",
   "pin": {
-    "sha": "34a44cdd51ae10f39dd3c4fbb1e5a448641e6a25",
-    "short": "34a44cd",
-    "source": "the gitlink for third_party/kin-engines in HEAD (git rev-parse HEAD:third_party/kin-engines); a staged but uncommitted pin is not the authority, and no line inside the pinned tree names its own commit"
+    "sha": "7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e",
+    "short": "7d3f2cb",
+    "source": "the staged kin-graphics gitlink while a pin move is pending (git rev-parse :third_party/kin-graphics), otherwise the committed gitlink (git rev-parse HEAD:third_party/kin-graphics); no line inside the pinned tree names its own commit"
   },
   "claims": {
     "gyrfalconVersion": "0.13.0",
@@ -14,25 +14,25 @@
   "sources": [
     {
       "claims": "gyrfalconVersion",
-      "file": "third_party/kin-engines/gyrfalcon/include/gyrfalcon_version.h",
+      "file": "third_party/kin-graphics/gyrfalcon/include/gyrfalcon_version.h",
       "line": 20,
       "text": "#define GYRFALCON_VERSION_STRING \"0.13.0\""
     },
     {
       "claims": "opTableVersion",
-      "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
+      "file": "third_party/kin-graphics/gyrfalcon/ops/ops.json",
       "line": 5,
       "text": "\"version\": 8,"
     },
     {
       "claims": "opCount, wireOpCount",
-      "file": "third_party/kin-engines/gyrfalcon/ops/ops.json",
+      "file": "third_party/kin-graphics/gyrfalcon/ops/ops.json",
       "line": 427,
       "text": "\"ops\": ["
     },
     {
       "claims": "opTableVersion",
-      "file": "third_party/kin-engines/gyrfalcon/ops/generated/ops_wire.h",
+      "file": "third_party/kin-graphics/gyrfalcon/ops/generated/ops_wire.h",
       "line": 15,
       "text": "#define GFX_WIRE_VERSION 8U"
     }

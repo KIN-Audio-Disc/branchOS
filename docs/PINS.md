@@ -15,7 +15,7 @@ file. The prose around them is hand-written and stays.
 <!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.40.1`, commit `1e5a97f58f4d40ac027d235bebd25696bebf2d2f` | 303 | `579893628d6e37f68ed9fce3a4ed279d482fa3ff60ad9c244d89f380d4460eaf` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.41.0`, commit `8f2e4fdcdafe9bfb95cdf9ab6bbd36ce34852758` | 261 | `b346c624e04aa3e05b73409b37a27e9a19367991ed22b4b53887840aa7a604a6` |
 | `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e` | 172 | `a5c4f503f21af941fabac2e8ab6ed6d03d6c9731d293c2b555815840892fcfa9` |
 | `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `9c2b5663892bf67b1cac1d093fc8ec2c63ac1435` | 390 | `d18658c94c72c6b928a2dc531c05da3f299cc26ae624db79ac52ddc95c26c8de` |
 | `third_party/kin-motion/` | `https://github.com/KIN-Audio-Disc/kin-motion.git` | untagged commit `e40812db6f265e3796aec06b6061c92cd14fb0c8` | 52 | `a4d54dfde7391179e74ddde0eae8a207cb7f515beb28adea53d34d0cb663daa4` |
@@ -25,7 +25,7 @@ file. The prose around them is hand-written and stays.
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 38,666,875 bytes (36.88 MiB) — leafos 4,956,558, kin-graphics 2,486,482, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
+Tracked size: 37,612,131 bytes (35.87 MiB) — leafos 3,901,814, kin-graphics 2,486,482, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
 RTIC foundation: `rust/rtic/Cargo.lock` sha256 `d53697a0ace039be66b7c695d864dcc5891b3388fc131b666994e97c6928fadd` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
@@ -47,29 +47,25 @@ wire walks. `kdp/ops/ops.json` is the op-table authority and `gyrfalcon/ops/*`
 is a byte-identical compatibility mirror, which `tools/check_generated.py`
 reads from `kdp/ops/`.
 
-The leafOS pin is the LOCAL untagged branch head
-<!-- PIN:leafos.commit.short -->`1e5a97f`<!-- /PIN --> (28 commits past `v0.38.1`).
-It carries 23 `state_core` fields, the lane-selective state door and handshake
-524371; release goldens now refuse skipped cases and browse moves saturate.
-The re-vendor used the manual steps below with
-`check_pins.py --write --only leafos`; the guest bytes and pin were rebuilt from
-that exact local commit by leafOS's `scripts/build-creative-guest.mjs` and
-`scripts/gen-guest-pin.mjs`. See docs/GUEST_BINDING.md.
+The leafOS pin is the C-free v0.41.0 release commit
+<!-- PIN:leafos.commit.short -->`8f2e4fd`<!-- /PIN --> (pinned by commit from
+the `release-0.41` lane; the owner tags v0.41.0 and the cascade re-pins to the
+tag later). The tree carries the TypeScript guest and the two published wasm
+artefacts under `dist/` (`leafos-core.wasm` 175,937 B, sha256 `117abed7…`,
+zero imports; `leafos-creative.wasm` 55,725 B, sha256 `3d23ab4c…`, ABI 524374,
+34 leafos + 6 albatross imports, 2/2 fixed pages) and their three pin JSONs.
+No C translation unit ships in it: branchOS compiles no native leafOS code and
+instantiates the two wasm modules in WAMR instead (the pure-WAMR host,
+`src/creative_guest.c`). The re-vendor used
+`check_pins.py --write --only leafos --source leafos=<checkout>` and
+`tools/check_generated.py --write`. See docs/GUEST_BINDING.md.
 
-`leafos` at the pinned commit records `kin-engines` as a submodule at
-`third_party/kin-engines` pinned to
-`489f0b89c2a0c14a3a7cc995b3616fe3ca7d5318` (read from `git ls-tree HEAD
-third_party/kin-engines` in the source tree). Its vendored `.gitmodules` still
-names that retired monorepo URL: it is frozen historical vendored bytes, and
-changing it would mean re-vendoring leafOS and regenerating its manifest, so it
-is deliberately left untouched. That gitlink is leafOS's own local pin; this
-template deliberately vendors the five public family pins instead, headed by
+`leafos` at the pinned commit records the five family repositories and
+`external/references/p5js` as gitlinks (`third_party/kin-graphics` is the same
 <!-- PIN:kin-graphics.commit -->`7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e`<!-- /PIN -->
-for the KDP/gyrfalcon authority. `leafos` also records
-`external/references/p5js` at
-`da6bd6157c98b8b110f1000b9e119948cf81ca35`. Neither gitlink is materialised
-inside the vendored leafos tree (that would duplicate 10 MiB);
-`check_pins.py` skips gitlinks, and the trees sit side by side instead.
+pin this repository vendors for the KDP/gyrfalcon authority). None of them is
+materialised inside the vendored leafos tree (that would duplicate every family
+tree); `check_pins.py` skips gitlinks, and the trees sit side by side instead.
 
 <!-- PIN:wamr.tag -->`WAMR-2.4.6`<!-- /PIN --> is the tag on the pinned upstream
 commit. Its tree is vendored with
@@ -79,7 +75,7 @@ normalising them on the way into the index. The manifest therefore hashes the
 upstream bytes, and a fresh checkout reproduces it exactly.
 
 WAMR <!-- PIN:wamr.tag.version -->2.4.6<!-- /PIN --> AS-path timing is measured
-by the one `[INFO] AS: ... draw_us=... cycles=...` boot line emitted on the first
+by the one `[INFO] AS: ... total_us=... cycles=...` boot line emitted on the first
 presented frame by `src/ui_source_as.c` (counter in `src/as_timing.h`). Its
 `budget_us=33300` is a **device** measurement of the 30 Hz panel present budget;
 host tests only prove the instrumentation runs with a monotonic host clock and
