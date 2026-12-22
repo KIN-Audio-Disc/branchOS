@@ -1,0 +1,46 @@
+# kin-host-tools — branchOS host tools (catalog-ingest, kin-provision,
+# provision-emmc) over the owned kin-lib rlibs.
+#
+# One Cargo workspace for the three host binaries; zero third-party crates.
+# The owned engines are the sibling kin-lib crates linked by relative path
+# (`../../../kin-lib` is FIRMWARE/kin-lib beside this repository, the same
+# convention rust/rtic uses; CI checks out the pinned kin-lib at ../kin-lib).
+[workspace]
+resolver = "2"
+members = ["."]
+
+[package]
+name = "kin-host-tools"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+publish = false
+description = "branchOS catalog-ingest, kin-provision and provision-emmc host tools over kin-lib"
+
+[lib]
+name = "host_tools"
+path = "src/lib.rs"
+
+[[bin]]
+name = "catalog-ingest"
+path = "src/bin/catalog_ingest.rs"
+
+[[bin]]
+name = "kin-provision"
+path = "src/bin/kin_provision.rs"
+
+[[bin]]
+name = "provision-emmc"
+path = "src/bin/provision_emmc.rs"
+
+[dependencies]
+lib-id3 = { path = "../../../kin-lib/crates/lib-id3" }
+lib-json = { path = "../../../kin-lib/crates/lib-json" }
+lib-sha256 = { path = "../../../kin-lib/crates/lib-sha256" }
+lib-utf = { path = "../../../kin-lib/crates/lib-utf" }
+lib-deflate = { path = "../../../kin-lib/crates/lib-deflate" }
+
+[workspace.package]
+edition = "2021"
+license = "BSD-3-Clause"
+publish = false

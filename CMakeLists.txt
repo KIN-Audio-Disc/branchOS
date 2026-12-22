@@ -122,7 +122,7 @@ endif()
 #      restated.
 #   2. turns the two layout knobs into compile definitions, so a build that says
 #      -DAP510_EMMC_PARTITION_BYTES=... is exactly the build that mounts it;
-#   3. writes <build>/emmc_geometry.json, which tools/provision_emmc.py reads.
+#   3. writes <build>/emmc_geometry.json, which rust/tools provision-emmc reads.
 #      That file is why the littlefs image the host writes, the partition the
 #      firmware mounts and the LUN a USB host sees cannot disagree: they are the
 #      same four resolved numbers, emitted once.
@@ -143,7 +143,7 @@ function(_ap510_geometry_constant name out)
         message(FATAL_ERROR
             "src/storage_emmc.h no longer states ${name} as '((uint32_t)NNNu)'. "
             "It is the ONE geometry source this build, the LUN and "
-            "tools/provision_emmc.py agree on; fix the header, not this parse.")
+            "rust/tools provision-emmc agree on; fix the header, not this parse.")
     endif()
     set(${out} "${CMAKE_MATCH_1}" PARENT_SCOPE)
 endfunction()
@@ -194,7 +194,7 @@ file(WRITE "${CMAKE_BINARY_DIR}/emmc_geometry.json"
 "{
   \"_comment\": [
     \"The storage geometry this build mounts, emitted by CMakeLists.txt from src/storage_emmc.h.\",
-    \"tools/provision_emmc.py reads this file; it must never restate these numbers.\",
+    \"rust/tools provision-emmc reads this file; it must never restate these numbers.\",
     \"partition_bytes is the littlefs image size AND the MSC LUN size AND the partition the firmware mounts.\"
   ],
   \"medium_block_bytes\": ${_ap510_medium_block_bytes},
@@ -604,7 +604,7 @@ add_executable(branchos
     src/stdio_itm.c
     src/storage_emmc.c
     # The one storage geometry the filesystem, the USB LUN and
-    # tools/provision_emmc.py share, plus the ownership handshake that keeps a
+    # rust/tools provision-emmc share, plus the ownership handshake that keeps a
     # host and the filesystem off the medium at the same time
     # (src/usb_medium.h). Always compiled: without AP510_ENABLE_USB_MSC the
     # handshake is inert and the geometry accessors still answer for the live

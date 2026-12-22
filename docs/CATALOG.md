@@ -8,10 +8,11 @@ does not implement a second one.
 
 pica 3.0.0's wire header is version **3**, frozen in pica's `docs/CATALOG.md`
 (the format document; §7.6, §11.1). That document is the authority; this one
-records what *this* repository does with it. The host ingest
-(`tools/catalog_ingest.py`), the provisioner, and the device reader
-(`src/catalog_mount.c`, `KIN_CATALOG_VERSION` 3) validate v3 packs and refuse
-v2 packs by name (`KIN_CATALOG_ERR_VERSION` on the device). The wire carries one
+records what *this* repository does with it. The host ingest (`catalog-ingest`
+in `rust/tools`), the provisioner (`kin-provision` / `provision-emmc` in the
+same workspace), and the device reader (`src/catalog_mount.c`,
+`KIN_CATALOG_VERSION` 3) validate v3 packs and refuse v2 packs by name
+(`KIN_CATALOG_ERR_VERSION` on the device). The wire carries one
 non-repeatable 12-byte `AUDIO` frame (`0x000A`); the retired 10-byte `AUDIO`
 payload and the withdrawn `AUDIO2` (`0x000B`) id do not exist.
 
@@ -19,35 +20,45 @@ payload and the withdrawn `AUDIO2` (`0x000B`) id do not exist.
 
 ## 1. Where a pack comes from
 
-**Nothing in this repository writes a pack byte.** A pack is produced in
-`kin-engines/pica` by `tools/picapack/picapack.py` (deterministic master → pack)
-or through the authoring path in `tools/picauthor/picauthor.py` (SQLite master →
-JSONL review → pack). Both are host Python, both own the determinism proof.
+**Nothing in this repository writes a pack byte.** A pack is produced by
+pica's owned Rust tools, vendored at `third_party/kin-audio/pica/tools/rust`:
+`picauthor` (the JSONL master authoring path: `seed`, `check`, `pack`,
+`import`, `manifest`, …) and `picapack` (`pack`, `check`). Both run on the
+`pica-master-jsonl` v1 master — SQLite and `--db` were dropped from the
+authoring path (owner decision 2026-12-21, option C) and are refused by name.
+Both own the determinism proof, and the vendored `picauthor` reproduces the
+committed `fixtures/catalog.seed.pack` byte for byte (pinned by
+`rust/tools/tests/test_cli.rs`).
 
-What this repository owns is the **ingest** around them: `tools/catalog_ingest.py`
-takes a directory of audio and derives the picauthor master that both of pica's
-consumers read, then calls them, then calls `tools/kin_provision.py`:
+What this repository owns is the **ingest** around them: the Rust host tools in
+`rust/tools` (`catalog-ingest`, `kin-provision`, `provision-emmc`, over the
+owned `kin-lib` rlibs — `lib-id3`, `lib-json`, `lib-sha256`, `lib-utf`,
+`lib-deflate`). `catalog-ingest` takes a directory of audio, derives the
+`pica-master-jsonl` v1 rows that both of pica's consumers read, runs the
+vendored Rust `picauthor` on that master, then calls `kin-provision`:
 
 ```
 music/**.mp3
-   |  tools/catalog_ingest.py      (tags + frame-walked duration -> master rows)
+   |  rust/tools catalog-ingest   (lib-id3 tags + frame-walked duration -> JSONL rows)
    v
-master.db (picauthor schema)
-   |-- picapack.py pack            -> catalog.pica        (pica v3, the wire)
-   |-- audio_fetch.py manifest     -> catalog.assets.json (the manifest)
+master.jsonl (pica-master-jsonl v1)
+   |-- picauthor import + check    (the one master, canonicalised)
+   |-- picauthor pack              -> catalog.pica        (pica v3, the wire)
+   |-- picauthor manifest          -> catalog.assets.json (the manifest)
    v
 audio/<sha256>.<ext>               (the bytes, named by digest + codec ext)
-   |  tools/kin_provision.py --mode image
+   |  rust/tools kin-provision --mode image
    v
 catalog.img (littlefs)  ->  MSC copy  ->  eMMC partition  ->  kin_catalog_mount
    ->  rows
 ```
 
-The command, and the whole of it:
+There is no SQLite, no `--db` and no Python anywhere in that chain. The command,
+and the whole of it:
 
 ```bash
 make catalog-ingest MUSIC=~/Music OUT=build/catalog
-# or: python3 tools/catalog_ingest.py --music ~/Music --out build/catalog
+# or: build/host-tools-rust/debug/catalog-ingest --music ~/Music --out build/catalog
 ```
 
 `docs/ASSETS.md` §4.1.1 has the step-by-step table, the refusals and what is
@@ -81,9 +92,10 @@ record's `AUDIO` frame, and asks the store to resolve the id that record
 declares — the same call a playback path makes, on ids nobody typed in by hand.
 
 **Fixture B — `tests/host/fixtures/catalog.none.pack`, the pre-provisioning
-refusal branch in v3 form.** Packed with pica 3.0.0's
-`tools/picapack/picapack.py` (kin-audio lane `pica-audio2` at `5da20cd`) from
-the 3-record / 2-release master recorded below, whose tracks declare
+refusal branch in v3 form.** Packed with pica 3.0.0's packer (originally the
+now-retired Python packer in kin-audio lane `pica-audio2` at `5da20cd`;
+the vendored Rust `picapack` reproduces it byte for byte) from the 3-record /
+2-release master recorded below, whose tracks declare
 `audio_codec: NONE` and `audio: 0`, with no cover rows. v3 emits an explicit
 `NONE` `AUDIO` frame (codec 0, channels 0, bits_per_sample 0, sample_rate 0,
 asset 0) on every record, and the core's `audio_asset` is 0 — the "refuse
@@ -149,7 +161,7 @@ worse than no golden:
 | release art (`CATALOG.md` §7.5) | present, 10 entries | none (no gap) |
 | audio: `AUDIO` frame | one 12-byte frame per record | one explicit 12-byte `NONE` frame per record |
 | audio: asset ids | **10 non-zero**, content-addressed, equal to core | all `0`, core `audio_asset` `0` |
-| provenance | verbatim copy of pica 3.0.0 `fixtures/catalog.seed.pack` | packed by pica 3.0.0 `picapack.py` from the master below |
+| provenance | verbatim copy of pica 3.0.0 `fixtures/catalog.seed.pack` | packed by pica's packer from the master below |
 
 The v3 wire has **one** `AUDIO` frame (`0x000A`, non-repeatable, 12-byte
 payload: codec u16 LE 0 NONE, 1 MP3, 2 WAV PCM, 3 FLAC, 4 AAC, 5 Opus,
@@ -157,7 +169,7 @@ payload: codec u16 LE 0 NONE, 1 MP3, 2 WAV PCM, 3 FLAC, 4 AAC, 5 Opus,
 asset u32) and no second audio frame. `0x000B` (the withdrawn `AUDIO2` draft)
 is unregistered and burned; a v2 pack header is refused by name
 (`KIN_CATALOG_ERR_VERSION` in `src/catalog_mount.c`, `PICA_ERR_VERSION` in
-pica, and by `tools/catalog_ingest.py`). The old 10-byte MP3-only `AUDIO`
+pica, and by `rust/tools`' `catalog-ingest` pack walk). The old 10-byte MP3-only `AUDIO`
 payload is retired. Legal bit widths per codec are the §7.6 table: MP3 16;
 WAV 8/16/24/32; FLAC 8/16/24; AAC 16; Opus 16; Vorbis 16; ALAC 16/24/32.
 Codecs 1..7 require channels 1..2, a legal bit depth, rate > 0, asset != 0 and
@@ -199,7 +211,9 @@ Re-derive fixture B with pica 3.0.0's packer from this NONE master:
 ```
 
 ```bash
-python3 <kin-audio-lane>/pica/tools/picapack/picapack.py pack \
+# the vendored Rust packer (built on the first catalog-ingest run; see
+# third_party/kin-audio/pica/tools/rust/README.md)
+build/host-tools-rust/pica/release/picapack pack \
    master.none.json -o tests/host/fixtures/catalog.none.pack
 shasum -a 256 tests/host/fixtures/catalog.none.pack
 # fe62651a34806dfaab7e585e903e3bd2ad502375f12f9824010e8df4913194ee
@@ -398,10 +412,11 @@ consumer relationship in one direction only.
   `ISRC`/`ISWC`, `TAGS`, `USER` and `AUDIO` are all skipped by their declared
   size here; the core plus two strings is what a row draw needs. The 12-byte
   `AUDIO` payload is the decoder's parameter set and is parsed by pica's
-  `pica_audio_at` / `tools/catalog_ingest.py`, not by this row reader.
-- **No packer of its own.** The pack is pica's: `tools/catalog_ingest.py`
-  derives the master and calls `picapack.py`, so there is one packer in the
-  workspace and it lives in the pin. See §1 and §9.
+  `pica_audio_at` / `rust/tools` `catalog-ingest`'s pack walk, not by this row
+  reader.
+- **No packer of its own.** The pack is pica's: `catalog-ingest` derives the
+  JSONL master and calls the vendored Rust `picauthor`, so there is one packer
+  in the workspace and it lives in the pin. See §1 and §9.
 - **No release art ingest.** A folder of music has no sleeves, and the packer's
   cover channel is a hash-derived stand-in, so an ingested pack has
   `art_count == 0` and a device draws its text placeholder.
@@ -440,12 +455,14 @@ The ingest path has its own gate, which is a real run rather than a unit test:
 make catalog-ingest MUSIC=~/Music OUT=build/catalog
 ```
 
-It ends by verifying its own output three ways: the pack is re-read with pica's
-own wire walker (`picapack.record_audio`, imported from the pin rather than
-reimplemented here) and every record must carry a non-zero audio id that was
-actually ingested; the manifest's asset set must equal the audio tree's, id for
-id and key for key; and `tools/kin_provision.py` re-reads the finished image and
-compares it byte for byte against what it staged.
+It ends by verifying its own output three ways: the pack is re-read with the
+pica 3.0 reader contract (`pack::parse_pack_audio` in `rust/tools`, the vectors
+ported from the retired Python audio-path suite) and every record must carry
+a non-zero audio id that was actually ingested; the manifest's asset set must
+equal the audio tree's, id for id and key for key; and `kin-provision` re-reads
+the finished image through the firmware's own `storage_lfs.c` and compares it
+byte for byte against what it staged. `make test-host-tools` (part of
+`make test`) runs those vectors and the CLI golden rows.
 
 ---
 
@@ -486,15 +503,18 @@ Their host tests (`test_track_list`, `test_player_state`,
 
 **What is unproven, stated rather than implied.**
 
-1. `tools/catalog_ingest.py` has never been run on a real music library. It has
-   been run on synthetic MP3s (single and multi-release, with and without track
-   tags, a compilation split across two artists) and on a tagged FLAC through
-   `--transcode`, and its refusals were exercised on a missing tag, a
-   non-MP3 without `--transcode`, a truncated MP3 and a duplicated digest.
+1. `rust/tools`' `catalog-ingest` has never been run on a real music library.
+   It has been run on synthetic MP3s (single and multi-release, with and
+   without track tags) and its refusals are exercised in
+   `rust/tools/tests/test_ingest.rs` and `tests/test_cli.rs` on a missing tag,
+   a non-MP3 without `--transcode`, a truncated MP3 and a duplicated digest.
+   The `--transcode` path shells out to `ffmpeg` exactly as the retired Python
+   tool did and is not covered by the host test suite (the gate has no ffmpeg
+   dependency).
 2. The MSC path is unproven on hardware: every run here wrote an image to a
    file. No board was flashed and no card was written (`docs/ASSETS.md` §6).
-3. `tools/kin_provision.py` was exercised with resources this change generated,
-   not **only** with the pinned fixtures. Both remain valid, and the fixture
+3. `kin-provision` was exercised with resources the ingest generated, not
+   **only** with the pinned fixtures. Both remain valid, and the fixture
    numbers in §1 are the v3 pins above.
 4. No device has mounted an ingested pack. The mount is proven against the two
    committed fixtures; an ingested pack is proven to be the same wire (re-read

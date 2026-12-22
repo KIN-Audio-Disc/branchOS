@@ -11,6 +11,12 @@ UV ?= .venv/bin/uv
 UVX ?= .venv/bin/uvx
 CARGO ?= cargo
 RTIC_TARGET_DIR ?= $(abspath build/rtic)
+# The Rust host tools (catalog-ingest, kin-provision, provision-emmc) live in
+# rust/tools with their own committed Cargo.lock; build products go under
+# build/host-tools-rust, never into the tracked tree.
+HOST_TOOLS_TARGET_DIR ?= $(abspath build/host-tools-rust)
+HOST_TOOLS_MANIFEST := rust/tools/Cargo.toml
+HOST_TOOLS_BIN := $(HOST_TOOLS_TARGET_DIR)/debug
 JLINK_ROOT ?=
 ARM_PACK_ROOT ?=
 BUILD_DIR ?= build/gcc-debug
@@ -81,13 +87,13 @@ endif
 	setup-hardware bootstrap-macos dev-tools flash-tools \
 	ble-controller-check ble-controller-install \
 	sketch wasm-reload ui-preview \
-	model-aot kdp-fixtures catalog-ingest \
+	model-aot kdp-fixtures catalog-ingest host-tools \
 	update-python-lock lock-check \
 	configure configure-debug configure-release build-debug build compile \
 	build-release configure-ble build-ble build-ble-miniBLE flash-ble desktop \
 	flash view run hil-test ble-hil-test probes size size-ble \
 	arachnid arachnid-ble stack-usage \
-	test test-c test-c-gcc test-python test-rust test-suite coverage preflight \
+	test test-c test-c-gcc test-python test-rust test-host-tools test-suite coverage preflight \
 	ci-software check-generated \
 	format format-check python-lint \
 	static-analysis lint hooks ci gdbserver gdb clean distclean
@@ -233,13 +239,13 @@ kdp-fixtures: dev-tools
 
 # Audio folder -> pack + manifest + audio tree -> provisionable image.
 #
-# This is the surviving ingest path. It derives a picauthor master from the
-# FOLDER (the only part no tool in the pin can do), then hands every format
-# decision to the pin: picapack.py writes the pica v3 pack, audio_fetch.py
-# manifest writes catalog.assets.json, and tools/kin_provision.py writes the
-# littlefs image with the firmware's own formatter and writer. The KINCAT
-# reader/writer/format that used to be here is deleted; docs/CATALOG.md §9 has
-# the pipeline and what is still unproven.
+# This is the surviving ingest path, and it is Rust over the owned kin-lib
+# rlibs (rust/tools): catalog-ingest derives the picauthor JSONL master from
+# the FOLDER (the only part no pica tool can do), runs the vendored Rust
+# picauthor (import/check/pack/manifest) from third_party/kin-audio/pica, and
+# builds the littlefs image with kin-provision (the firmware's own formatter
+# and writer compiled for the host). No SQLite, no --db, no Python in the
+# chain. docs/CATALOG.md §9 has the pipeline and what is still unproven.
 #
 #   make catalog-ingest MUSIC=~/Music OUT=build/catalog
 #   make catalog-ingest MUSIC=~/Music OUT=build/catalog TRANSCODE=1
@@ -248,9 +254,16 @@ OUT ?= build/catalog
 TRANSCODE ?=
 IMG_BYTES ?=
 
-catalog-ingest: dev-tools
+# Build the three Rust host binaries. --locked: the path deps are the sibling
+# kin-lib rlibs (../../../kin-lib) and the workspace has zero third-party
+# crates, so Cargo.lock is the whole dependency set.
+host-tools:
+	CARGO_TARGET_DIR=$(HOST_TOOLS_TARGET_DIR) $(CARGO) build --locked \
+		--manifest-path $(HOST_TOOLS_MANIFEST)
+
+catalog-ingest: host-tools
 	@test -n "$(MUSIC)" || { printf '%s\n' 'set MUSIC=<directory of audio files>'; exit 2; }
-	$(FLASH_PYTHON) tools/catalog_ingest.py --music "$(MUSIC)" --out "$(OUT)" \
+	$(HOST_TOOLS_BIN)/catalog-ingest --music "$(MUSIC)" --out "$(OUT)" \
 		$(if $(strip $(TRANSCODE)),--transcode,) \
 		$(if $(strip $(IMG_BYTES)),--bytes $(IMG_BYTES),)
 
@@ -446,7 +459,16 @@ stack-usage: build
 	$(PYTHON) tools/check_stack_usage.py $(BUILD_DIR) \
 		--budgets config/memory-budgets.json --elf $(FLASH_ELF)
 
-test: test-c test-python
+test: test-c test-python test-host-tools
+
+# The Rust host tools: the ported test_audio_paths vectors, the ingest / index
+# / geometry vectors and the CLI golden rows (including catalog-ingest end to
+# end and the eMMC raw write against a stand-in LUN). --locked, build products
+# under build/host-tools-rust; the vendored picauthor the CLI row invokes is
+# built from third_party/kin-audio/pica/tools/rust on first use.
+test-host-tools:
+	CARGO_TARGET_DIR=$(HOST_TOOLS_TARGET_DIR) $(CARGO) test --locked \
+		--manifest-path $(HOST_TOOLS_MANIFEST)
 
 # CTest's `MAKEFLAGS` jobserver handshake breaks GNU make 3.81's pipe
 # jobserver when `make ci` fans its legs out with -j. CTest still runs the same

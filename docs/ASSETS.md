@@ -100,8 +100,9 @@ Malformed or self-inconsistent fields — codec outside 0..7, a bit depth illega
 for the codec, zero rate or asset on codecs 1..7, NONE with non-zero metadata,
 an asset not equal to the core `audio_asset` — are refused. The retired `0x000B`
 frame and the old 10-byte `AUDIO` payload are refused by name; there is no
-fallback or preference order. `tools/catalog_ingest.py`'s frame walk and tests
-enforce all of this before an image is published. Both committed fixtures are
+fallback or preference order. `rust/tools` `catalog-ingest`'s frame walk
+(`pack::parse_pack_audio`) and its tests enforce all of this before an image is
+published. Both committed fixtures are
 wire v3 packs: `catalog.seed.pack` carries ten explicit 12-byte MP3 `AUDIO`
 frames with non-zero ids, `catalog.none.pack` carries three explicit 12-byte
 NONE frames with core `audio_asset` 0; the C reader and host walk mount and
@@ -153,7 +154,7 @@ change on either side of the format — the tool's writer or the device's reader
 fails before any other check can pass for the wrong reason.
 
 There is a second manifest in the same test, and it is the real one: the ten
-entries of `tools/kin_provision.py`'s output for pica's current catalogue, built
+entries of `kin-provision`'s output for pica's current catalogue, built
 in C from a transcription of pica's fixtures/catalog.assets.json
 (`tests/host/test_asset_store.c:308`). It is 416 bytes — `16 + 40 × 10`, exactly
 what the provisioner prints — and its crc is pinned to the value the provisioner
@@ -161,7 +162,7 @@ computes for those entries (`0xC1402DF8`, `tests/host/test_asset_store.c:1005`).
 So the two implementations of the format are held against each other on the
 shipped data, not only on a synthetic pair.
 
-## 4. Provisioning: `tools/kin_provision.py`
+## 4. Provisioning: `kin-provision` (`rust/tools`)
 
 The device never writes these files. There is no writer for `/audio.index` and
 none for the on-card audio/ tree, exactly as there is no writer for `/catalog.pica`: the boot
@@ -169,8 +170,11 @@ path issues no medium write at all (docs/BOOT.md §4). Everything on the card
 arrives through one host pass:
 
 ```
-tools/kin_provision.py --pack PATH --manifest PATH --audio DIR --out PATH [--mode image|tree]
+kin-provision --pack PATH --manifest PATH --audio DIR --out PATH [--mode image|tree]
 ```
+
+(The Rust host tool lives in `rust/tools`; `make host-tools` builds the three
+binaries into `build/host-tools-rust/debug/`.)
 
 `--mode image` writes a littlefs image with the geometry the firmware mounts
 (page 512, block 4096, erase 4096 — derived from `src/storage_emmc.h`'s
@@ -182,9 +186,10 @@ transferring the tree onto a card still needs something that speaks littlefs.
 `--bytes` sizes the image; the default is derived from the content plus one
 megabyte of slack, rounded up to a block.
 
-**The image is not written by Python.** The tool generates a small C program in
-its work directory and compiles it against *this repository's*
-`third_party/littlefs` and `src/storage_lfs.c`. So the image is formatted by
+**The image is not written by Rust either — littlefs is not re-implemented.**
+The tool generates a small C program in its work directory and compiles it with
+the host C compiler against *this repository's* `third_party/littlefs` and
+`src/storage_lfs.c`. So the image is formatted by
 `kin_lfs_format` and the pack is written by `kin_lfs_catalog_write` — the
 firmware's own calls, including the read-only rule for the catalog — with the
 audio files and the manifest written through the same littlefs. The image cannot
@@ -198,24 +203,27 @@ input:
 
 | Refusal | Where |
 |---|---|
-| the pack is not a pica v3 pack (v2 is refused by name) | `tools/kin_provision.py:read_pack` |
-| the pack's header CRC fails, or its `total_size` is not the file's size | `:237` |
-| an id is not the first four bytes of its own sha256 | `:162` |
-| an id is 0 | `:166` |
-| two entries share an id or a digest | `load_manifest` |
-| an asset the manifest names is missing from `--audio` | `:263` |
-| an asset's size differs from the manifest's | `:270` |
-| an asset hashes to a different digest | `:279` |
-| the image is too small for the content (littlefs NOSPC) | `write_image` |
-| the read-back does not reproduce what was written | `write_image` |
+| the pack is not a pica v3 pack (v2 is refused by name) | `provision::read_pack` |
+| the pack's header CRC fails, or its `total_size` is not the file's size | `provision::read_pack` |
+| an id is not the first four bytes of its own sha256 | `manifest::load_manifest` |
+| an id is 0 | `manifest::load_manifest` |
+| two entries share an id or a digest | `manifest::load_manifest` |
+| an asset the manifest names is missing from `--audio` | `provision::collect_audio` |
+| an asset's size differs from the manifest's | `provision::collect_audio` |
+| an asset hashes to a different digest | `provision::collect_audio` |
+| the image is too small for the content (littlefs NOSPC) | `provision::write_image` |
+| the read-back does not reproduce what was written | `provision::write_image` |
+
+All of them live in `rust/tools/src/{provision,manifest}.rs` and are pinned by
+the vectors in `rust/tools/tests/test_audio_paths.rs`.
 
 On the real ten-asset manifest, with pica's fixture pack and audio directory:
 
 ```
-$ .venv/bin/python tools/kin_provision.py \
-    --pack ../kin-engines/pica/fixtures/catalog.seed.pack \
-    --manifest ../kin-engines/pica/fixtures/catalog.assets.json \
-    --audio ../kin-engines/pica/fixtures/audio/mp3 \
+$ build/host-tools-rust/debug/kin-provision \
+    --pack third_party/kin-audio/pica/fixtures/catalog.seed.pack \
+    --manifest third_party/kin-audio/pica/fixtures/catalog.assets.json \
+    --audio third_party/kin-audio/pica/fixtures/audio/mp3 \
     --out build/provision-demo/pack.img --expect-pack-bytes 676908
 kin_provision: pack 676908 B, manifest 416 B, 10 assets 56683742 B, 57361066 B of content
 kin_provision: image capacity 58413056 B (derived; use --bytes to override)
@@ -249,7 +257,7 @@ A catalogue reaches the device as four links, and only the last one needs a
 board:
 
 ```
- pica fixtures            tools/kin_provision.py --mode image       the MSC LUN
+ pica fixtures            kin-provision --mode image (rust/tools)  the MSC LUN
  catalog.seed.pack   ->   littlefs image, formatted and written  ->  raw blocks at
  catalog.assets.json      by the firmware's own kin_lfs_format /      partition offset 0
  audio/<sha256>.<ext>     kin_lfs_catalog_write, for the exact        (/dev/rdiskN)
@@ -260,28 +268,29 @@ Those three inputs also come from your OWN folder of music, which is the ingest
 path (§4.1.1):
 
 ```
-music/**.mp3  ->  tools/catalog_ingest.py  ->  catalog.pica + catalog.assets.json
-                  audio/<sha256>.<ext>    ->  kin_provision --mode image
+music/**.mp3  ->  catalog-ingest (rust/tools)  ->  catalog.pica + catalog.assets.json
+                  audio/<sha256>.<ext>         ->  kin-provision --mode image
 ```
 
 The geometry is one number, in one place. `src/storage_emmc.h` owns it
 (`KIN_EMMC_PARTITION_BYTES`, `KIN_EMMC_PARTITION_FIRST_BLOCK`,
 `KIN_EMMC_MEDIUM_BLOCK_BYTES`, `KIN_EMMC_LFS_BLOCK_BYTES`); CMakeLists.txt turns
 the two layout knobs into compile definitions **and** writes the resolved values
-to `<build>/emmc_geometry.json`; and `tools/provision_emmc.py` reads that file
-rather than restating a page size. So the image the host writes, the partition
+to `<build>/emmc_geometry.json`; and `provision-emmc` (rust/tools) reads that
+file rather than restating a page size. So the image the host writes, the partition
 the firmware mounts (`derive_geometry`, `src/storage_emmc.c`) and the LUN a USB
 host sees (`src/usb_medium.c`) are the same four numbers by construction.
 
 **The one command, with the pinned fixtures as defaults:**
 
 ```
-.venv/bin/python tools/provision_emmc.py --device /dev/rdiskN
+build/host-tools-rust/debug/provision-emmc --device /dev/rdiskN
 ```
 
-It builds the image with `tools/kin_provision.py --mode image` using
-`../kin-engines/pica/fixtures/catalog.seed.pack`, its sibling catalog.assets.json
-and its audio/mp3 tree (override with `--pack/--manifest/--audio`), holds the result to
+It builds the image with `kin-provision --mode image` (in process — the same
+library function) using `third_party/kin-audio/pica/fixtures/catalog.seed.pack`,
+its sibling catalog.assets.json and its audio/mp3 tree (override with
+`--pack/--manifest/--audio`), holds the result to
 `<build>/emmc_geometry.json`, blanks the first 16 KiB of the partition to 0xFF
 (the two littlefs metadata pairs live there), writes the image at the partition
 offset as **raw blocks** — macOS cannot mount littlefs, so there is no
@@ -315,27 +324,32 @@ That run used a file target. **The board end is unproven** — see §6.
 ```
 make catalog-ingest MUSIC=~/Music OUT=build/catalog
 # equivalently:
-python3 tools/catalog_ingest.py --music ~/Music --out build/catalog
+build/host-tools-rust/debug/catalog-ingest --music ~/Music --out build/catalog
 ```
 
-`tools/catalog_ingest.py` reads the folder, derives one picauthor master from the
-files' own tags, and then hands **every format decision to the pinned pica
-tools** — it writes no second packer and no second manifest:
+`catalog-ingest` (Rust, `rust/tools`) reads the folder, derives one picauthor
+JSONL master (`pica-master-jsonl` v1) from the files' own tags, and then hands
+**every format decision to the vendored Rust pica tools**
+(`third_party/kin-audio/pica/tools/rust`) — it writes no second packer and no
+second manifest, and there is no SQLite, no `--db` and no Python in the chain:
 
 | Step | Who writes the bytes |
 |---|---|
-| tags + frame-walked duration from each MP3 | `tools/catalog_ingest.py` (the only part that did not exist) |
-| master rows (JSONL) -> `master.db` | `../kin-engines/pica/tools/picauthor/picauthor.py --db M import` |
-| `master.db` -> `catalog.pica` | `../kin-engines/pica/tools/picapack/picapack.py pack M -o catalog.pica` |
-| `master.db` -> `catalog.assets.json` | `../kin-engines/pica/tools/picauthor/audio_fetch.py manifest --db M` |
+| tags (`lib-id3`) + frame-walked duration from each MP3 | `catalog-ingest` (the only part no pica tool does) |
+| rows (JSONL) -> `master.jsonl` | vendored `picauthor --master M import`, then `check` |
+| `master.jsonl` -> `catalog.pica` | vendored `picauthor --master M pack -o catalog.pica` |
+| `master.jsonl` -> `catalog.assets.json` | vendored `picauthor --master M manifest --no-art-write --allow-missing-art <ids>` |
 | `audio/<sha256>.<ext>` | a copy (or an ffmpeg transcode) of the source bytes, named by their digest and the codec's extension |
-| pack + manifest + audio -> `catalog.img` | `tools/kin_provision.py --mode image` |
+| pack + manifest + audio -> `catalog.img` | `kin-provision --mode image` |
 
-The manifest is **generated, not invented**: `audio_fetch.py:549` derives it from
-the master (the writer is at `:629-634`), and the pack comes from the same master
-through `picapack.py:870 load_master_any`. One master, two consumers, so a
-record's `AUDIO` frame asset id and the manifest's asset id cannot disagree — both are
-`int(sha256[0:8], 16)` (`picauthor.content_asset_id`, pica `docs/AUDIO.md` §4).
+The manifest is **generated, not invented**: `picauthor manifest` derives it
+from the master, and the pack comes from the same master through
+`picauthor pack`. One master, two consumers, so a record's `AUDIO` frame asset
+id and the manifest's asset id cannot disagree — both are
+`int(sha256[0:8], 16)` (`master::content_asset_id`, pica `docs/AUDIO.md` §4).
+The vendored `picauthor` reproduces the committed
+`third_party/kin-audio/pica/fixtures/catalog.seed.pack` byte for byte, which is
+the byte-parity anchor `rust/tools/tests/test_cli.rs` pins.
 
 What it refuses, by name, leaving `--out` exactly as it found it (everything is
 built in a scratch directory beside it and moved in only after the image
@@ -350,15 +364,16 @@ Determinism holds end to end: re-running on the same folder produced a
 byte-identical pack (`4d1c5da9…`), manifest and image.
 
 **Cover art is not ingested.** A music folder has no release sleeves, and the
-packer's cover channel is a hash-derived stand-in rather than a sleeve
-(`picapack.py:165`). Every release is therefore passed to the manifest as
-deliberately artless (`--allow-missing-art`, the pin's own stated-decision flag):
-the pack carries `art_count == 0` and a device renders its text placeholder. Real
-art is an authoring job for `picauthor` + `art_publish.py`, not an ingest job.
+packer's cover channel is a hash-derived stand-in rather than a sleeve (pica's
+`cover_source`: "hash-derived stand-in, not a sleeve"). Every release is
+therefore passed to the manifest as deliberately artless
+(`--allow-missing-art`, the pin's own stated-decision flag): the pack carries
+`art_count == 0` and a device renders its text placeholder. Real art is an
+authoring job for `picauthor art-publish`, not an ingest job.
 
 **Unproven:** this has been run on synthetic MP3s (and on a tagged FLAC through
 `--transcode`), not on a real music library; the MSC copy of a fresh image is
-unproven on hardware (§6); and `tools/kin_provision.py` is exercised here with
+unproven on hardware (§6); and `kin-provision` is exercised here with
 resources it just generated rather than only the pinned fixtures.
 
 ### 4.2 Mass storage has its own build option
@@ -383,7 +398,8 @@ builds no TinyUSB object, creates no USB task and leaves the boot log untouched.
 `--mode tree` re-opens every file it wrote and re-hashes it.
 `--mode image` mounts the image again through the same compiled helper, streams
 every file back out, and compares the bytes against the staging tree
-(`tools/kin_provision.py:695`). A writer that silently truncated a file, or
+(`provision::write_image` in `rust/tools/src/provision.rs`). A writer that
+silently truncated a file, or
 littlefs losing a block, fails the run rather than the boot.
 
 What the device does with the manifest afterwards is the other half of the same
@@ -492,9 +508,10 @@ implemented and tested on a host; the medium is not.**
 cd /Volumes/KIN/FIRMWARE/branchOS
 cmake --preset host-debug && cmake --build --preset host-debug
 ctest --preset host-debug -R asset_store --output-on-failure     # 195 checks
-.venv/bin/python tools/kin_provision.py --pack ... --manifest ... --audio ... --out ...
-.venv/bin/python tools/provision_emmc.py --dry-run                # image + digest, no write
-.venv/bin/python tools/provision_emmc.py --device /dev/rdiskN    # the delivery, needs the board
+make host-tools                                                   # the three Rust host binaries
+build/host-tools-rust/debug/kin-provision --pack ... --manifest ... --audio ... --out ...
+build/host-tools-rust/debug/provision-emmc --dry-run              # image + digest, no write
+build/host-tools-rust/debug/provision-emmc --device /dev/rdiskN  # the delivery, needs the board
 ```
 
 The test prints the manifest geometry, the RAM the store adds (`32 B` plus the

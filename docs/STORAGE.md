@@ -228,7 +228,7 @@ that can be checked rather than conventions:
 |---|---|---|
 | `/catalog.pica` | written **once**, read-only afterwards | `kin_lfs_catalog_write` (`src/storage_lfs.c:467`) stats the device's own directory first and opens with `LFS_O_EXCL`; there is no update, replace or truncate entry point. The rule lives on the media, so a remount does not forget it |
 | `/user.log` | **append-only**, one framed record per call | `kin_lfs_log_append` (`src/storage_lfs.c:563`) opens with `LFS_O_APPEND`, writes, closes; there is no seek, overwrite or delete in the API |
-| `/audio.index` | **read-only on the device**: no writer exists in the firmware | `src/asset_store.c` only ever opens it `LFS_O_RDONLY` through `kin_lfs_stream_open`; the host provisioner writes it (`tools/kin_provision.py`), and `kin_asset_store_bind` validates the whole file before anything can be resolved through it ([ASSETS](ASSETS.md) §3) |
+| `/audio.index` | **read-only on the device**: no writer exists in the firmware | `src/asset_store.c` only ever opens it `LFS_O_RDONLY` through `kin_lfs_stream_open`; the host provisioner writes it (`kin-provision`, `rust/tools`), and `kin_asset_store_bind` validates the whole file before anything can be resolved through it ([ASSETS](ASSETS.md) §3) |
 | `audio/<sha256>.<ext>` | **read-only on the device**: no writer exists in the firmware | same: the ext is the codec's (ADR 0007 §2 from the single 12-byte `AUDIO` `0x000A` frame: mp3/wav/flac/aac/opus/ogg/m4a), the store probes that set in fixed order, and `kin_asset_lookup` refuses a file whose size is not the manifest's ([ASSETS](ASSETS.md) §3) |
 
 A failed catalog write removes the partial file before returning. A short

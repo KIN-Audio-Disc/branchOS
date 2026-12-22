@@ -18,7 +18,8 @@ must stay pinned:
    re-pack it here.
 2. `tests/host/fixtures/catalog.none.pack` — the pre-provisioning refusal
    branch in v3 form, 361 B, sha256 `fe62651a…94ee`, packed with pica 3.0.0's
-   `picapack.py` from the master recorded in docs/CATALOG.md §1. Every record
+   pica's packer (the vendored Rust `picapack` reproduces it byte for byte) from
+   the master recorded in docs/CATALOG.md §1. Every record
    carries an explicit 12-byte `NONE` `AUDIO` frame and `audio_asset == 0`.
 3. The two `/audio.index` goldens in `tests/host/test_asset_store.c`: a 96-byte
    synthetic manifest (crc `0x173FDF68`) and the real 416-byte ten-entry

@@ -307,8 +307,8 @@ codec-legal bit depth (MP3 16; WAV 8/16/24/32; FLAC 8/16/24; AAC/Opus/Vorbis 16;
 ALAC 16/24/32), a non-zero rate and a non-zero asset equal to the record's core
 `audio_asset`. The frame is non-repeatable; a repeated or malformed frame, a
 self-inconsistent payload, the retired `0x000B` frame and the old 10-byte
-`AUDIO` payload are refused (no fallback), and `tools/catalog_ingest.py` refuses
-v2 packs by name. Asset bytes live at `audio/<sha256>.<ext>` with ext mapped per
+`AUDIO` payload are refused (no fallback), and `rust/tools`' `catalog-ingest`
+refuses v2 packs by name. Asset bytes live at `audio/<sha256>.<ext>` with ext mapped per
 codec (mp3→`mp3`, wav→`wav`, flac→`flac`, aac→`aac`, opus→`opus`, vorbis→`ogg`,
 alac→`m4a`); `audio_player_load()` accepts that extension set against
 `KIN_ASSET_PATH_MAX` 76, and the asset store probes the set because the frozen

@@ -71,6 +71,12 @@ Thumbs.db
 /modules/nsx-ambiq-sdk/
 /modules/nsx-pmu-armv8m/
 
+# The vendored pica Rust workspace resolves kin-lib at third_party/kin-lib.
+# catalog-ingest materialises that relative symlink at run time when the
+# sibling checkout is present (the same convention branchOS.worktrees/kin-lib
+# uses for rust/rtic); it is never tracked.
+/third_party/kin-lib
+
 # Ghidra project database is a local tool artifact; keep only text artifacts.
 /ghidra/ap510l_cm4.rep/
 

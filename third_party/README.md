@@ -22,6 +22,16 @@ one Rust archive, `libap510_rtic.a`) and the host tests link kin-lib's
 (`dr_mp3.h`) and the in-tree `src/id3.c`, `src/kdp_jpeg_{decode,encode}.c`
 were removed with that cutover. See [../docs/PINS.md](../docs/PINS.md).
 
+The branchOS Rust host tools (`rust/tools`: `catalog-ingest`, `kin-provision`,
+`provision-emmc`) link the same sibling kin-lib crates by relative path
+(`../../../kin-lib/crates/lib-{id3,json,sha256,utf,deflate}`). The pica tools
+they call live in the pinned `kin-audio/` tree at
+`third_party/kin-audio/pica/tools/rust` (`picauthor`, `picapack`), whose own
+path dependencies expect `kin-lib` at `third_party/kin-lib`; `catalog-ingest`
+materialises that relative symlink at run time from the sibling checkout
+(gitignored, never tracked) and fails closed when it is missing. Build products
+go under `build/host-tools-rust/`, never into `third_party/`.
+
 The leafOS, five family and WAMR rows are *pinned* and byte-verified:
 `third_party/PINS.json` records every file's git blob sha, `python3
 tools/check_pins.py` (also the `make check-pins` leg of `ci`) checks them, and a

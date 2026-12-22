@@ -200,8 +200,8 @@ Two rules hold across the table:
 ### 4.1 What a provisioned image is, and what builds one
 
 Every row of that table except the last one is a state of an image **somebody
-provisioned**, and `tools/kin_provision.py` now builds such an image on a host.
-Stated with the evidence:
+provisioned**, and `kin-provision` (in `rust/tools`) now builds such an image on
+a host. Stated with the evidence:
 
 - `kin_lfs_format` (`src/storage_lfs.c:362`) and `kin_lfs_catalog_write`
   (`src/storage_lfs.c:467`) still have **no caller in the firmware**:
@@ -211,11 +211,12 @@ Stated with the evidence:
   (no output)
   ```
 
-  Their one caller is the host writer `tools/kin_provision.py` generates and
-  compiles at run time (`HELPER_SOURCE` in that file): the image is formatted by
-  `kin_lfs_format` and the pack is written by `kin_lfs_catalog_write`, so the
-  provisioning pass uses the firmware's own writer, read-only rule included,
-  rather than a re-implementation ([ASSETS](ASSETS.md) §4).
+  Their one caller is the host writer `kin-provision` generates and compiles at
+  run time (`HELPER_SOURCE` in `rust/tools/src/provision_helper.rs`): the image
+  is formatted by `kin_lfs_format` and the pack is written by
+  `kin_lfs_catalog_write`, so the provisioning pass uses the firmware's own
+  writer, read-only rule included, rather than a re-implementation
+  ([ASSETS](ASSETS.md) §4).
 - A **bare eMMC has no littlefs superblock**, and step 2 of the boot sequence
   deliberately does not create one. So the first boot of an unprovisioned card
   always lands on the last row: `KIN_LFS_ERR_CORRUPT`, no mount, no catalog. The
@@ -292,17 +293,18 @@ and none of it is implied by the host test passing.
 | **`nsx-emmc`'s board table** | the module's own `CMakeLists.txt` refuses `apollo510dL_evb` outright, and its compatibility list names only `apollo510_evb`/`apollo510b_evb` | the module's authors adding this board; `CMakeLists.txt` explains why the app compiles the sources directly in the meantime |
 | **A card smaller than the partition knob** | the stub reports a capacity; a real card that disagrees is a card we have not seen | read `block_count` back once CSD parsing exists in the module |
 | **Reading a 7.4 MB asset at playback speed** | `src/asset_store.c` streams a page per read on a host loop that returns in microseconds; an eMMC read is a command round trip plus transfer, and no decoder is in the loop here | the playback stage's own timing on a probe: bytes per second from `kin_asset_read`, and whether 44.1 kHz stereo keeps up ([ASSETS](ASSETS.md) §6) |
-| **Delivering the provisioned image to the card** | `tools/kin_provision.py` writes a file on a host; there is no raw block writer over SDIO and no MSC export in this template, so the transfer is not a step this tree has | a transport, then a mount of what it wrote — a `block_count` read back afterwards would prove the right card too |
+| **Delivering the provisioned image to the card** | `provision-emmc` (rust/tools) writes the image raw at the partition offset through the USB-MSC LUN when `AP510_ENABLE_USB_MSC=ON`; it has been run against a file stand-in for the LUN, never a board, so the real card's behaviour is unmeasured | one run against the real LUN and a mount of what it wrote — a `block_count` read back afterwards would prove the right card too |
 
 Until those are answered, the correct reading of "the storage path works" is:
 **the translation, the geometry derivation, the refusal paths and the boot
 policy are tested; the medium is not.**
 
 One more gap is not about hardware at all and belongs next to these: the tree
-can now *build* a provisioned image (`tools/kin_provision.py`, §4.1) but not
-*deliver* it — no raw block writer over SDIO and no MSC export exists here, so
-the transfer from the host to the card is a step this tree has not got. No amount
-of probing changes that; it needs a transport, not a measurement.
+can *build* a provisioned image (`kin-provision`, §4.1) and `provision-emmc`
+writes it raw to the MSC LUN when `AP510_ENABLE_USB_MSC=ON`, but the board end
+of that delivery path has not been exercised here — the write is verified
+against a file stand-in. No amount of probing changes that; it needs one run on
+the board, not a measurement.
 
 ## 6. Reproducing the host evidence
 
@@ -324,5 +326,5 @@ side has its own test and its own tool run:
 
 ```
 ctest --preset host-debug -R asset_store --output-on-failure
-.venv/bin/python tools/kin_provision.py --pack ... --manifest ... --audio ... --out ...
+build/host-tools-rust/debug/kin-provision --pack ... --manifest ... --audio ... --out ...
 ```

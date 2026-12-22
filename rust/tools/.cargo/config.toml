@@ -1,0 +1,6 @@
+# Build products go under the repository's build/ tree, never into the tracked
+# source tree. Paths in a Cargo config are relative to the parent directory of
+# the `.cargo` directory (rust/tools), so `../../build` is the repository's
+# build/ directory. The Makefile and the CTest rows pass CARGO_TARGET_DIR too.
+[build]
+target-dir = "../../build/host-tools-rust"
