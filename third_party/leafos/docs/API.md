@@ -459,3 +459,12 @@ table row.
    "finished", it is "no longer blocking": each remaining verb is a two-line
    wrapper the day a screen asks for it.
 3. `lk_image_filter` **only if** a screen asks for one.
+
+## The polar layout surface (UI framework)
+
+A sketch's pages do not hand-compute Cartesian boxes for the circular panel:
+`docs/UI_FRAMEWORK.md` is the contract for the polar-native framework under
+`src/ui/` (native `(r, angleBam16)` coordinates, `PolarRegion` layout units,
+`PolarLayout`, polar hit testing and projection back to the frozen ops above).
+The framework is a producer of the same ops this document defines — no new
+opcode, no new import, no second pen or rasteriser.

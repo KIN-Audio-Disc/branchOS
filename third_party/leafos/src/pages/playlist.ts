@@ -1,16 +1,24 @@
-/* pages/playlist.ts — PLAYLIST: six bounded rows from the live selection fact.
+/* pages/playlist.ts — PLAYLIST on the framework: List + Row.
  *
- * The retired port unpacked a capture record for every row. This sketch reads
- * the selection the core's record carries, over the page's own ring rows.
+ * ROWS stays the page's single row declaration (the generator derives the
+ * paint and hit tables from it); the view tree is a static List whose row
+ * children are laid out at those band centres and painted in the one loop.
  */
 import { Graphics } from "../graphics";
-import { World, TOKEN_SELECTION } from "../world";
-import { TextLabel } from "../components";
-import { SketchPage, pageWash } from "./interface";
-import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
+import { World } from "../world";
+import { SketchPage } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_RING, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
 import { ListRow, RingSector, PageDecl } from "./ring";
 import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../generated/nav.generated";
+import { ViewSpec } from "../ui/view";
+import { RING_INNER, RING_OUTER } from "../ui/env";
+import {
+  NODE_CONTAINER, NODE_HIT, NODE_PRIMITIVE, TAG_RING_HIT, TAG_RING_SECTOR,
+  TAG_PAGE_WASH, TAG_LIST, TAG_ROW, TAG_LABEL, NF_NO_PAINT, NF_HIT_ONLY
+} from "../ui/node";
+import { LAYOUT_ZSTACK, LAYOUT_LIST, LAYOUT_RING, LIST_MODE_PLAYLIST } from "../ui/layout";
+import { renderLayer } from "../ui/render";
 
 /* The six painted bands ARE the hit bands. These flat literals are the ONE
  * row geometry: the registry generator derives the AS paint view and the C
@@ -41,29 +49,42 @@ export const RING: RingSector[] = [
 export const PAGE: PageDecl = { id: 3, screen: "playlist", module: "playlist", medallion: false };
 
 export class PlaylistPage implements SketchPage {
-  private label: TextLabel = new TextLabel();
+  private view: ViewSpec = new ViewSpec(24);
+
+  constructor() {
+    const root = this.view.root;
+    this.view.node(root).layoutId = LAYOUT_ZSTACK;
+    this.view.addChild(root, NODE_PRIMITIVE, TAG_PAGE_WASH, LAYER_BACKGROUND);
+
+
+    const list = this.view.addChild(root, NODE_CONTAINER, TAG_LIST, LAYER_PAGE);
+    const ln = this.view.node(list);
+    ln.layoutId = LAYOUT_LIST;
+    ln.p0 = LIST_MODE_PLAYLIST;
+    ln.p1 = 18;  /* row left x */
+    ln.p2 = 204; /* row width */
+    ln.p3 = 3;   /* row corner radius */
+    const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
+    const radii: i32[] = LIST_ROW_RADII[PAGE.id];
+    const n: I32 = centres.length < ROWS.length ? centres.length : ROWS.length;
+    for (let i = 0; i < n; i++) {
+      const rid = this.view.addChild(list, NODE_HIT, TAG_ROW, LAYER_PAGE);
+      const rn = this.view.node(rid);
+      rn.p0 = centres[i];
+      rn.p1 = radii[i];
+      rn.flags |= NF_NO_PAINT | NF_HIT_ONLY;
+    }
+
+    const label = this.view.addChild(root, NODE_PRIMITIVE, TAG_LABEL, LAYER_TEXT);
+    const lln = this.view.node(label);
+    lln.p0 = 12;
+    lln.p1 = 12;
+    lln.p2 = 220;
+    lln.p3 = 2;
+  }
 
   drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
-    if (layer == LAYER_BACKGROUND) {
-      pageWash(g, world);
-      return;
-    }
-    if (layer == LAYER_PAGE) {
-      const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
-      const radii: i32[] = LIST_ROW_RADII[PAGE.id];
-      const accent = world.ink(TOKEN_SELECTION);
-      const fg = world.fg;
-      for (let i: i32 = 0; i < centres.length; i++) {
-        if (i == <i32>world.selection) {
-          g.fill(g.color(accent.r, accent.g, accent.b, 255));
-        } else {
-          g.fill(g.color(fg.r, fg.g, fg.b, 255));
-        }
-        g.rect(18, centres[i] - radii[i], 204, 2 * radii[i], 3);
-      }
-      return;
-    }
-    if (layer == LAYER_TEXT) this.label.draw(g, world, tick);
+    renderLayer(this.view, g, world, tick, layer);
   }
 
   draw(g: Graphics, world: World, tick: i32): void {

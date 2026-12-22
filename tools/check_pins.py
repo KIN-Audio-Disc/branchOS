@@ -190,16 +190,16 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafOS.git",
-        commit="8f2e4fdcdafe9bfb95cdf9ab6bbd36ce34852758",
+        commit="9d08d1a97e9ee6f429cbbb18687f99b632d114a8",
         tag="v0.41.0",
         vendored="third_party/leafos",
         tag_note=(
-            "C-free leafOS v0.41.0 release commit: the TypeScript guest and "
-            "its dist/*.wasm pins only (no C core TU), handshake 524374 "
-            "(86 doors: 79 core imports + 7 host helpers), 40-import guest "
-            "with the 21-field state_host model. Pinned by commit from the "
-            "release-0.41 lane; the owner tags v0.41.0 and the cascade "
-            "re-pins to the tag."
+            "C-free leafOS v0.41.0 release commit (UI-framework tree): the "
+            "TypeScript guest and its dist/*.wasm pins only (no C core TU), "
+            "handshake 524374 (86 doors: 79 core imports + 7 host helpers), "
+            "40-import 90,947 B guest with the 21-field state_host model. "
+            "Pinned by commit from the release-v0.41.0 lane; the owner tags "
+            "v0.41.0 and the cascade re-pins to the tag."
         ),
     ),
     Pin(

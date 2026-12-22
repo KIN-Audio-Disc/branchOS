@@ -2,7 +2,7 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand.
  *
  * Provenance: third_party/leafos/dist/leafos-creative.pin.json, the adopted guest
- * of two1zero3/leafOS v0.41.0; sha256 3d23ab4c307cfc28370f481d4c9c24b8e011851fa3a6684e174b43944ed70e4f.
+ * of two1zero3/leafOS v0.41.0; sha256 18afdfdffa80de88d91c4f2b41acaa7f08ee79da6fd25c6eee124f818a0969bf.
  * The doors below are the guest's ONLY imports outside module
  * "leafos". Their C answers are declared in src/creative_guest.h and
  * implemented there as named refusals, not as a device transport.

@@ -1,8 +1,10 @@
-/* pages/home.ts — a p5-shaped HOME while the owner designs the pie.
+/* pages/home.ts — HOME on the framework: Radial + Ring + hub label.
  *
- * The sketch owns the picture: a clear, a ring of six rotated labels, ONE
- * centred upright KIN run and the tick-driven motion rect. Angles, labels,
- * hits and text ink each have one declaration here.
+ * The page declares RING (the nav/ring single source) and PAGE; its view is a
+ * static Radial tree built once at init. The ring component paints the six
+ * declared sectors plus the page-owned @gift sector, the hub label carries the
+ * KIN run in the text layer, and the motion rect stays a page-owned Painter
+ * in the indicator layer (the SMOOTH tween keeps its shipped retarget).
  */
 import { Graphics, CENTRE, LEFT, textCentreBaseline } from "../graphics";
 import { World, TOKEN_TEXT } from "../world";
@@ -12,6 +14,20 @@ import { SketchPage } from "./interface";
 import { LAYERS, LAYER_BACKGROUND, LAYER_RING, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
 import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
 import { Motion, MOTION_SMOOTH } from "../motion";
+import { I32 } from "../types";
+import { ViewSpec, Painter } from "../ui/view";
+import {
+  ViewNode, NodePool, NODE_CONTAINER, NODE_HIT, NODE_PRIMITIVE,
+  TAG_PAGE_CLEAR, TAG_RING, TAG_RING_SECTOR, TAG_HUB_LABEL, TAG_CUSTOM,
+  NF_NO_PAINT, NF_HIT_ONLY, NF_RING_ARCS
+} from "../ui/node";
+import {
+  Environment, packRgba, ENV
+} from "../ui/env";
+import {
+  LAYOUT_POLAR_RADIAL, LAYOUT_POLAR_RING
+} from "../ui/layout";
+import { renderLayer } from "../ui/render";
 
 const LABEL = new Uint8Array(3); // "KIN", UTF-8; allocated once at module init
 LABEL[0] = 0x4b;
@@ -80,53 +96,69 @@ class HomeActions extends RingActions {
     }
 }
 
-export class HomePage implements SketchPage {
+function labelBytes(id: string): Uint8Array {
+    return Uint8Array.wrap(String.UTF8.encode(id));
+}
+
+export class HomePage implements SketchPage, Painter {
     private actions: HomeActions = new HomeActions();
     private ring: RingComponent = new RingComponent(RING, this.actions);
     private motion: Motion = new Motion(1);
+    private view: ViewSpec = new ViewSpec(24);
+    private indicatorId: i16 = -1;
+
+    constructor() {
+        const root = this.view.root;
+        const rn = this.view.node(root);
+        rn.layoutId = LAYOUT_POLAR_RADIAL;
+        rn.kind = NODE_CONTAINER;
+
+        this.view.addChild(root, NODE_PRIMITIVE, TAG_PAGE_CLEAR, LAYER_BACKGROUND);
+
+        /* Ring: the declared rows are the only angles; sector children are the
+         * hit records RingLayout writes from the same band the painter uses. */
+        const ringId = this.view.addChild(root, NODE_CONTAINER, TAG_RING, LAYER_RING);
+        const ringNode = this.view.node(ringId);
+        ringNode.layoutId = LAYOUT_POLAR_RING;
+        ringNode.flags |= NF_RING_ARCS;
+        ringNode.p0 = HOME_RING_STYLE.innerRadius;
+        ringNode.p1 = HOME_RING_STYLE.outerRadius;
+        ringNode.p2 = HOME_RING_STYLE.labelRadius;
+        ringNode.p3 = HOME_RING_STYLE.labelSize;
+        ringNode.p4 = HOME_RING_STYLE.labelWeight;
+        ringNode.p5 = HOME_RING_STYLE.weight;
+        ringNode.p6 = packRgba(HOME_BAND.r, HOME_BAND.g, HOME_BAND.b, HOME_BAND.a);
+        ringNode.p7 = packRgba(HOME_FACE.r, HOME_FACE.g, HOME_FACE.b, HOME_FACE.a);
+        for (let i = 0; i < RING.length; i++) {
+            const sid = this.view.addChild(ringId, NODE_HIT, TAG_RING_SECTOR, LAYER_RING);
+            const sn = this.view.node(sid);
+            sn.p0 = <i32>RING[i].degrees;
+            sn.text = labelBytes(RING[i].id);
+            sn.flags |= NF_NO_PAINT | NF_HIT_ONLY;
+        }
+
+        const hubLabel = this.view.addChild(root, NODE_PRIMITIVE, TAG_HUB_LABEL, LAYER_TEXT);
+        const hn = this.view.node(hubLabel);
+        hn.p0 = packRgba(HOME_BAND.r, HOME_BAND.g, HOME_BAND.b, HOME_BAND.a);
+        hn.p1 = HOME_STROKE_WEIGHT;
+        hn.p2 = LABEL_EM;
+        hn.text = LABEL;
+
+        this.indicatorId = this.view.addChild(root, NODE_PRIMITIVE, TAG_CUSTOM, LAYER_INDICATOR);
+        this.view.node(this.indicatorId).painter = this.view.addPainter(this);
+    }
+
+    /* The indicator layer's motion rect. It stays page state: the bound
+     * action retargets a Q16 tween sampled through the nautilus shim. */
+    paint(g: Graphics, world: World, tick: i32, pool: NodePool,
+          node: ViewNode, env: Environment): void {
+        this.motion.tick();
+        g.fill(world.fg);
+        g.rect(8, 8, ((this.motion.sample(0) >> 16) & 127) + 1, 4);
+    }
 
     drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
-        if (layer == LAYER_BACKGROUND) {
-            const bg = world.bg;
-            g.background(g.color(bg.r, bg.g, bg.b, 255));
-            return;
-        }
-        if (layer == LAYER_RING) {
-            // The ring is DRAWN from this page's own declaration: each arc runs
-            // between the midpoints of neighbouring declared angles, so a change
-            // to RING moves both the picture and the tap sectors together.
-            this.ring.draw(g, world, RING, HOME_RING_STYLE);
-            return;
-        }
-        if (layer == LAYER_TEXT) {
-            /* One closed segment holds the scoped band, CENTRE alignment and run;
-             * pop() restores the rect style before the tick-driven rect. */
-            g.flush();
-            g.push();
-            g.textStroke(HOME_BAND);
-            g.textStrokeWeight(HOME_STROKE_WEIGHT);
-            g.textAlign(CENTRE);
-            g.text(
-                LABEL,
-                HOME_RING_STYLE.centerX,
-                HOME_RING_STYLE.centerY + textCentreBaseline(LABEL_EM),
-                LABEL_EM,
-                LABEL.length,
-                0,
-                world.fg,
-            );
-            g.textAlign(LEFT);
-            g.pop();
-            return;
-        }
-        if (layer == LAYER_INDICATOR) {
-            /* A visible SMOOTH effect: the bound action retargets a Q16 tween
-             * sampled through the nautilus shim. It is page state, not a device
-             * fact, and it interpolates between frames instead of jumping. */
-            this.motion.tick();
-            g.fill(world.fg);
-            g.rect(8, 8, ((this.motion.sample(0) >> 16) & 127) + 1, 4);
-        }
+        renderLayer(this.view, g, world, tick, layer);
     }
 
     /* Compatibility surface: the same fixed z walk the presentation uses. */

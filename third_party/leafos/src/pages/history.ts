@@ -1,16 +1,25 @@
-/* pages/history.ts — HISTORY: a bounded plot of the catalog's own count.
+/* pages/history.ts — HISTORY on the framework: List (history mode) + Divider.
  *
- * The markers are bounded by the mounted catalog's release count, which the
- * core's state record carries. No captured raster rows cross this boundary.
+ * The markers are bounded by the mounted catalog's own count (state_host /
+ * pack count) and sit ON the row bands their hit records test. ROWS stays the
+ * single row declaration; the divider is the one framed rule before them.
  */
 import { Graphics } from "../graphics";
-import { World, TOKEN_SELECTION } from "../world";
-import { TextLabel } from "../components";
-import { SketchPage, pageWash } from "./interface";
-import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, NO_SCOPE } from "../layers";
+import { World } from "../world";
+import { SketchPage } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_RING, LAYER_TEXT, NO_SCOPE } from "../layers";
 import { I32 } from "../types";
 import { ListRow, RingSector, PageDecl } from "./ring";
 import { LIST_ROW_CENTRES, LIST_ROW_RADII } from "../generated/nav.generated";
+import { ViewSpec } from "../ui/view";
+import { RING_INNER, RING_OUTER } from "../ui/env";
+import {
+  NODE_CONTAINER, NODE_HIT, NODE_PRIMITIVE, TAG_RING_HIT, TAG_RING_SECTOR,
+  TAG_PAGE_WASH, TAG_LIST, TAG_ROW, TAG_LABEL, TAG_DIVIDER,
+  NF_NO_PAINT, NF_HIT_ONLY
+} from "../ui/node";
+import { LAYOUT_ZSTACK, LAYOUT_LIST, LAYOUT_RING, LIST_MODE_HISTORY } from "../ui/layout";
+import { renderLayer } from "../ui/render";
 
 /* Each marker sits ON the band its tap test reads. The registry generator
  * derives both the paint centre/radius and the C hit window from these rows. */
@@ -40,30 +49,49 @@ export const RING: RingSector[] = [
 export const PAGE: PageDecl = { id: 4, screen: "history", module: "history", medallion: false };
 
 export class HistoryPage implements SketchPage {
-  private label: TextLabel = new TextLabel();
+  private view: ViewSpec = new ViewSpec(24);
+
+  constructor() {
+    const root = this.view.root;
+    this.view.node(root).layoutId = LAYOUT_ZSTACK;
+    this.view.addChild(root, NODE_PRIMITIVE, TAG_PAGE_WASH, LAYER_BACKGROUND);
+
+
+    const rule = this.view.addChild(root, NODE_PRIMITIVE, TAG_DIVIDER, LAYER_PAGE);
+    const dn = this.view.node(rule);
+    dn.p0 = 2;      /* stroke weight */
+    dn.p1 = 24;     /* x0 */
+    dn.p2 = 188;    /* y0 */
+    dn.p3 = 216;    /* x1 */
+    dn.p4 = 188;    /* y1 */
+
+    const list = this.view.addChild(root, NODE_CONTAINER, TAG_LIST, LAYER_PAGE);
+    const ln = this.view.node(list);
+    ln.layoutId = LAYOUT_LIST;
+    ln.p0 = LIST_MODE_HISTORY;
+    ln.p1 = 32;  /* first marker centre x */
+    ln.p2 = 32;  /* marker x step */
+    const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
+    const radii: i32[] = LIST_ROW_RADII[PAGE.id];
+    const n: I32 = centres.length < ROWS.length ? centres.length : ROWS.length;
+    for (let i = 0; i < n; i++) {
+      const rid = this.view.addChild(list, NODE_HIT, TAG_ROW, LAYER_PAGE);
+      const rn = this.view.node(rid);
+      rn.p0 = centres[i];
+      rn.p1 = radii[i];
+      rn.flags |= NF_NO_PAINT | NF_HIT_ONLY;
+    }
+
+    const label = this.view.addChild(root, NODE_PRIMITIVE, TAG_LABEL, LAYER_TEXT);
+    const lln = this.view.node(label);
+    lln.p0 = 12;
+    lln.p1 = 12;
+    lln.p2 = 220;
+    lln.p3 = 2;
+  }
 
   drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
-    if (layer == LAYER_BACKGROUND) {
-      pageWash(g, world);
-      return;
-    }
-    if (layer == LAYER_PAGE) {
-      const centres: i32[] = LIST_ROW_CENTRES[PAGE.id];
-      const radii: i32[] = LIST_ROW_RADII[PAGE.id];
-      const packs: I32 = <i32>world.packCount;
-      const count: i32 = packs < centres.length ? packs : centres.length;
-      const fg = world.fg;
-      const accent = world.ink(TOKEN_SELECTION);
-      g.strokeWeight(2);
-      g.stroke(g.color(fg.r, fg.g, fg.b, 255));
-      g.line(24, 188, 216, 188);
-      for (let i: i32 = 0; i < count; i++) {
-        g.fill(g.color(accent.r, accent.g, accent.b, 255));
-        g.circle(32 + i * 32, centres[i], 2 * radii[i]);
-      }
-      return;
-    }
-    if (layer == LAYER_TEXT) this.label.draw(g, world, tick);
+    renderLayer(this.view, g, world, tick, layer);
   }
 
   draw(g: Graphics, world: World, tick: i32): void {

@@ -427,9 +427,12 @@ Numbered, with the visible consequence and current status.
    state_host lane for ms.
 9. **Component contract and layout framework are still ahead (audit §6.4,
    §9.3).** Geometry still lives in page declarations; states are still
-   implicit in drawing code. *Status:* **OPEN** — separate UI/UX framework
-   lane, not this change. *Consequence:* new pages can still duplicate layout
-   constants.
+   implicit in drawing code. *Status:* **FIXED** — the polar-first UI
+   framework (docs/UI_FRAMEWORK.md) gives one Environment defaults home,
+   PolarRegion layout/hit geometry, and `src/ui/components/` components; pages
+   build static view specs at init and keep `RING`/`ROWS` as their
+   declarations. *Consequence:* new pages compose components/environment
+   defaults instead of duplicating layout literals.
 10. **No host buffer-health/underrun state.** The transport six states
     describe what may be claimed, not the audio pipeline (loading, refill,
     DMA). *Status:* **OPEN** — audit §6.5 item 3; a future `buffering`/

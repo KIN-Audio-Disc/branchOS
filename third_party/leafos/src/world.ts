@@ -185,7 +185,9 @@ export class World {
       authoredWorld().adoptLanes(this.bytes, this.stateLen, 0);
       return;
     }
-    this.bytes.set(b.subarray(0, this.motionLen), this.stateLen);
+    /* Copy without subarray(): a per-present Uint8Array view would allocate
+     * after init; the fixed loop writes the same bytes into this buffer. */
+    for (let i = 0; i < this.motionLen; i++) this.bytes[this.stateLen + i] = b[i];
     authoredWorld().adoptLanes(this.bytes, this.stateLen, this.motionLen);
   }
 

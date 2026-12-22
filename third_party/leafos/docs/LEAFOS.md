@@ -31,7 +31,18 @@ renderer, C page layer or C state lane is a live claim about this tree.
 | `src/state_lane_io.ts` | the bounded state-lane copy buffers, one home for their capacity |
 | `src/pages/` | six named pages, their ring declarations and layers |
 | `src/graphics.ts` | the ops facade every page draws through |
-| `src/components.ts` | reusable widgets composed by pages |
+| `src/components.ts` | deprecated draw helper names (pages use `src/ui/components/`) |
+| `src/ui/view.ts` | static `ViewSpec`, bounded node pool, layout cache, painter slots |
+| `src/ui/node.ts` | `ViewNode`/`NodePool` records, flags, modifier chain, motion-slot validation |
+| `src/ui/env.ts` | one `Environment` defaults home, scoped overlay stack, circular metrics |
+| `src/ui/polar.ts` | polar-native coordinates, `PolarRegion`/`PolarProposal`/`PolarSize`, geometry helpers |
+| `src/ui/layout.ts` | box `Layout` + polar `PolarLayout` protocols and built-in containers |
+| `src/ui/modifiers.ts` | layout/paint/event modifier descriptors and named limits |
+| `src/ui/hit.ts` | recorded hit regions and polar/box lookup (`hitTest`, `hitTestRow`) |
+| `src/ui/render.ts` | z/layer render walk, environment scoping, polar projection to frozen ops |
+| `src/ui/components/` | Ring, Hub, Text, Cover, List/Row, Grid/Tile, ProgressRing, controls, polar cells |
+| `docs/UI_FRAMEWORK.md` | the UI framework contract (API, env keys, layouts, components, migration map) |
+| `tests/leafos-ui-framework.test.mjs` | compiled-AS proof for layout, env, modifiers, polar geometry, hit agreement, determinism |
 | `src/layers.ts` | the fixed presentation layer stack |
 | `src/nav.ts` | input facts, tap resolution and the AS-owned history stack |
 | `src/motion.ts` | tweens, springs and easing facts |

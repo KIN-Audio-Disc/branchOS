@@ -137,7 +137,8 @@ export class RingComponent {
     constructor(sectors: RingSector[], actions: RingActions) {
         this.sectors = sectors;
         this.actions = actions;
-        for (let i = 0; i < sectors.length; i++) this.labels.push(Uint8Array.wrap(String.UTF8.encode(sectors[i].id)));
+        /* Painting moved to src/ui/components/ring.ts; this component owns
+         * only the hit dispatch, so it no longer allocates label copies. */
     }
 
     hit(kind: i32, index: i32): void {

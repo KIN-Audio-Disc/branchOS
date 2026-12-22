@@ -6,7 +6,7 @@
  * What this proves, in the order it proves it:
  *
  *   1. the pinned core wasm (175,937 B, 0 imports, 57 pages) and the pinned
- *      guest wasm (55,725 B, ABI 524374, 2/2 fixed pages) instantiate from the
+ *      guest wasm (90,947 B, ABI 524374, 2/2 fixed pages) instantiate from the
  *      generated arrays the firmware flashes, and the guest's abi() answers the
  *      generated handshake number (524374);
  *   1b. the six albatross doors answer NO_AUTHORITY / UNKNOWN (-1) while
@@ -349,8 +349,8 @@ int main(void) {
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "3d23ab4c307cfc28370f481d4c9c24b8e011851fa3a6684e174b43944ed70e4f") == 0);
-    assert(LEAFOS_ADOPT_WASM_BYTES == 55725U);
+                  "18afdfdffa80de88d91c4f2b41acaa7f08ee79da6fd25c6eee124f818a0969bf") == 0);
+    assert(LEAFOS_ADOPT_WASM_BYTES == 90947U);
     assert(LEAFOS_ADOPT_ABI == 524374U);
     assert(LEAFOS_ADOPT_ABI == (unsigned)LK_WASM_ABI);
     assert(LEAFOS_ADOPT_MEMORY_PAGES == 2U && LEAFOS_ADOPT_MEMORY_MAX_PAGES == 2U);

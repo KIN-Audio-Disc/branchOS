@@ -15,8 +15,11 @@ The layer stack in `src/layers.ts`, not an implicit call order, is the authority
 for what a presented frame contains and in what order. It has five fixed,
 allocation-free records, walked once from z 0 to 4 by the one presentation
 path; each page in `src/pages/` answers `drawLayer(g, world, tick, layer)` for
-the content it assigns to a slot. A shell layer gate hides ONLY that layer's
-provider ops: the core state read, routing and the crossfade scope remain.
+the content it assigns to a slot. Each page's static `ViewSpec` is walked by
+`src/ui/render.ts` inside that walk; the framework emits only through
+`src/graphics.ts` and adds no opcode or import (`docs/UI_FRAMEWORK.md` §6).
+A shell layer gate hides ONLY that layer's provider ops: the core state read,
+routing and the crossfade scope remain.
 
 | z | layer | shell gate (`src/world.ts`) | PLAYING content |
 |---|---|---|---|
@@ -45,6 +48,7 @@ Authority for the AS tree:
 | question | authority |
 |---|---|
 | where is a control, what does a tap resolve to, which screen does a link reach | the generated nav records and the ring declarations in `src/pages/<module>.ts` (`docs/INTERACTION.md`) |
+| what a page's view tree/layout/hit geometry is | `src/ui/view.ts` + `src/ui/layout.ts` + `src/ui/polar.ts` (`docs/UI_FRAMEWORK.md`); the shared reference is the same `PolarRegion`/`HitRegion` paint and hit read |
 | what a screen IS | `src/pages/*.ts` via `src/generated/pages.ts` |
 | the frame's order | the AS layer stack in `src/layers.ts`, walked z 0..4 once per presentation, plus the router's one `g.flush()` |
 | what a pixel is | `docs/GRAPHICS_API.md` (wire and renderer) |

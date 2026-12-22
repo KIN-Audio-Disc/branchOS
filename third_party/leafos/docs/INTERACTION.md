@@ -173,3 +173,16 @@ Only one is drawn. Stacking two 9 px lines inside a 92 px disc is not a layout.
 - Host contract: `docs/LEAFOS_DASH.md`; the website host is a consumer of the pin.
 - The dashboard's readback: the inspector and `leafos.spark` in the /kin
   dashboard.
+
+## 6. Where the layout laws land (UI framework)
+
+The fixed-sector decision in §2 is enforced structurally by the UI framework
+(`docs/UI_FRAMEWORK.md`): `Ring` lays sectors out on fixed declared angles by
+default (carousel is an explicit `ENV_RING_STYLE` opt-in), `PolarGrid` places
+cells on ring/angle regions, and hit testing answers from the same
+`PolarRegion` that paint projects. A gesture therefore resolves on the surface
+the user sees; a control cannot silently move its target while it is acquired.
+`AlongArc` refuses a label wider than its chord (`LAYOUT_ARC_TOO_WIDE`) instead
+of spilling across a neighbour. The polar-native coordinate system is defined
+in §10 of `KIN-AGENTS/docs/LEAFOS_UI_FRAMEWORK.md`; the component/layout
+contract lives in `docs/UI_FRAMEWORK.md`.

@@ -72,6 +72,7 @@ Each of those had a device truth *and* a host copy that drifted.
 | queue order, cursor, repeat, context | **leafOS** queue machine (`src/sound/queue.ts`), published in `state_host` ids 75..78 | shell mirrors `worldAuthored` verbatim; host executes the audible move |
 | audible position/duration, audio asset, codec/bits/channels/rate | **host** audible player, as `state_host` host-fact ids 73,74,80..84 | read-only in leafOS `World` getters; never decided or encoded by leafOS |
 | playing view mode, scrub window, progress latch | **leafOS** playing-view machine (`src/sound/playing-view.ts`) | page draws from it; host supplies the sampled seconds |
+| page layout geometry, polar regions, hit regions | **leafOS** UI framework (`src/ui/layout.ts`, `src/ui/polar.ts`, `src/ui/hit.ts`); one `PolarRegion`/`HitRegion` written by layout, read by paint and hit | `docs/UI_FRAMEWORK.md`; pages build static view specs once at init |
 | legacy `state_core` media fields (`playing`, `media_pos`, `media_dur`, `seek`, `scrub`, `volume`, `queue_index`, `queue_count`, `repeat`) | frozen pinned core projection | NOT the page read path; pages read `state_host` 70..79 |
 | polar menu mode | core flag (state); `nautilus` owns the detent model | host console |
 | time | core tick index | ports quantise real time → ticks |

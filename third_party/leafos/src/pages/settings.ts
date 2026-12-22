@@ -1,13 +1,15 @@
-/* pages/settings.ts — SETTINGS: one row per live layer gate.
+/* pages/settings.ts — SETTINGS on the framework: List + Toggle rows + Slider.
  *
- * The four layer bytes of the SHELL's record are the switches. The page only
- * draws their state; the host owns the state machine.
+ * The four layer rows are one List of Toggle rows (each bound to a shell gate
+ * byte); the crossfade readout is a Slider in the value mode reading the
+ * typed registry; the indicator bar is the page's Painter over the extended
+ * state_host model (status id 70, position id 73), never the frozen legacy
+ * state_core media fields. The ring declarations stay the nav/action source.
  */
 import { Graphics } from "../graphics";
 import { World, TOKEN_SELECTION, LAYER_ORDER } from "../world";
-import { TextLabel } from "../components";
-import { SketchPage, pageWash } from "./interface";
-import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
+import { SketchPage } from "./interface";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_RING, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
 import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
 import { Device } from "../device";
 import { Albatross } from "../albatross";
@@ -15,23 +17,23 @@ import * as sk from "../generated/sketch.generated";
 import {
   CROSSFADE_STEP, CROSSFADE_FADE_MS_PER_UNIT, TRANSPORT_PLAYING
 } from "../sound/transport";
+import { ViewSpec, Painter } from "../ui/view";
+import {
+  ViewNode, NodePool, NODE_CONTAINER, NODE_HIT, NODE_PRIMITIVE,
+  TAG_PAGE_WASH, TAG_RING_HIT, TAG_RING_SECTOR, TAG_LIST, TAG_ROW,
+  TAG_LABEL, TAG_SLIDER, TAG_CUSTOM, NF_NO_PAINT, NF_HIT_ONLY
+} from "../ui/node";
+import { Environment, envR, envG, envB, RING_INNER, RING_OUTER } from "../ui/env";
+import {
+  LAYOUT_ZSTACK, LAYOUT_RING, LAYOUT_LIST, LIST_MODE_SETTINGS
+} from "../ui/layout";
+import { renderLayer } from "../ui/render";
+import { SliderPainter, SLIDER_MODE_VALUE } from "../ui/components/controls";
 
 /* The registry key is data in src/settings.c (LK_SETTING_CROSSFADE = 0);
  * the page names it once, not in every gesture. CROSSFADE_STEP and the
  * crossfade ms-per-unit constant come from the sound model. */
 const CROSSFADE_KEY: i32 = 0;
-
-/* Fixed three-digit scratch, filled at draw time. Asc writes the digits from
- * the right, so the same buffer shows 0, 42 or 100 without allocating. */
-function writeDecimal(dst: Uint8Array, value: i32): i32 {
-  let v: i32 = value < 0 ? 0 : value;
-  let at: i32 = dst.length;
-  do {
-    dst[--at] = <u8>(48 + v % 10);
-    v /= 10;
-  } while (v > 0 && at > 0);
-  return at;
-}
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -55,6 +57,7 @@ export const RING: RingSector[] = [
 
 /* Page identity, read by the registry generator. */
 export const PAGE: PageDecl = { id: 5, screen: "settings", module: "settings", medallion: false };
+
 /* @action targets call DEVICE verbs, not page-local counters. The page still
  * decides which name maps to which verb; the core owns the resulting state. */
 class SettingsActions extends RingActions {
@@ -81,54 +84,68 @@ class SettingsActions extends RingActions {
   }
 }
 
-
-export class SettingsPage implements SketchPage {
-  private label: TextLabel = new TextLabel();
-  private valueDigits: Uint8Array = new Uint8Array(3);
+export class SettingsPage implements SketchPage, Painter {
   private actions: SettingsActions = new SettingsActions();
   private ring: RingComponent = new RingComponent(RING, this.actions);
+  private view: ViewSpec = new ViewSpec(24);
+  private indicatorId: i16 = -1;
+
+  constructor() {
+    const root = this.view.root;
+    this.view.node(root).layoutId = LAYOUT_ZSTACK;
+    this.view.addChild(root, NODE_PRIMITIVE, TAG_PAGE_WASH, LAYER_BACKGROUND);
+
+
+    const list = this.view.addChild(root, NODE_CONTAINER, TAG_LIST, LAYER_PAGE);
+    const ln = this.view.node(list);
+    ln.layoutId = LAYOUT_LIST;
+    ln.p0 = LIST_MODE_SETTINGS;
+    ln.p1 = 24;  /* row x */
+    ln.p2 = 192; /* row width */
+    ln.p3 = 6;   /* row corner radius */
+    ln.p4 = 24;  /* row height */
+    ln.p5 = 12;  /* row gap */
+    ln.p6 = 48;  /* first row y */
+    for (let i = 0; i < LAYER_ORDER.length; i++) {
+      const rid = this.view.addChild(list, NODE_HIT, TAG_ROW, LAYER_PAGE);
+      const rn = this.view.node(rid);
+      rn.p0 = i; /* layer gate slot */
+      rn.flags |= NF_NO_PAINT | NF_HIT_ONLY;
+    }
+
+    const label = this.view.addChild(root, NODE_PRIMITIVE, TAG_LABEL, LAYER_TEXT);
+    const lln = this.view.node(label);
+    lln.p0 = 12;
+    lln.p1 = 12;
+    lln.p2 = 220;
+    lln.p3 = 2;
+
+    /* One NUMERIC row bound to the get door; the set door is the ring pair
+     * above. It draws from the registry, never a page-local counter. */
+    const slider = this.view.addChild(root, NODE_PRIMITIVE, TAG_SLIDER, LAYER_TEXT);
+    const sn = this.view.node(slider);
+    sn.p0 = CROSSFADE_KEY;
+    sn.p1 = 204;
+    sn.p2 = 64;
+    sn.p3 = 20;
+    sn.painter = this.view.addPainter(new SliderPainter(SLIDER_MODE_VALUE));
+
+    this.indicatorId = this.view.addChild(root, NODE_PRIMITIVE, TAG_CUSTOM, LAYER_INDICATOR);
+    this.view.node(this.indicatorId).painter = this.view.addPainter(this);
+  }
+
+  /* The indicator reads the extended state_host model: transport status
+   * (id 70) and the host's audible position (id 73). */
+  paint(g: Graphics, world: World, tick: i32, pool: NodePool,
+        node: ViewNode, env: Environment): void {
+    const ink = world.fg;
+    g.fill(g.color(ink.r, ink.g, ink.b, 255));
+    g.rect(24, 200, (<i32>world.mediaPosMs & 127) + 1, 4);
+    if (world.mediaStatus == TRANSPORT_PLAYING) g.circle(212, 202, 10);
+  }
 
   drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
-    if (layer == LAYER_BACKGROUND) {
-      pageWash(g, world);
-      return;
-    }
-    if (layer == LAYER_PAGE) {
-      const accent = world.ink(TOKEN_SELECTION);
-      const bg = world.bg;
-      const fg = world.fg;
-      for (let i: i32 = 0; i < LAYER_ORDER.length; i++) {
-        const on: bool = world.layer(LAYER_ORDER[i]) != 0;
-        const y: i32 = 48 + i * 36;
-        const row = on ? accent : bg;
-        g.fill(g.color(row.r, row.g, row.b, 255));
-        g.rect(24, y, 192, 24, 6);
-        if (on) {
-          g.fill(g.color(fg.r, fg.g, fg.b, 255));
-          g.circle(196, y + 12, 14);
-        }
-      }
-      return;
-    }
-    if (layer == LAYER_TEXT) {
-      this.label.draw(g, world, tick);
-      /* One NUMERIC row bound to the get door; the set door is the ring pair
-       * above. Both draw from the registry, never a page-local counter. */
-      const value = sk.settingGet(CROSSFADE_KEY);
-      const from = writeDecimal(this.valueDigits, value);
-      g.text(this.valueDigits, 204, 64, 20, this.valueDigits.length - from,
-             0, world.fg, from);
-      return;
-    }
-    if (layer == LAYER_INDICATOR) {
-      /* The indicator reads the extended state_host model: transport status
-       * (id 70) and the host's audible position (id 73). The legacy state_core
-       * media fields are frozen and are no longer the page read path. */
-      const ink = world.fg;
-      g.fill(g.color(ink.r, ink.g, ink.b, 255));
-      g.rect(24, 200, (<i32>world.mediaPosMs & 127) + 1, 4);
-      if (world.mediaStatus == TRANSPORT_PLAYING) g.circle(212, 202, 10);
-    }
+    renderLayer(this.view, g, world, tick, layer);
   }
 
   draw(g: Graphics, world: World, tick: i32): void {

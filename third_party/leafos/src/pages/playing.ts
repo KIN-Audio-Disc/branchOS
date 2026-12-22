@@ -1,21 +1,17 @@
-/* pages/playing.ts — PLAYING: one Albatross projection, one transport action.
+/* pages/playing.ts — PLAYING on the framework: Radial + ProgressRing + Text/Cover.
  *
- * The page reads media time ONLY through the host's Albatross projection. It
- * never mixes in the core record's media fields: an UNKNOWN answer is a
- * named refusal, not permission to draw a different clock. The play ring door
- * is the same authority; a NO_AUTHORITY answer leaves the core untouched.
- * The page emits p5 verbs and gyrfalcon still owns every pixel. The cover blit
- * names the resource the SHELL bound (state_host.cover, id 69) and nothing
- * else: which image that handle refers to is a shell fact, so the page repeats
- * the binding and never chooses one.
+ * The page still reads media time ONLY through the host's Albatross
+ * projection, owns the PlayingViewState machine (mode, latch, reset
+ * consumption), and emits the same track -> label -> sweep op order. The
+ * cover is a Cover component with an env dither override; the ring is the
+ * page's Ring component with no arcs (PLAYING owns a track/sweep instead).
  */
 import { Graphics } from "../graphics";
 import { Albatross } from "../albatross";
 import { World, TOKEN_SELECTION, TOKEN_TEXT } from "../world";
-import { Coverflow, TextLabel } from "../components";
 import { Colour, motionTo, motionCancel } from "../generated/sketch.generated";
 import { Device } from "../device";
-import { SketchPage, pageWash } from "./interface";
+import { SketchPage } from "./interface";
 import {
     PlayingViewState, FULL_TURN_DEGREES
 } from "../sound/playing-view";
@@ -28,6 +24,19 @@ import {
 } from "../layers";
 import { I32 } from "../types";
 import { RingSector, RingActions, RingComponent, RingStyle, PageDecl } from "./ring";
+import { ViewSpec, Painter } from "../ui/view";
+import {
+    ViewNode, NodePool, NODE_CONTAINER, NODE_HIT, NODE_PRIMITIVE,
+    TAG_PAGE_WASH, TAG_RING, TAG_RING_SECTOR, TAG_COVER, TAG_LABEL,
+    TAG_PROGRESS_RING, NF_NO_PAINT, NF_HIT_ONLY
+} from "../ui/node";
+import { Environment, packRgba } from "../ui/env";
+import {
+    LAYOUT_POLAR_RADIAL, LAYOUT_POLAR_RING
+} from "../ui/layout";
+import { MOD_DITHER } from "../ui/modifiers";
+import { renderLayer } from "../ui/render";
+import { ProgressRingPainter } from "../ui/components/progress-ring";
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -69,10 +78,6 @@ const PLAYING_RING_STYLE: RingStyle = {
     paintArcs: false,
 };
 
-/* The seek step and the progress protocol now live in the sound model
- * (src/sound/transport.ts and src/sound/playing-view.ts); the page names
- * them, it does not type them. */
-
 /* PLAYING's cover size is a page choice, not a component default. 96 px keeps
  * the square inside the 88 px hub aperture while showing the authored art at
  * a usable size. Change HERE to resize; the anchor follows the centre. */
@@ -99,23 +104,59 @@ class PlayingActions extends RingActions {
     }
 }
 
-export class PlayingPage implements SketchPage {
-    private cover: Coverflow = new Coverflow();
-    private label: TextLabel = new TextLabel();
+function labelBytes(id: string): Uint8Array {
+    return Uint8Array.wrap(String.UTF8.encode(id));
+}
+
+export class PlayingPage implements SketchPage, Painter {
     private actions: PlayingActions = new PlayingActions();
     private ring: RingComponent = new RingComponent(RING, this.actions);
     /* The PLAYING view-mode machine owns the mode, the progress latch and the
      * cursor-reset generation consumption (src/sound/playing-view.ts). */
     private view: PlayingViewState = new PlayingViewState();
+    private progress: ProgressRingPainter = new ProgressRingPainter();
+    private spec: ViewSpec = new ViewSpec(24);
 
     constructor() {
-        /* Cover art is the hub. A separate blue medallion disc used to sit at the
-         * same centre and clip the square; PLAYING now owns one centre object. */
-        this.cover.x = 120 - COVER_SIZE / 2;
-        this.cover.y = 120 - COVER_SIZE / 2;
-        this.cover.w = COVER_SIZE;
-        this.cover.h = COVER_SIZE;
-        this.cover.dither = COVER_DITHER;
+        const root = this.spec.root;
+        this.spec.node(root).layoutId = LAYOUT_POLAR_RADIAL;
+        this.spec.addChild(root, NODE_PRIMITIVE, TAG_PAGE_WASH, LAYER_BACKGROUND);
+
+        const cover = this.spec.addChild(root, NODE_PRIMITIVE, TAG_COVER, LAYER_PAGE);
+        const cn = this.spec.node(cover);
+        cn.iw = COVER_SIZE << 16;
+        cn.ih = COVER_SIZE << 16;
+        this.spec.addModifier(cover, MOD_DITHER, COVER_DITHER);
+
+        const ringId = this.spec.addChild(root, NODE_CONTAINER, TAG_RING, LAYER_RING);
+        const rn = this.spec.node(ringId);
+        rn.layoutId = LAYOUT_POLAR_RING;
+        rn.p0 = PLAYING_RING_STYLE.innerRadius;
+        rn.p1 = PLAYING_RING_STYLE.outerRadius;
+        rn.p2 = PLAYING_RING_STYLE.labelRadius;
+        rn.p3 = PLAYING_RING_STYLE.labelSize;
+        rn.p4 = PLAYING_RING_STYLE.labelWeight;
+        rn.p5 = PLAYING_RING_STYLE.weight;
+        rn.p6 = packRgba(PLAYING_BAND.r, PLAYING_BAND.g, PLAYING_BAND.b, PLAYING_BAND.a);
+        rn.p7 = packRgba(PLAYING_FACE.r, PLAYING_FACE.g, PLAYING_FACE.b, PLAYING_FACE.a);
+        /* paintArcs: false — NF_RING_ARCS stays clear */
+        for (let i = 0; i < RING.length; i++) {
+            const sid = this.spec.addChild(ringId, NODE_HIT, TAG_RING_SECTOR, LAYER_RING);
+            const sn = this.spec.node(sid);
+            sn.p0 = <i32>RING[i].degrees;
+            sn.text = labelBytes(RING[i].id);
+            sn.flags |= NF_NO_PAINT | NF_HIT_ONLY;
+        }
+
+        const label = this.spec.addChild(root, NODE_PRIMITIVE, TAG_LABEL, LAYER_TEXT);
+        const ln = this.spec.node(label);
+        ln.p0 = 12;
+        ln.p1 = 12;
+        ln.p2 = 220;
+        ln.p3 = 2;
+
+        const ind = this.spec.addChild(root, NODE_PRIMITIVE, TAG_PROGRESS_RING, LAYER_INDICATOR);
+        this.spec.node(ind).painter = this.spec.addPainter(this);
     }
 
     /* The neutral 360° track is owned by PLAYING and painted last, so every
@@ -123,14 +164,7 @@ export class PlayingPage implements SketchPage {
     private drawTrack(g: Graphics): void {
         g.flush();
         g.resetTransform();
-        g.noFill();
-        g.strokeWeight(PLAYING_RING_STYLE.weight);
-        g.stroke(PLAYING_TRACK);
-        g.ring(
-            PLAYING_RING_STYLE.centerX,
-            PLAYING_RING_STYLE.centerY,
-            PLAYING_RING_STYLE.outerRadius * 2
-        );
+        this.progress.ring(g);
         g.flush();
     }
 
@@ -150,56 +184,20 @@ export class PlayingPage implements SketchPage {
         if (bam > 0) {
             g.flush();
             g.resetTransform();
-            g.noFill();
-            g.strokeWeight(PLAYING_RING_STYLE.weight);
-            const ac = world.ink(TOKEN_SELECTION);
-            g.stroke(g.color(ac.r, ac.g, ac.b, 255));
-            const diameter: I32 = PLAYING_RING_STYLE.outerRadius * 2;
-            g.arc(
-                PLAYING_RING_STYLE.centerX,
-                PLAYING_RING_STYLE.centerY,
-                diameter,
-                diameter,
-                0,
-                bam
-            );
+            this.progress.arc(g, bam);
             g.flush();
         }
+        this.progress.commands(this.view);
+    }
 
-        if (this.view.wantsTween) {
-            if (motionTo(this.view.slot(), this.view.tweenTargetQ16,
-                        this.view.tweenTicks(), this.view.tweenCurve()) == 0)
-                this.view.tweenAccepted();
-        } else if (this.view.wantsCancel) {
-            if (motionCancel(this.view.slot()) == 0)
-                this.view.cancelAccepted();
-        }
+    paint(g: Graphics, world: World, tick: i32, pool: NodePool,
+          node: ViewNode, env: Environment): void {
+        this.drawTrack(g);
+        this.drawProgress(g, world);
     }
 
     drawLayer(g: Graphics, world: World, tick: i32, layer: i32): void {
-        if (layer == LAYER_BACKGROUND) {
-            pageWash(g, world);
-            return;
-        }
-        if (layer == LAYER_PAGE) {
-            this.cover.draw(g, world, tick);
-            return;
-        }
-        if (layer == LAYER_RING) {
-            this.ring.draw(g, world, RING, PLAYING_RING_STYLE);
-            return;
-        }
-        if (layer == LAYER_TEXT) {
-            this.label.draw(g, world, tick);
-            return;
-        }
-        if (layer == LAYER_INDICATOR) {
-            /* Track and progress stay AFTER the shell label, exactly where
-             * the frame has always drawn them: the indicator pass owns the
-             * always-on sweep, not a second ring pass. */
-            this.drawTrack(g);
-            this.drawProgress(g, world);
-        }
+        renderLayer(this.spec, g, world, tick, layer);
     }
 
     /* Compatibility surface: the same fixed z walk the presentation uses. */

@@ -8,13 +8,14 @@ emit a frame for the host to replay: it calls doors, the host bridges them to
 the core wasm's exports, and the guest draws its pages through those doors.
 
 Both modules come from the vendored leafOS v0.41.0 release commit
-`8f2e4fdc` (`third_party/leafos/dist/`), pinned by `third_party/PINS.json` and
+`9d08d1a9` (`third_party/leafos/dist/`, the UI-framework tree), pinned by
+`third_party/PINS.json` and
 derived into C byte arrays by `tools/check_generated.py --write`:
 
 | artefact | bytes | sha256 | facts |
 | --- | --- | --- | --- |
 | `dist/leafos-core.wasm` | 175,937 | `117abed7…` | zero imports, 57 pages, 221 exports, no `lk_wasm_abi` |
-| `dist/leafos-creative.wasm` | 55,725 | `3d23ab4c…` | ABI 524374, 40 imports, 2/2 FIXED pages |
+| `dist/leafos-creative.wasm` | 90,947 | `18afdfd…` | ABI 524374, 40 imports, 2/2 FIXED pages |
 
 The generated C arrays are `src/generated/leafos_core_wasm.inc` and
 `src/generated/guest_wasm.inc`; the firmware flashes and the host test
