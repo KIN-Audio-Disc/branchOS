@@ -16,7 +16,7 @@ file. The prose around them is hand-written and stays.
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
 | `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.41.0`, commit `9d08d1a97e9ee6f429cbbb18687f99b632d114a8` | 283 | `136b6432cdf69e865088e2206aa875f0834a705f3c9dfeac28012ca039a34ba9` |
-| `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e` | 172 | `a5c4f503f21af941fabac2e8ab6ed6d03d6c9731d293c2b555815840892fcfa9` |
+| `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `f81c2783cb62bfd5aab083fe9131992cd472a3e4` | 175 | `0fc7758711308b7111660d8136ec0aecc4cc860625c6d8b10dab2d98f91a842d` |
 | `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `9c2b5663892bf67b1cac1d093fc8ec2c63ac1435` | 390 | `d18658c94c72c6b928a2dc531c05da3f299cc26ae624db79ac52ddc95c26c8de` |
 | `third_party/kin-motion/` | `https://github.com/KIN-Audio-Disc/kin-motion.git` | untagged commit `e40812db6f265e3796aec06b6061c92cd14fb0c8` | 52 | `a4d54dfde7391179e74ddde0eae8a207cb7f515beb28adea53d34d0cb663daa4` |
 | `third_party/kin-wireless/` | `https://github.com/KIN-Audio-Disc/kin-wireless.git` | untagged commit `62efc91e25ae5960a73245ea1ffdc9da2bd35266` | 71 | `66bc60c66651fa76a1fc56f1ca43af016c541cc2ed5e3dcdd4648aa8349f66fc` |
@@ -25,7 +25,7 @@ file. The prose around them is hand-written and stays.
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 37,873,960 bytes (36.12 MiB) — leafos 4,163,643, kin-graphics 2,486,482, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
+Tracked size: 37,899,703 bytes (36.14 MiB) — leafos 4,163,643, kin-graphics 2,512,225, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 288,862, kin-system 84,958, wamr 20,493,003.
 RTIC foundation: `rust/rtic/Cargo.lock` sha256 `d53697a0ace039be66b7c695d864dcc5891b3388fc131b666994e97c6928fadd` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
@@ -63,7 +63,7 @@ instantiates the two wasm modules in WAMR instead (the pure-WAMR host,
 
 `leafos` at the pinned commit records the five family repositories and
 `external/references/p5js` as gitlinks (`third_party/kin-graphics` is the same
-<!-- PIN:kin-graphics.commit -->`7d3f2cb3d47c3b4c7fa04cb2c63058b7a5aacc3e`<!-- /PIN -->
+<!-- PIN:kin-graphics.commit -->`f81c2783cb62bfd5aab083fe9131992cd472a3e4`<!-- /PIN -->
 pin this repository vendors for the KDP/gyrfalcon authority). None of them is
 materialised inside the vendored leafos tree (that would duplicate every family
 tree); `check_pins.py` skips gitlinks, and the trees sit side by side instead.
