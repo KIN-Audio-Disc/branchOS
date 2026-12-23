@@ -63,6 +63,9 @@
 /* The pin's state_host record (ids, widths and the walk) — the same generated
  * table every other KDP producer here uses, so this file spells no record id. */
 #include "kdp_protocol_table.inc"
+/* The emitted C view owns the state_host CRC, TLV walk and mirror; its ids,
+ * widths, CRC policy and pin claims come from ops.json + the pin authorities. */
+#include "generated/contract_generated.h"
 
 /*
  * THE WAMR ALLOCATOR POOL.
@@ -103,9 +106,8 @@ static NSX_MEM_SRAM_BSS _Alignas(8) uint8_t g_guest_wamr_pool[CREATIVE_GUEST_WAM
 /*
  * THE WIRE CRC CONTRACT (leafos_wire.h). The C-free leafOS tree ships the
  * header contract only — the TU that defined these helpers is gone with the C
- * core — so this image implements the same little-endian helpers and the same
- * reflected CRC-32 (poly 0xEDB88320, init/final 0xFFFFFFFF) the authored-world
- * record was encoded with, and checks the record's trailing CRC once.
+ * core — so this image implements the little-endian helpers below and delegates
+ * the reflected CRC-32 to the emitted C contract view.
  */
 void lk_wire_put_u16(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v & 0xFFU);
@@ -127,21 +129,8 @@ uint32_t lk_wire_get_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-uint32_t lk_wire_crc_step(uint32_t crc, const uint8_t *buf, size_t n) {
-    size_t i;
-    int bit;
-
-    for (i = 0U; i < n; ++i) {
-        crc ^= (uint32_t)buf[i];
-        for (bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ (LK_WIRE_CRC_POLY & (uint32_t)(-(int32_t)(crc & 1U)));
-        }
-    }
-    return crc;
-}
-
 uint32_t lk_wire_crc32(const uint8_t *buf, size_t n) {
-    return lk_wire_crc_step(LK_WIRE_CRC_INIT, buf, n) ^ 0xFFFFFFFFU;
+    return kin_contract_crc32(buf, n);
 }
 
 /*
@@ -201,8 +190,9 @@ typedef struct {
 
 /* Parse the latest published authored record with the PIN'S OWN walk:
  *   - the record is TLV bytes followed by a little-endian CRC-32; the CRC is
- *     checked with leafos_wire.h's lk_wire_crc32 (the same poly/init/final
- *     leafOS's world_author.ts encodes), so a corrupt record is refused whole;
+ *     checked with lk_wire_crc32 (which delegates to the emitted C contract
+ *     view, the same poly/init/final leafOS's generated AS codec encodes), so
+ *     a corrupt record is refused whole;
  *   - each table validates its own known ids/widths across the span: the
  *     state_core table pass validates ids 1..23 and skips the state_host ids
  *     by their wire width, and the state_host pass validates 64..84 and skips
@@ -212,81 +202,34 @@ typedef struct {
  *     exactly as the guest wrote them. Host-fact ids (73,74,80..84) are never
  *     encoded by leafOS and are ignored if a record somehow carries them. */
 static bool authored_mirror_read(authored_mirror_t *out) {
-    const kdp_record_field *core_fields;
-    const kdp_record_field *host_fields;
-    size_t core_count = 0U;
-    size_t host_count = 0U;
-    size_t record_len;
-    kdp_record_reader reader;
-    uint8_t id;
-    uint8_t width;
-    const uint8_t *value;
-    int rc;
+    kin_contract_authored_mirror_t emitted;
 
     memset(out, 0, sizeof(*out));
     if (!g_authored_published || g_authored_present == 0 || g_authored_len < 4) {
         return false;
     }
-    record_len = (size_t)g_authored_len - 4U;
-    if (lk_wire_crc32(g_authored_record, record_len) !=
-        lk_wire_get_u32(g_authored_record + record_len)) {
+    if (!kin_contract_read_world_authored(g_authored_record, (size_t)g_authored_len, &emitted)) {
         return false;
     }
-    core_fields = kdp_record_table(KDP_OP_STATE_CORE, &core_count);
-    host_fields = kdp_record_table(KDP_OP_STATE_HOST, &host_count);
-    if (core_fields == NULL || host_fields == NULL) {
-        return false;
-    }
-    if (kdp_record_span(g_authored_record, record_len, core_fields, core_count, NULL) !=
-            (int)KDP_RECORD_OK ||
-        kdp_record_span(g_authored_record, record_len, host_fields, host_count, NULL) !=
-            (int)KDP_RECORD_OK) {
-        return false;
-    }
-    reader.buf = g_authored_record;
-    reader.len = record_len;
-    reader.at = 0U;
-    while ((rc = kdp_record_next(&reader, host_fields, host_count, &id, &width, &value)) == 1) {
-        uint32_t raw = kdp_record_get_u(value, width);
-
-        switch (id) {
-        case KDP_RECORD_STATE_HOST_ID_MEDIA_STATUS:
-            out->has_media_status = true;
-            out->media_status = (uint8_t)raw;
-            break;
-        case KDP_RECORD_STATE_HOST_ID_MEDIA_RELEASE_ID:
-            out->has_media_release_id = true;
-            out->media_release_id = raw;
-            break;
-        case KDP_RECORD_STATE_HOST_ID_MEDIA_TRACK_NO:
-            out->has_media_track_no = true;
-            out->media_track_no = (uint16_t)raw;
-            break;
-        case KDP_RECORD_STATE_HOST_ID_QUEUE_INDEX:
-            out->has_queue_index = true;
-            out->queue_index = (uint16_t)raw;
-            break;
-        case KDP_RECORD_STATE_HOST_ID_QUEUE_COUNT:
-            out->has_queue_count = true;
-            out->queue_count = (uint16_t)raw;
-            break;
-        case KDP_RECORD_STATE_HOST_ID_QUEUE_REPEAT:
-            out->has_queue_repeat = true;
-            out->queue_repeat = (uint8_t)raw;
-            break;
-        case KDP_RECORD_STATE_HOST_ID_QUEUE_CONTEXT:
-            out->has_queue_context = true;
-            out->queue_context = (uint8_t)raw;
-            break;
-        case KDP_RECORD_STATE_HOST_ID_MEDIA_REFUSAL:
-            out->has_media_refusal = true;
-            out->media_refusal = (uint8_t)raw;
-            break;
-        default:
-            break;
-        }
-    }
-    return rc == 0;
+    /* The emitted walk validates CRC + both id spaces; translate its
+     * one-bit-per-field presence mask into this host's named `has_*` flags. */
+    out->has_media_status = (emitted.present_mask & (1u << 0u)) != 0u;
+    out->has_media_release_id = (emitted.present_mask & (1u << 1u)) != 0u;
+    out->has_media_track_no = (emitted.present_mask & (1u << 2u)) != 0u;
+    out->has_queue_index = (emitted.present_mask & (1u << 3u)) != 0u;
+    out->has_queue_count = (emitted.present_mask & (1u << 4u)) != 0u;
+    out->has_queue_repeat = (emitted.present_mask & (1u << 5u)) != 0u;
+    out->has_queue_context = (emitted.present_mask & (1u << 6u)) != 0u;
+    out->has_media_refusal = (emitted.present_mask & (1u << 7u)) != 0u;
+    out->media_status = emitted.media_status;
+    out->media_release_id = emitted.media_release_id;
+    out->media_track_no = emitted.media_track_no;
+    out->queue_index = emitted.queue_index;
+    out->queue_count = emitted.queue_count;
+    out->queue_repeat = emitted.queue_repeat;
+    out->queue_context = emitted.queue_context;
+    out->media_refusal = emitted.media_refusal;
+    return true;
 }
 
 /* Write one mirrored value through its GENERATED width (kdp_protocol_table.inc):

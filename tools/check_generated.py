@@ -1469,6 +1469,29 @@ def check_kdp_fixtures(write: bool) -> bool:
     return True
 
 
+def check_contract_emitter(write: bool) -> bool:
+    """Verify (or regenerate) the ONE contract emitter's C view in this repo.
+
+    The emitted header owns the state_host CRC, TLV walk and mirror used by
+    src/creative_guest.c. Its authority is the pinned ops.json plus the host
+    pin and pin registry; a hand-edited view fails this row by digest.
+    """
+    emitter = (
+        REPO_ROOT / ".." / ".." / "KIN-AGENTS" / "tools" / "contract-emitter" / "emit.mjs"
+    ).resolve()
+    command = ["node", str(emitter), "--write" if write else "--check", "--consumer", "branchos"]
+    result = subprocess.run(command, cwd=REPO_ROOT, text=True, capture_output=True)
+    for stream in (result.stdout, result.stderr):
+        for line in stream.splitlines():
+            if write or line.startswith("contract-emitter:"):
+                print(line)
+    if result.returncode != 0:
+        print("[FAIL] src/generated/contract_generated.h: emitted view drifted", file=sys.stderr)
+        return False
+    print("[OK]   src/generated/contract_generated.h: emitted C view matches the pin")
+    return True
+
+
 def check(write):
     """Verify (or rewrite) every derivation. Returns a process exit code."""
     try:
@@ -1530,14 +1553,17 @@ def check(write):
     fixtures_ok = check_kdp_fixtures(write)
     if not fixtures_ok:
         failures += 1
+    contract_ok = check_contract_emitter(write)
+    if not contract_ok:
+        failures += 1
 
     if write:
-        return 0 if fixtures_ok else 1
+        return 0 if fixtures_ok and contract_ok else 1
 
     if failures:
         print(f"check_generated: {failures} artefact(s) disagree with the pin", file=sys.stderr)
         return 1
-    print(f"check_generated: {len(derivations()) + 1} artefact(s) match the pin")
+    print(f"check_generated: {len(derivations()) + 2} artefact(s) match the pin")
     return 0
 
 
