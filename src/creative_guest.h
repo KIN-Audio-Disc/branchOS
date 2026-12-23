@@ -329,6 +329,14 @@ int32_t lk_wasm_state_read(int32_t ptr, int32_t cap);    /* the whole channel */
 int32_t lk_wasm_state_read_lane(int32_t ptr, int32_t cap, int32_t lane_mask);
 /* CORE|HOST or MOTION alone, in the pin's lane order */
 
+/* The host-side read of the core's MOTION record (opcode + u8 length
+ * stripped) into caller memory, returning its byte count or 0 when absent or
+ * malformed. The same lane lk_wasm_state_read_lane(STATE_LANE_MOTION) hands to
+ * the guest, read directly from the core's state channel on every host
+ * presentation so a device seek sink can observe generation changes without
+ * touching the guest's linear memory. */
+int32_t creative_guest_motion_record(creative_guest_t *guest, uint8_t *out, size_t cap);
+
 /* ---- the worldAuthored guest->host door (leafOS ABI 524374) -------------
  *
  * The leafOS Shape A guest publishes its ONE authored-world TLV+CRC record

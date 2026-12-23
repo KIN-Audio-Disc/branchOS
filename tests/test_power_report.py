@@ -321,6 +321,47 @@ class PowerReportTests(unittest.TestCase):
             power_report.render_json(report).encode("utf-8"),
         )
 
+    def test_firmware_gap_header_matches_blocked_and_unlinked_maps(self):
+        """src/power_pipeline_gaps.h names the same five BLOCKED states as
+        tools/power_report.py, plus the four unlinked hook sites and the two
+        named retention/WFI gaps. No hardware claim is made here."""
+        header = (ROOT / "src" / "power_pipeline_gaps.h").read_text(encoding="utf-8")
+
+        def returns(name):
+            match = re.search(
+                r"static inline const char \*" + name + r"\(size_t index\)\s*\{(.*?)\n\}",
+                header,
+                re.S,
+            )
+            self.assertIsNotNone(match, name)
+            return re.findall(r'return "([A-Z0-9_]+)"', match.group(1))
+
+        blocked = returns("ap510_power_blocked_gap")
+        unlinked = returns("ap510_power_unlinked_gap")
+        self.assertEqual(len(blocked), 5)
+        self.assertEqual(
+            blocked,
+            ["PSRAM_PASR_ENTER", "PSRAM_PASR_EXIT", "ADC", "DAC_ON", "DAC_OFF"],
+        )
+        self.assertEqual(set(blocked), set(power_report.BLOCKED))
+        self.assertEqual(len(unlinked), 4)
+        self.assertEqual(unlinked, ["RADIO", "I2S_HALF", "I2S_FULL", "DECODE_BURST"])
+        self.assertEqual(
+            int(re.search(r"AP510_POWER_BLOCKED_GAP_COUNT\s+(\d+)U", header).group(1)),
+            len(blocked),
+        )
+        self.assertEqual(
+            int(re.search(r"AP510_POWER_UNLINKED_GAP_COUNT\s+(\d+)U", header).group(1)),
+            len(unlinked),
+        )
+        self.assertIn('#define AP510_POWER_SLEEP_WFI_GAP "SLEEP_WFI"', header)
+        self.assertIn('#define AP510_POWER_PASR_RETENTION_GAP "UNKNOWN"', header)
+
+        probe = (ROOT / "src" / "power_probe.h").read_text(encoding="utf-8")
+        self.assertIn("AP510_POWER_PROBE_WFI_SITE", probe)
+        self.assertIn("#define POWER_PROBE_WFI()", probe)
+        self.assertIn("AP510_PWR_SLEEP_WFI", probe)
+
 
 if __name__ == "__main__":
     unittest.main()

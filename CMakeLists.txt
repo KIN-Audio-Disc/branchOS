@@ -657,6 +657,10 @@ target_sources(branchos PRIVATE
     src/kdp_transport.c
     src/library_manager.c
     src/native_mailbox.c
+    # PSRAM PASR two-state edge driver (ENTER/EXIT only). No board binds its
+    # MSPI MR4 backend here, so the system_tasks hooks stay refused and emit no
+    # marker until the owner wires the APS25616BA PASR write.
+    src/psram_pasr.c
     # The service layer: the four service inits and the `native` /
     # `library` tasks, which creative_runtime_start() used to do itself
     # (src/system_tasks.h) — the same work, in the same order, in one place.
@@ -746,6 +750,10 @@ if(AP510_UI_SOURCE STREQUAL "as")
     endif()
     target_sources(branchos PRIVATE
         src/ui_source_as.c
+        # The device host's one consumer of the pinned leafOS motion_state
+        # generation/target pair (ids 48/49), calling audio_player_seek once
+        # per generation.
+        src/device_seek_sink.c
         # The pure-WAMR host: the pinned leafOS CORE wasm and the pinned
         # creative GUEST wasm, both instantiated in WAMR, with the generated
         # door tables. The UI source above calls creative_guest_init()/

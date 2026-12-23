@@ -27,6 +27,7 @@
 #include "library_manager.h"
 #include "miniBLE.h"
 #include "nsx_mem.h"
+#include "psram_pasr.h"
 #include "rtic_bridge.h"
 #include "usb_cdc.h"
 #include "usb_medium.h"
@@ -73,13 +74,22 @@ void system_tasks_usb_poll(void) {
  * makes at most one non-blocking write to the installed I2S ring; this
  * accessor adds no loop, timer, pend or second call site. */
 void system_tasks_audio_decode(void) {
+    /* Power pipeline edges (KIN-AGENTS/docs/POWER_PIPELINE.md §2): the decode
+     * burst needs PSRAM out of PASR, and between bursts PSRAM is put back into
+     * partial-array self-refresh before the MCU sleeps. Both calls are state
+     * edges only and BOTH refuse with ERR_UNBOUND until the owner binds an
+     * MSPI MR4 backend: no hardware transaction and no emitted marker today.
+     * The retention interval between ENTER and EXIT stays UNKNOWN/blocked. */
+    (void)psram_pasr_global_exit();
     audio_player_task();
+    (void)psram_pasr_global_enter();
 }
 
 bool system_tasks_start(void) {
     native_mailbox_init(&g_native_mailbox);
     library_manager_init(&g_library);
     audio_service_init(&g_audio);
+    psram_pasr_global_init();
 
     /* Integration 2: install the one Apollo510L I2S/DMA and codec-I2C vtable
      * pair in the normal service-init order. This runs the codec cold start

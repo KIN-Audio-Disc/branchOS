@@ -38,7 +38,9 @@
 #include <leafos/leafos_core_events.h>
 
 #include "as_timing.h"
+#include "audio_player.h"
 #include "creative_guest.h"
+#include "device_seek_sink.h"
 #include "display_service.h"
 #include "kin_input.h"
 #include "power_probe.h"
@@ -56,6 +58,29 @@ static UI_SOURCE_AS_SRAM creative_guest_t g_as_guest;
 
 static int32_t g_detents_drained;
 static bool g_first_frame_reported;
+/* The one device-host sink for leafOS's authored seek generation/target pair.
+ * Observed on EVERY presentation (even a non-presented or hidden one) so a
+ * hidden IND gate, a crossfade or a paused transport cannot swallow a jump. */
+static device_seek_sink_t g_seek_sink;
+static uint8_t g_motion_record[CREATIVE_STATE_ARENA_BYTES];
+
+/* One host-tick observation of the core's motion lane. The guest's own nav
+ * dispatch inside creative_guest_tick() may have issued lk_wasm_seek_set on
+ * this presentation; the pinned core rebuilds its motion lane on that frame,
+ * so reading it here sees the generation immediately. */
+static void host_seek_presentation(void) {
+    int32_t len;
+    audio_player_info_t info;
+    uint32_t duration_ms = 0U;
+
+    len = creative_guest_motion_record(&g_as_guest, g_motion_record, sizeof(g_motion_record));
+    if (len > 0 && device_seek_sink_observe(&g_seek_sink, g_motion_record, (size_t)len)) {
+        if (audio_player_info(&info)) {
+            duration_ms = info.duration_ms;
+        }
+        (void)device_seek_sink_dispatch(&g_seek_sink, duration_ms);
+    }
+}
 
 static int16_t clamp_i16(int32_t value) {
     if (value > (int32_t)INT16_MAX) {
@@ -164,6 +189,7 @@ void ui_source_tick(uint32_t frame_number) {
         printf("[ERROR] AS: guest refused tick %d (%s)\r\n", (int)tick,
                creative_guest_status_name(status));
     }
+    host_seek_presentation();
     /* Panel begin: the frame window starts here, before the quantise and the
      * present. It is an exclusive marker, not a second state machine. */
     POWER_PROBE_MARK(AP510_PWR_PANEL_FRAME, 0U, 0U, AP510_POWER_UNIT_NONE);

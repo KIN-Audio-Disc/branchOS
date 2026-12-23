@@ -25,6 +25,8 @@ int main(void) {
     POWER_PROBE_MARK(AP510_PWR_PANEL_STATIC, 1U, 1U, AP510_POWER_UNIT_FRAMES);
     POWER_PROBE_MARK(AP510_PWR_RADIO, 1U, 1U, AP510_POWER_UNIT_EVENTS);
     POWER_PROBE_MARK(AP510_PWR_UNKNOWN, 0U, 0U, AP510_POWER_UNIT_NONE);
+    /* Without AP510_POWER_PROBE_WFI_SITE the sleep hook compiles to nothing. */
+    POWER_PROBE_WFI();
     power_probe_mark((uint8_t)AP510_PWR_DAC_OFF, 0U, 0U, NULL);
     (void)POWER_PROBE_DELTA(start);
     power_probe_end("schema");

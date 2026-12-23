@@ -31,6 +31,7 @@
 #include "minible/minible_abi.h"
 #include "minible/minible_modules.h"
 #include "panic_dump.h"
+#include "power_probe.h"
 #include "radio_mini.h"
 #include "smp_mini.h"
 
@@ -425,8 +426,14 @@ uint32_t ap510_ble_hci_wedges(void) {
 #define BLE_MINI_HOST_HEALTH_PERIOD_MS 2000U
 
 void ble_mini_host_poll(void) {
+    /* RADIO hook (state 13): one exclusive marker per bounded radio IPC drain.
+     * A hook is not a linked-image or bench claim; the RADIO row stays null
+     * until a real capture proves it (docs/POWER.md, POWER_PIPELINE.md §3). */
+    const uint32_t pwr_start = POWER_PROBE_NOW();
+
     ap510_ble_poll_cm4_probe();
     (void)ble_mini_kdp_drain(mini_ble_kdp_chunk_handle());
+    POWER_PROBE_MARK(AP510_PWR_RADIO, POWER_PROBE_DELTA(pwr_start), 1U, AP510_POWER_UNIT_EVENTS);
 
     const uint32_t now = ap510_baremetal_tick_ms();
     mb_action_t actions[BLE_MINI_HOST_ACTION_CAP];

@@ -47,11 +47,41 @@
 
 #include <gyrfalcon.h>
 #include <leafos/leafos_abi.generated.h>
+#include <leafos/leafos_core.h>
 #include <leafos/leafos_wire.h>
 
+#include "audio_player.h"
 #include "creative_guest.h"
+#include "device_seek_sink.h"
 #include "generated/guest_wasm.inc"
 #include "kdp_protocol_table.inc"
+
+/* Counting fakes for the device host's one audio_player_seek sink: this test
+ * owns the core's motion lane, not an audible decoder or codec. */
+static uint32_t s_device_seeks;
+static uint32_t s_device_last_seek_ms;
+static uint32_t s_device_duration_ms = 65000U;
+static audio_player_state_t s_device_state = AUDIO_PLAYER_PAUSED;
+
+bool audio_player_seek(uint32_t position_ms) {
+    s_device_seeks++;
+    s_device_last_seek_ms = position_ms;
+    return true;
+}
+
+bool audio_player_info(audio_player_info_t *info) {
+    if (info == NULL || s_device_duration_ms == 0U) {
+        return false;
+    }
+    info->duration_ms = s_device_duration_ms;
+    info->sample_rate = AUDIO_PLAYER_SAMPLE_RATE;
+    info->channels = AUDIO_PLAYER_CHANNELS;
+    return true;
+}
+
+audio_player_state_t audio_player_state(void) {
+    return s_device_state;
+}
 
 /* A wasm module that imports ONE refused door from module "leafos" and does
  * nothing else. It is never instantiated: the refused-door scan runs on the
@@ -104,6 +134,17 @@ static int32_t core_call1(creative_guest_t *guest, const char *name, int32_t a0)
     assert(fn != NULL);
     assert(wasm_runtime_call_wasm(guest->core_env, fn, 1U, argv));
     return (int32_t)argv[0];
+}
+
+static void core_call2(creative_guest_t *guest, const char *name, int32_t a0, int32_t a1) {
+    wasm_function_inst_t fn;
+    uint32_t argv[2];
+
+    argv[0] = (uint32_t)a0;
+    argv[1] = (uint32_t)a1;
+    fn = wasm_runtime_lookup_function(guest->core_instance, name);
+    assert(fn != NULL);
+    assert(wasm_runtime_call_wasm(guest->core_env, fn, 2U, argv));
 }
 
 static int32_t guest_export0(creative_guest_t *guest, const char *name) {
@@ -917,6 +958,79 @@ int main(void) {
     assert(creative_guest_abi(guest) == LEAFOS_ADOPT_ABI);
     creative_guest_shutdown(guest);
     assert(!guest->ready);
+
+    /* ---- 9. end-to-end device seek from the pinned core's motion lane ---
+     * The core publishes generation/target together at ids 48/49 on an
+     * accepted FF jump; creative_guest_motion_record() reads that lane from
+     * core memory and device_seek_sink_observe()/dispatch() turns ONE
+     * generation into ONE audio_player_seek() without touching transport
+     * state. Hidden/crossfade/pause pages are not modelled here: the sink
+     * observes every presentation regardless of what the guest painted. */
+    {
+        device_seek_sink_t sink;
+        uint8_t motion[256];
+        uint8_t lane[1024];
+        size_t lane_len;
+        int32_t len;
+        int32_t seek_before;
+        uint32_t degrees;
+        uint32_t expected_ms;
+
+        s_device_seeks = 0U;
+        s_device_last_seek_ms = 0U;
+        s_device_duration_ms = 65000U;
+        s_device_state = AUDIO_PLAYER_PAUSED;
+        device_seek_sink_reset(&sink);
+        assert(creative_guest_init(guest));
+        assert(creative_guest_core_tick(guest) == CREATIVE_GUEST_OK);
+        assert(creative_guest_core_tick(guest) == CREATIVE_GUEST_OK);
+        assert(creative_guest_tick(guest, 0U) == CREATIVE_GUEST_OK);
+        assert(core_call1(guest, "lk_wasm_screen_req", (int32_t)LK_SCREEN_PLAYING) == 0);
+        core_call2(guest, "lk_wasm_media_set", 65, 26);
+        for (int i = 0; i < 31; ++i) {
+            core_call0(guest, "lk_wasm_tick");
+        }
+        assert(creative_guest_core_tick(guest) == CREATIVE_GUEST_OK);
+        assert(creative_guest_core_tick(guest) == CREATIVE_GUEST_OK);
+        assert(creative_guest_tick(guest, 2U) == CREATIVE_GUEST_OK);
+
+        /* The host lane must be read once to publish state_ptr/state_len
+         * before creative_guest_motion_record() can walk MOTION_STATE. */
+        lane_len = state_host_record(guest, lane, sizeof(lane));
+        assert(lane_len > 0U);
+        len = creative_guest_motion_record(guest, motion, sizeof(motion));
+        assert(len > 0);
+        assert(device_seek_sink_observe(&sink, motion, (size_t)len));
+        assert(sink.observed && !sink.pending && s_device_seeks == 0U);
+
+        /* The FF command moves the tab and bumps generation 1 on this frame. */
+        seek_before = core_call0(guest, "lk_wasm_seek");
+        core_call1(guest, "lk_wasm_seek_set", seek_before + 32);
+        core_call0(guest, "lk_wasm_tick");
+        /* A presentation tick publishes the new CORE|HOST|MOTION lanes. */
+        assert(creative_guest_core_tick(guest) == CREATIVE_GUEST_OK);
+        assert(creative_guest_tick(guest, 4U) == CREATIVE_GUEST_OK);
+        lane_len = state_host_record(guest, lane, sizeof(lane));
+        assert(lane_len > 0U);
+        len = creative_guest_motion_record(guest, motion, sizeof(motion));
+        assert(len > 0);
+        assert(device_seek_sink_observe(&sink, motion, (size_t)len));
+        assert(sink.pending && sink.generation == 1U);
+        degrees = (uint32_t)(sink.target_q16 >> 16);
+        assert(degrees > 0U && degrees <= (uint32_t)DEVICE_SEEK_MAX_DEGREES);
+        expected_ms = (degrees * s_device_duration_ms) / (uint32_t)DEVICE_SEEK_FULL_TURN_DEGREES;
+        assert(device_seek_sink_dispatch(&sink, s_device_duration_ms));
+        assert(s_device_seeks == 1U && s_device_last_seek_ms == expected_ms);
+        assert(sink.seeks == 1U && !sink.pending);
+
+        /* Re-observing the same generation on later ticks never seeks twice. */
+        assert(device_seek_sink_observe(&sink, motion, (size_t)len));
+        assert(!device_seek_sink_dispatch(&sink, s_device_duration_ms));
+        assert(s_device_seeks == 1U);
+        assert(audio_player_state() == AUDIO_PLAYER_PAUSED);
+        creative_guest_shutdown(guest);
+        assert(!guest->ready);
+    }
 
     printf("creative_guest: %u leafos doors + %u albatross doors, abi %u, "
            "guest %u B, core %u B (0 imports, %u pages), guest %u/%u pages fixed\n",

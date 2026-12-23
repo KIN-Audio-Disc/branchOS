@@ -103,6 +103,25 @@ static inline uint32_t power_probe_cycles_delta(uint32_t start, uint32_t end) {
 #define POWER_PROBE_NOW() power_probe_cycles_now()
 #define POWER_PROBE_DELTA(start) power_probe_cycles_delta((start), power_probe_cycles_now())
 
+/* MCU sleep hook (state 1 SLEEP_WFI). The shipping image has NO __WFI() site:
+ * the old one was retired with the deleted legacy host, so SLEEP_WFI stays a
+ * named gap by default. Enabling AP510_POWER_PROBE_WFI_SITE in a firmware
+ * build compiles the guarded idle wrapper; placing it in an image is an owner
+ * decision (idle point and interrupt wake sources), not a host-test claim.
+ * The marker is emitted AFTER wake, because a PWRM names the interval that
+ * ENDS at its timestamp. */
+#if defined(AP510_POWER_PROBE_FIRMWARE) && defined(AP510_POWER_PROBE_WFI_SITE)
+#define POWER_PROBE_WFI()                                                                          \
+    do {                                                                                           \
+        const uint32_t _pwr_wfi_start = POWER_PROBE_NOW();                                         \
+        __WFI();                                                                                   \
+        POWER_PROBE_MARK(AP510_PWR_SLEEP_WFI, POWER_PROBE_DELTA(_pwr_wfi_start), 1U,               \
+                         AP510_POWER_UNIT_EVENTS);                                                 \
+    } while (0)
+#else
+#define POWER_PROBE_WFI() ((void)0)
+#endif
+
 #if defined(AP510_POWER_PROBE_FIRMWARE)
 /* Adopted once per translation unit. power_probe.c is not a separate image
  * source; it is guarded so it cannot be compiled twice in one TU. */

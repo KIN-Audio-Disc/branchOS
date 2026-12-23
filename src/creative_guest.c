@@ -1834,6 +1834,51 @@ int32_t lk_wasm_state_read_lane(int32_t ptr, int32_t cap, int32_t lane_mask) {
     return copy_to_guest(guest, ptr, cap, src + at, need);
 }
 
+/* The device host's read of the MOTION record itself: walk the same core state
+ * channel lk_wasm_state_read_lane walks, skip state_core and state_host by
+ * their own lane headers, then copy only the motion TLV payload. No guest
+ * memory, no second parser and no reinterpretation of the generated fields. */
+int32_t creative_guest_motion_record(creative_guest_t *guest, uint8_t *out, size_t cap) {
+    uint32_t src_off = 0U;
+    uint32_t value = 0U;
+    const uint8_t *src;
+    int32_t total;
+    int32_t core_len;
+    int32_t host_len;
+    int32_t at;
+    int32_t motion_len;
+    int32_t payload;
+
+    if (guest == NULL || out == NULL || !guest->ready || guest->core_instance == NULL) {
+        return 0;
+    }
+    if (!core_get(guest, CREATIVE_CORE_STATE_PTR, &src_off) || src_off == 0U ||
+        !core_get(guest, CREATIVE_CORE_STATE_LEN, &value)) {
+        return 0;
+    }
+    total = (int32_t)value;
+    if (total <= 0) {
+        return 0;
+    }
+    src = core_at(guest, src_off, (uint32_t)total);
+    if (src == NULL || !core_get(guest, CREATIVE_CORE_STATE_CORE_LEN, &value)) {
+        return 0;
+    }
+    core_len = (int32_t)value;
+    host_len = lane_len(src, total, core_len, (uint8_t)KDP_OP_STATE_HOST);
+    if (core_len <= 0 || host_len <= 0 || core_len + host_len > total) {
+        return 0;
+    }
+    at = core_len + host_len;
+    motion_len = lane_len(src, total, at, (uint8_t)KDP_OP_MOTION_STATE);
+    payload = motion_len - 2;
+    if (payload <= 0 || (size_t)payload > cap) {
+        return 0;
+    }
+    memcpy(out, src + at + 2, (size_t)payload);
+    return payload;
+}
+
 /* ---- the worldAuthored host helper and its two views -------------------- */
 
 int32_t lk_wasm_world_authored(int32_t ptr, int32_t len, int32_t present) {

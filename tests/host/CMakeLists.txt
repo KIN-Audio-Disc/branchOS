@@ -380,6 +380,7 @@ target_include_directories(test_kin_input PRIVATE "${PROJECT_ROOT}/src")
 add_executable(test_ble_mini_engine_adapter
     "${PROJECT_ROOT}/tests/host/test_ble_mini_engine_adapter.c"
     "${PROJECT_ROOT}/src/system_tasks.c"
+    "${PROJECT_ROOT}/src/psram_pasr.c"
     "${PROJECT_ROOT}/src/usb_cdc.c"
     "${PROJECT_ROOT}/tests/host/stubs/system_task_poll_stubs.c"
 )
@@ -1070,6 +1071,36 @@ add_executable(test_power_probe_stub
 )
 target_include_directories(test_power_probe_stub PRIVATE "${PROJECT_ROOT}/src")
 
+# The device host's one audio_player_seek consumer of the leafOS motion_state
+# generation/target pair (ids 48/49), driven through the pinned record table.
+add_executable(test_device_seek_sink
+    "${PROJECT_ROOT}/src/device_seek_sink.c"
+    "${PROJECT_ROOT}/tests/test_device_seek_sink.c"
+)
+target_include_directories(test_device_seek_sink PRIVATE "${PROJECT_ROOT}/src")
+
+# PSRAM PASR two-state edge machine. The host shims under
+# tests/host/fakes/power_probe put deterministic timing and an RTT capture
+# ahead of the src/ headers, so the FIRMWARE-mode marker path and the guarded
+# WFI hook are tested without a DWT, RTT ring or board.
+add_executable(test_psram_pasr
+    "${PROJECT_ROOT}/src/psram_pasr.c"
+    "${PROJECT_ROOT}/tests/test_psram_pasr.c"
+)
+target_include_directories(test_psram_pasr PRIVATE
+    "${PROJECT_ROOT}/tests/host/fakes/power_probe"
+    "${PROJECT_ROOT}/src"
+)
+target_compile_definitions(test_psram_pasr PRIVATE
+    AP510_POWER_PROBE_FIRMWARE=1
+    AP510_POWER_PROBE_WFI_SITE=1
+)
+# src/power_probe.h's quoted includes resolve to src/ first from psram_pasr.c,
+# so force-include the shims in BOTH translation units of this target.
+target_compile_options(test_psram_pasr PRIVATE
+    -include power_probe_host_shim.h
+)
+
 # There is no hand-maintained HOST_TEST_TARGETS list any more: the set of
 # test executables is discovered from the target graph at the end of this file
 # and checked against the ctest registrations. A target added here is flagged
@@ -1222,6 +1253,8 @@ kin_host_test(port_contract test_port_contract core)
 # Power instrumentation: the host stub above compiles every marker out, and
 # this Python gate runs the parser/math/schema suite.
 kin_host_test(power_probe_stub test_power_probe_stub core)
+kin_host_test(device_seek_sink test_device_seek_sink audio)
+kin_host_test(psram_pasr test_psram_pasr core)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -1289,6 +1322,7 @@ target_compile_options(gyrfalcon_color_host PRIVATE -w)
 # field state_host lane and the 2/2 fixed guest memory.
 add_executable(test_creative_guest
     "${PROJECT_ROOT}/src/creative_guest.c"
+    "${PROJECT_ROOT}/src/device_seek_sink.c"
     "${PROJECT_ROOT}/src/generated/leafos_symbols.c"
     "${PROJECT_ROOT}/src/generated/albatross_symbols.c"
     "${PROJECT_ROOT}/tests/test_creative_guest.c"
@@ -1358,8 +1392,8 @@ message(STATUS
 # CI provisions the full tree, so the creative-guest row and the vendored
 # miniBLE/miniUWB rows are present. A missing gitignored module must fail the
 # configure above, not quietly drop a row from this count.
-if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 69)
+if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 71)
     message(FATAL_ERROR
-        "CI host suite expected 69 ctest rows, found ${_kin_test_count}; "
+        "CI host suite expected 71 ctest rows, found ${_kin_test_count}; "
         "a conditional test was dropped")
 endif()
