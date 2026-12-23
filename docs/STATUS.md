@@ -1,9 +1,10 @@
 # Firmware & Model Status
 
-Last updated: 2026-12-16 (RTIC one-image landing, rename complete, BLE HIL solved).
-Rows marked **HISTORICAL** record an earlier stage and are not claims about the
-current image. The runtime authority is `docs/RTIC_ADR.md` (RTIC 2 is the
-foundation, not a pilot); the vendor boundary is `docs/BLE_OWNERSHIP_PLAN.md`.
+Last updated: 2026-12-23 (pure-WAMR leafOS host and owned kin-lib codecs landed;
+RTIC one-image, rename complete, BLE HIL solved). Rows marked **HISTORICAL**
+record an earlier stage and are not claims about the current image. The runtime
+authority is `docs/RTIC_ADR.md` (RTIC 2 is the foundation, not a pilot); the
+vendor boundary is `docs/BLE_OWNERSHIP_PLAN.md`.
 
 ## Platform
 
@@ -73,7 +74,7 @@ Trained weights and WER baseline are pending.
 | AIC3204 codec output | HISTORICAL | the pre-integration driver `aic3204.c` owned a second 46.875 kHz FIFO and is not compiled; the live path uses `src/aic3204_i2c.c` through the board vtable |
 | AUDA1777 codec (EVB) | HISTORICAL | `auda1777_backend_t` is the retained EVB soundkit backend, not the codec bound in the one image |
 | Codec backend wiring | **DONE (one image)** | `src/audio_board_bindings.c` installs the I²C and I2S0 DMA vtables from `src/system_tasks.c`; the deleted src/app_runtime.c is no longer a boot path |
-| MP3 decode + output | **DONE (one image)** | `src/audio_player.c`: `/audio.index` → `kin_asset_lookup` → dr_mp3 (bounded 256 frames) → codec vtable → I2S0 DMA; one decode per native IRQ 92 hand-off |
+| MP3 decode + output | **DONE (one image)** | `src/audio_player.c`: `/audio.index` → `kin_asset_lookup` → owned `lib-mp3` (bounded 256 frames) → codec vtable → I2S0 DMA; one decode per native IRQ 92 hand-off |
 | Tape-start effect | HISTORICAL | `tape_start.c` was the pre-port NCO ramp; not compiled into the one image |
 | EQ preset system | HISTORICAL (host-tested) | `audio_dsp.c` presets and `aic3204_peq_build()` are host utilities; the live cold-start writes the P1 register sequence, not P11 |
 | EQ live-path bridge | HISTORICAL (register-level) | the old `output_init()` bridge is host-proven by `audio_eq_wiring`; no audible claim and not the current board vtable |
@@ -88,7 +89,7 @@ Trained weights and WER baseline are pending.
 |---|---|---|
 | BLE controller RE | DONE (2026-08-08) | `ap510l_cm4` Ghidra project on `cm4_btdm_v1p4p0_raw.bin`: 1748 functions, 1748 custom-named, 0 `FUN_*` remaining, 86 tags; ISO/CIS/BIG, vendor HCI, and SMP crypto fully documented (see below) |
 | NemaGFX GPU | DONE | 2D GPU rendering |
-| WASM (WAMR) | DONE | Creative-code runtime |
+| WASM (WAMR) | DONE | Pure-WAMR host: pinned leafOS core wasm (zero imports, 57 pages) + creative guest in one module pool; the 224 KiB device pool sizing for the core is OPEN |
 | TinyUSB MSC / CDC | DONE (one image) | TinyUSB is linked unconditionally; `AP510_ENABLE_USB_MSC` only exposes the LUN, CDC is always present |
 | RTIC hardware tasks | DONE | Chief orchestrator: four run-to-completion tasks (native IRQ 92, UI SysTick 30 Hz, library STimer compare0 4 Hz, USB IRQ 95); no C tasks, no scheduler heap; FreeRTOS retired and the rename to `rust/rtic/` is complete |
 | BLE host / transport | DONE | miniBLE is the sole linked host; `ports/miniBLE/transport/` is first-party (no sparse snapshot or patch chain); Cordio/WSF removed |
@@ -127,13 +128,13 @@ the one image. The current UI is leafOS's ring plus the WAMR glue.
 | Coverflow browse UI | HISTORICAL | coverflow_ui.c — native coverflow on the 240×240 LCD; replaced by leafOS navigation |
 | Cover art loader | HISTORICAL (host-tested) | cover_art.c — placeholder on `kdp_image_store` + the display stub |
 
-### KDP JPEG codec [`src/kdp_jpeg_decode.c`, `src/kdp_jpeg_encode.c`]
+### Cover art codec (owned kin-lib `lib-jpeg` / `lib-id3` / `lib-png`)
 
 | Component | Status | Notes |
 |---|---|---|
-| Decoder | DONE (host-verified) | Baseline JPEG: Huffman, DCT, chroma subsampling — for cover art + mirrored resources |
-| Encoder | DONE (host-verified) | Baseline JPEG encoder; `test_jpeg_roundtrip` verifies encode→decode agreement |
-| Determinism | DONE | No external JPEG library — firmware/desktop/mobile share one implementation |
+| Decoder | DONE (host-verified) | `lib_jpeg_decode_rgb8/rgb565` (ABI 3, scratch API, libjpeg-turbo-exact) for cover art + mirrored resources |
+| Encoder | DONE (host-verified) | `lib_jpeg_encode_rgb565`; the roundtrip test verifies encode→decode agreement |
+| Metadata | DONE | ID3 through `lib-id3` strict parse (no local `id3.c`); no external JPEG library — firmware/desktop/mobile share one implementation |
 
 ### Heaven — Mixtapes (M1 storage + engines) [`src/mixtape_*.c`, `src/trim_engine.c`, `src/transition_engine.c`, `src/beat_sync.c`]
 
@@ -141,7 +142,7 @@ the one image. The current UI is leafOS's ring plus the WAMR glue.
 |---|---|---|
 | On-disk format | DONE (host-tested) | `mixtape_format.c` — 128 B header (incl. `entry_offset` index, Option B) + 16 B entries; dual-slot commit |
 | Store | DONE (host-tested) | `mixtape_store.c` + `mixtape_store_fatfs.c` — FatFs-backed, bounded in-RAM buffer (~60 entries), crash-safe |
-| Trim engine | DONE (host-tested) | `trim_engine.c` — frame-accurate (`drmp3_seek_to_pcm_frame`), seek clamped to `[start_ms, end_ms]` |
+| Trim engine | DONE (host-tested) | `trim_engine.c` — frame-accurate (reopen + decode-discard seek over owned `lib-mp3`), seek clamped to `[start_ms, end_ms]` |
 | Transition engine | DONE (host-tested) | `transition_engine.c` — gap (default 1500 ms) / seamless / crossfade; mode + durations in header |
 | Beat sync | DONE (host-tested, analysis core) | `beat_sync.c` — BPM autocorrelation, beat grid, beat-matched crossfade alignment; crossfade riding needs the Phase-3 double-decode path |
 | Sequencer | HISTORICAL (host-tested) | `mixtape_sequencer.c` — side accumulation/advance, formerly wired into the deleted src/app_runtime.c; not in the one image |

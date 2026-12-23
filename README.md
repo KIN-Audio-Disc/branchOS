@@ -13,10 +13,11 @@ every claim here points at the code, the pin files and the gate that checks it.
 - **Build and test without a board.** `make setup && make` compiles the firmware; `make
   ci` runs the host tests, lint, image build and memory checks on a laptop or in the
   checked-in dev container.
-- **Play from a catalogue.** eMMC/littlefs storage, a song metadata index and a bounded
-  MP3 decoder feed the audio service. The image builds and the host side is tested;
-  codec, microphone and panel timing on real hardware remain unproven work (see
-  [STATUS](docs/STATUS.md)).
+- **Play from a catalogue.** eMMC/littlefs storage, a song metadata index and the
+  owned kin-lib codecs (`lib-mp3`, `lib-id3`, `lib-jpeg`) feed the audio service and
+  cover art; host ingest runs the Rust `picauthor`/`picapack`. The image builds and
+  the host side is tested; microphone, panel and power timing on real hardware remain
+  unproven work (see [STATUS](docs/STATUS.md)).
 - **Draw and change the UI live.** NemaGFX renders the 240×240 RGB565 framebuffer. `make
   ui-preview` serves the live framebuffer to a browser on another device; `make
   wasm-reload` swaps in a rebuilt sketch transactionally over J-Link.
@@ -30,8 +31,10 @@ every claim here points at the code, the pin files and the gate that checks it.
 branchOS owns the hardware: RTIC tasks, drivers and the WAMR sandbox. The other
 repositories supply the layers above it and the libraries it consumes:
 
-- [leafOS](../leafOS) owns UI state and pixels; its core arrives here as a pinned,
-  vendored tree.
+- [leafOS](../leafOS) owns UI state and pixels (polar-native UI framework, Shape A
+  state model); its C-free tree and `dist/leafos-{core,creative}.wasm` arrive here
+  vendored and branchOS hosts them through WAMR — no leafOS C is compiled
+  (`AP510_UI_SOURCE=leafos` is refused).
 - [kin-graphics](../kin-graphics) supplies the display protocol (KDP), renderer and font
   tools.
 - [kin-audio](../kin-audio) supplies playback, queue and catalogue engines.
@@ -47,7 +50,7 @@ pinned Arm GNU Toolchain 15.2.Rel1. On Apple Silicon, install the prerequisites 
 
 ```sh
 make setup && make          # configure and build the firmware image
-make test                   # host C and Python tests, no board needed
+make test                   # host C, Rust and Python tests, no board needed
 make help                   # the full command list
 ```
 
@@ -75,14 +78,18 @@ The starter sketch lives at `sketches/starter/sketch.c`. The full walkthrough is
   is an opt-in software-rasteriser rollback behind `AP510_RENDERER_GYRFALCON` (default
   OFF); NemaGFX is the live panel path. branchOS owns the RGB565 panel sink, not colour
   policy.
-- WAMR 2.4.6 runs the sketch in a fixed 224 KiB arena; hot reload validates and
+- WAMR 2.4.6 is the only runtime: one module pool hosts the pinned leafOS core
+  wasm (zero imports, 57 linear-memory pages) and the creative guest, and the
+  generated `state_host` codec comes from the KIN-AGENTS contract emitter (drift
+  gate in `make check-generated`). The pool is still 224 KiB — sizing it for the
+  57-page core is an OPEN item ([STATUS](docs/STATUS.md)). Hot reload validates and
   instantiates the new module before the old one is unloaded. USB-C is MSC + CDC.
 - The application links at `0x00410000`; `0x00400000..0x0040ffff` is reserved for the
   bootloader. `make flash` uses the pinned Apollo DFP 1.6.0 `Apollo330P_510L.FLM`
   algorithm and verifies its SHA-256 and layout.
 - Tool versions come from `config/tool-versions.json`. Vendored pins are recorded in
-  `third_party/PINS.json` and rendered into [PINS](docs/PINS.md): leafOS tag `v0.40.1`
-  (commit `1e5a97f`), the five family commits (`155f6c4`, `07d9759`, `e40812d`,
+  `third_party/PINS.json` and rendered into [PINS](docs/PINS.md): leafOS tag `v0.41.0`
+  (commit `9d08d1a`), the five family commits (`f81c278`, `9c2b566`, `e40812d`,
   `62efc91`, `64f39f5`) and WAMR tag `WAMR-2.4.6`. The generated
   pin values have one writer — `python3 tools/check_pins.py --write-doc` / `--write` —
   and a stale value fails `make check-pins`.
