@@ -37,6 +37,18 @@ jobs:
       # clones the pinned sibling checkout here. The commit is the pin (a
       # branch is not a pin); keep it in step with the desk checkout's kin-lib
       # and with the KIN-AGENTS ecosystem pin.
+      # tools/check_generated.py verifies the emitted C contract view with the
+      # ONE emitter in KIN-AGENTS/tools/contract-emitter, resolved at
+      # REPO_ROOT/../../KIN-AGENTS. The sibling is private: materialise the
+      # pinned checkout with the cross-repo token instead of duplicating it.
+      - name: Check out the pinned KIN-AGENTS contract emitter
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/KIN-AGENTS.git" ../../KIN-AGENTS
+          git -C ../../KIN-AGENTS checkout --detach 091e02d811eec7903f1619d1465cd30ecff365f5
+          git -C ../../KIN-AGENTS rev-parse HEAD
+
       - name: Check out the pinned sibling kin-lib (owned codec C ABI)
         run: |
           git clone https://github.com/KIN-Audio-Disc/kin-lib.git ../kin-lib
