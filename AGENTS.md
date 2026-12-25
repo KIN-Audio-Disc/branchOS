@@ -35,7 +35,8 @@ Every task in this repo — including the reverse engineering of all 1,748 CM4
 controller functions in Ghidra (complete since 2026-08-08; 0 `FUN_*` remain) —
 exists to make that product real. The controller RE
 decides which BLE features are reachable: dual-mode (BR/EDR + LE), LE Audio
-(ISO/CIS/BIG) yes, PAwR no. Classic BR/EDR is supported at the controller
+(ISO/CIS/BIG) yes, BLE 5.4 PAwR yes (feature byte 5 = `0x19`, bits 43/44; host
+LE handlers `0x2082`–`0x2086`). Classic BR/EDR is supported at the controller
 level but needs a BR/EDR host stack on the M55 to use.
 
 ## BLE debugging procedure (dispatch @ble-diagnostics first)

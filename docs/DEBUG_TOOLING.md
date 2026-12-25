@@ -94,10 +94,27 @@ owner-run; `--replay <file>` filters a saved RTT log offline.
 
 > **Security note:** RTT down-channel input is NOT wired into a security
 > boundary. The console commands are debug-only diagnostics (`help`, `status`,
-> `echo`, `pk`) that never touch the radio, storage, or bonding state, but the
-> channel itself is unauthenticated host → target memory traffic over SWD —
+> `echo`, `pk`), plus `pawr adv|scan|off|status` which starts/stops the
+> diagnostic PAwR radio train; they never touch storage or bonding state, but
+> the channel itself is unauthenticated host → target memory traffic over SWD —
 > same trust level as the debug probe. Do not add commands that mutate device
 > state, and treat the down channel as a debug port, not an input surface.
+
+**StreetPass PAwR console (owner-run board proof):**
+
+```
+pawr adv                              # start PAwR periodic train with local Avatar chunks
+pawr status                           # mode/synced/sync handle/chunks/counters/encounters
+pawr scan aa:bb:cc:dd:ee:ff [sid]     # sync to a peer train and answer response slots
+pawr off                              # stop broadcast/scan
+```
+
+`pawr adv` prints `[PAWR] adv start err=0 …`; the controller then emits
+`[PAWR] data_request …` events as each periodic subevent schedules. A second
+PAwR-capable peer is only needed for `pawr scan` / two-device exchange; the
+advertiser-side proof runs on one board. RTT console polling runs in
+`system_tasks_ble_housekeeping()` once the runtime starts; if NemaGFX init
+fails the software fallback keeps that task and the KDP stream alive.
 
 **Streaming logs — `tools/rtt_log.py`:**
 
