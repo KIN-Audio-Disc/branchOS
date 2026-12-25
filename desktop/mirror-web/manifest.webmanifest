@@ -1,0 +1,10 @@
+{
+  "name": "KIN Connect Mirror",
+  "short_name": "KIN Mirror",
+  "description": "Chromium Web Bluetooth KDP v8 display mirror for the branchOS KIN Media device",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
+  "icons": []
+}

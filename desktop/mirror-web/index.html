@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d12">
+  <title>KIN Connect Mirror</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="led"></span>
+      <h1>KIN Connect Mirror</h1>
+      <span class="badge">KDP v8 · Web Bluetooth</span>
+    </div>
+    <div class="actions">
+      <button id="connect" class="primary">Connect KIN Media</button>
+      <button id="disconnect" disabled>Disconnect</button>
+      <button id="resync" disabled>Request checkpoint</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel screen-panel">
+      <div class="screen-wrap">
+        <canvas id="screen" width="240" height="240" aria-label="KIN device display mirror"></canvas>
+      </div>
+      <p class="caption">Device UI decoded from KDP primitives · 240×240 RGB565 · round mask · 30 Hz</p>
+    </section>
+
+    <section class="panel controls-panel">
+      <h2>Virtual input</h2>
+      <div class="control-row">
+        <div id="ring" class="ring" role="slider" tabindex="0" aria-label="Virtual thumb-ring"
+             aria-valuemin="-2048" aria-valuemax="2048" aria-valuenow="0">
+          <div class="ring-inner">
+            <div class="ring-needle" id="needle"></div>
+            <span class="ring-label">RING</span>
+          </div>
+        </div>
+        <div class="button-col">
+          <button id="click-btn" class="click-btn" aria-label="Virtual pointer click">CLICK</button>
+          <p class="hint">Drag or scroll the ring for encoder detents; click or press Space for button events.</p>
+        </div>
+      </div>
+      <dl class="kv">
+        <dt>Descriptor</dt><dd id="desc">—</dd>
+        <dt>Input echo</dt><dd id="echo">—</dd>
+      </dl>
+    </section>
+
+    <section class="panel diag-panel">
+      <h2>Diagnostics</h2>
+      <div class="status-line" id="status">Idle — offline software build</div>
+      <dl class="kv" id="diag">
+        <dt>Inferred ATT MTU</dt><dd id="mtu">—</dd>
+        <dt>Downlink</dt><dd id="downlink">0 B/s · 0 chunk/s</dd>
+        <dt>Chunks / bytes</dt><dd id="chunks">0 / 0</dd>
+        <dt>Frames / checkpoints</dt><dd id="frames">0 / 0</dd>
+        <dt>Last event</dt><dd id="event">NONE</dd>
+        <dt>CRC / gap / incomplete</dt><dd id="errors">0 / 0 / 0</dd>
+        <dt>Resync requests</dt><dd id="resyncs">0</dd>
+        <dt>Uplink enc / btn / ack</dt><dd id="uplink">0 / 0 / 0</dd>
+      </dl>
+      <p class="note">Web Bluetooth does not expose the negotiated ATT MTU; the value above is inferred from notification lengths (chunk length + 3). Live Chromium acceptance is blocked on <code>branchos.kdp-ble-pipe</code> (owner board). Serve over <code>localhost</code> or HTTPS.</p>
+    </section>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

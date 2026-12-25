@@ -1,0 +1,119 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0d12;
+  --panel: #151922;
+  --line: #272d3a;
+  --text: #eef1f7;
+  --muted: #98a2b3;
+  --accent: #4da3ff;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #596273; }
+.dot.on { background: #34d399; box-shadow: 0 0 10px #34d399; }
+.badge {
+  font-size: 11px; color: var(--muted); border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 9px;
+}
+
+.actions { display: flex; gap: 8px; }
+button {
+  font: inherit; color: var(--text); background: #202634;
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 13px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: #46536c; }
+button:disabled { opacity: .42; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #07121f; font-weight: 600; }
+
+main {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(260px, 1fr);
+  gap: 16px;
+  padding: 18px 22px;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+}
+.panel h2 { margin: 0 0 12px; font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .07em; }
+.diag-panel { grid-column: 1 / -1; }
+
+.screen-wrap {
+  display: grid;
+  place-items: center;
+  background: #05070a;
+  border-radius: 12px;
+  padding: 14px;
+}
+canvas {
+  width: 240px; height: 240px;
+  border-radius: 50%;
+  background: #000;
+  image-rendering: pixelated;
+}
+.caption { margin: 10px 0 0; font-size: 12px; color: var(--muted); text-align: center; }
+
+.control-row { display: flex; gap: 18px; align-items: center; }
+.ring {
+  width: 132px; height: 132px; border-radius: 50%;
+  border: 2px solid #3a4559; background: radial-gradient(circle, #242b3a 0%, #121720 72%);
+  position: relative; cursor: grab; user-select: none; touch-action: none; flex: none;
+}
+.ring:active { cursor: grabbing; }
+.ring-inner {
+  position: absolute; inset: 16px; border-radius: 50%;
+  border: 1px solid #333d50; display: grid; place-items: center;
+}
+.ring-needle {
+  position: absolute; left: 50%; top: 4px;
+  width: 3px; height: 22px; margin-left: -1.5px;
+  background: var(--accent); border-radius: 2px;
+  transform-origin: 50% 58px;
+}
+.ring-label { font-size: 11px; color: var(--muted); letter-spacing: .12em; }
+.button-col { display: flex; flex-direction: column; gap: 8px; }
+.click-btn { width: 118px; height: 56px; font-weight: 600; }
+.hint { margin: 0; font-size: 12px; color: var(--muted); max-width: 240px; }
+
+.status-line {
+  font-size: 13px; color: var(--accent);
+  padding: 8px 11px; margin-bottom: 12px;
+  background: #0e1420; border-radius: 8px; border: 1px solid var(--line);
+}
+dl.kv {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 6px 18px; margin: 0;
+}
+dl.kv dt { color: var(--muted); font-size: 12px; }
+dl.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.note { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
+code { background: #0e1420; padding: 1px 5px; border-radius: 4px; }
+
+@media (max-width: 720px) {
+  main { grid-template-columns: 1fr; }
+}
