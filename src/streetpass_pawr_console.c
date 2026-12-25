@@ -166,7 +166,7 @@ int rtt_console_cmd_pawr(const char *args) {
         default_profile(&profile);
         const mini_ble_err_t err = streetpass_pawr_broadcast_start(&s_pawr, &profile, &cfg);
         printf("[PAWR] adv start err=%d handle=%u sid=%u subevts=%u chunks=%u\r\n", (int)err,
-               (unsigned)cfg.adv_handle, (unsigned)cfg.adv_sid, (unsigned)cfg.num_subevents,
+               (unsigned)cfg.adv_handle, (unsigned)cfg.adv_sid, (unsigned)s_pawr.cfg.num_subevents,
                (unsigned)s_pawr.own_chunk_count);
         return 1;
     }

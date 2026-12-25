@@ -741,8 +741,9 @@ int hci_le_set_periodic_adv_enable(uint8_t enable, uint8_t adv_handle) {
 }
 
 int hci_le_set_per_adv_params_v2(const hci_le_pawr_params_t *p) {
-    if (p == NULL || p->adv_handle > 0xEFU || p->num_subevents > 0x80U ||
-        p->num_response_slots > 0xFFU) {
+    /* num_response_slots is uint8_t (0..255), so an upper-bound check against
+     * 0xFF would be vacuous and fails -Werror=type-limits on Linux GCC. */
+    if (p == NULL || p->adv_handle > 0xEFU || p->num_subevents > 0x80U) {
         return -1;
     }
     if (p->num_subevents != 0U) {
@@ -768,12 +769,12 @@ int hci_le_set_per_adv_params_v2(const hci_le_pawr_params_t *p) {
     return hci_send_cmd(HCI_LE_SET_PER_ADV_PARAMS_V2, buf, n);
 }
 
-int hci_le_set_per_adv_subevent_data(uint8_t adv_handle, uint8_t num_subevents,
-                                     const hci_le_pawr_subevent_data_t *entries) {
+static int encode_per_adv_subevent_data(uint8_t *buf, uint16_t *out_len, uint8_t adv_handle,
+                                        uint8_t num_subevents,
+                                        const hci_le_pawr_subevent_data_t *entries) {
     if (num_subevents == 0U || num_subevents > 15U || entries == NULL) {
         return -1;
     }
-    uint8_t buf[255];
     uint16_t n = 0;
     buf[n++] = adv_handle;
     buf[n++] = num_subevents;
@@ -782,7 +783,7 @@ int hci_le_set_per_adv_subevent_data(uint8_t adv_handle, uint8_t num_subevents,
         if (e->data_len > 251U || (e->data_len > 0U && e->data == NULL)) {
             return -1;
         }
-        if ((uint16_t)n + 4U + e->data_len > sizeof(buf)) {
+        if ((uint16_t)n + 4U + e->data_len > 255U) {
             return -1;
         }
         buf[n++] = e->subevent;
@@ -794,6 +795,16 @@ int hci_le_set_per_adv_subevent_data(uint8_t adv_handle, uint8_t num_subevents,
             n = (uint16_t)(n + e->data_len);
         }
     }
+    *out_len = n;
+    return 0;
+}
+
+int hci_le_set_per_adv_subevent_data(uint8_t adv_handle, uint8_t num_subevents,
+                                     const hci_le_pawr_subevent_data_t *entries) {
+    uint8_t buf[255];
+    uint16_t n = 0;
+    if (encode_per_adv_subevent_data(buf, &n, adv_handle, num_subevents, entries) != 0)
+        return -1;
     return hci_send_cmd(HCI_LE_SET_PER_ADV_SUBEVENT_DATA, buf, n);
 }
 
@@ -803,7 +814,7 @@ int hci_le_set_per_adv_response_data(uint16_t sync_handle, uint16_t request_even
     if (sync_handle > 0x0EFFU || data_len > 251U || (data_len > 0U && data == NULL)) {
         return -1;
     }
-    if ((uint16_t)8U + data_len > 255U) {
+    if ((unsigned)8U + (unsigned)data_len > 255U) {
         return -1;
     }
     uint8_t buf[255];

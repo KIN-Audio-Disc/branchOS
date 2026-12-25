@@ -34,10 +34,13 @@ void streetpass_pawr_default_config(streetpass_pawr_config_t *cfg) {
         return;
     }
     memset(cfg, 0, sizeof(*cfg));
-    cfg->adv_handle = 1U;
+    cfg->adv_handle = 0U;
     cfg->adv_sid = 1U;
     cfg->num_subevents = STREETPASS_PAWR_MAX_OWN_CHUNKS;
-    cfg->subevent_interval = 12U;    /* 15 ms (1.25 ms units) */
+    cfg->subevent_interval = 240U;   /* 300 ms (1.25 ms units): must exceed the
+                                      * 250 ms BLE housekeeping poll so each
+                                      * Subevent Data Request is answered before
+                                      * the controller advances to the next. */
     cfg->response_slot_delay = 1U;   /* 1.25 ms */
     cfg->response_slot_spacing = 2U; /* 0.25 ms */
     cfg->num_response_slots = 4U;
@@ -45,8 +48,9 @@ void streetpass_pawr_default_config(streetpass_pawr_config_t *cfg) {
     cfg->secondary_phy = 2U;      /* LE 2M */
     cfg->ext_interval_min = 160U; /* 100 ms (0.625 ms units) */
     cfg->ext_interval_max = 160U;
-    cfg->periodic_interval_min = 80U; /* 100 ms (1.25 ms units) */
-    cfg->periodic_interval_max = 80U;
+    /* 200 ms: eight 15 ms subevents need >= 120 ms; 160 * 1.25 ms = 200 ms. */
+    cfg->periodic_interval_min = 1100U; /* 1375 ms >= 4 * 300 ms subevents */
+    cfg->periodic_interval_max = 1100U;
     cfg->skip = 0U;
     cfg->sync_timeout = 1000U; /* 10 s (10 ms units) */
 }
@@ -92,6 +96,10 @@ mini_ble_err_t streetpass_pawr_broadcast_start(streetpass_pawr_t *p,
     if (local.num_response_slots == 0U) {
         local.num_response_slots = 4U;
     }
+    /* Configure exactly as many subevents as this avatar has chunks: the
+     * controller asks for data for every configured subevent, and a subevent
+     * with no chunk stalls the train on that index. */
+    local.num_subevents = p->own_chunk_count;
     p->cfg = local;
 
     mini_ble_pawr_config_t hci;

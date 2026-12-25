@@ -75,6 +75,10 @@ __attribute__((always_inline)) static inline void wfi(void) {
 
 static mini_ble_evt_cb_t s_app_cb;
 static bool s_initialized;
+/* True once legacy 0x2006 advertising parameters were configured. BTDM
+ * v1.4.0 refuses extended/periodic advertising (0x0C Command Disallowed)
+ * while this mode bit is set; PAwR start resets and re-runs the setup. */
+static bool s_legacy_adv_mode;
 
 static struct {
     uint16_t handle;
@@ -774,7 +778,9 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         break;
     }
     case HCI_EVT_CMD_COMPLETE:
+        break;
     case HCI_EVT_CMD_STATUS:
+        break;
     case 0x13: /* HCI Num Completed Packets: transport-level TX completion
                 * report; the SHM ring is the flow control. Expected on any
                 * active link — not an error. */
@@ -786,6 +792,45 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
         g_mini_ble_health.hci_evt_dropped++;
         break;
     }
+}
+
+/* Controller bring-up after a reset. The 240-byte NVDS blob is the Cordio
+ * nvds_data[] static (hci_drv_510L_radio.c) sent via vendor 0xFC80. Kept in
+ * one place so both boot and the PAwR ext-adv mode switch reset identically. */
+#if !defined(MINI_BLE_HOST_TEST)
+static const uint8_t s_nvds[240] = {
+    0x53, 0x44, 0x56, 0x4e, 0x22, 0x06, 0x06, 0x01, 0x48, 0x88, 0x66, 0x44, 0x02, 0x06, 0x07, 0x59,
+    0x06, 0x0d, 0x01, 0xf4, 0x0e, 0x03, 0x20, 0x02, 0x03, 0x20, 0x02, 0x06, 0x20, 0x02, 0x06, 0x0f,
+    0x01, 0x06, 0x11, 0x03, 0x01, 0x06, 0x51, 0x01, 0x04, 0x06, 0x2f, 0x00, 0x00, 0x08, 0x00, 0x00,
+    0x00, 0x01, 0x06, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+#endif
+
+static void mini_ble_controller_setup(void) {
+#if defined(MINI_BLE_HOST_TEST)
+    uint8_t evt_mask[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F};
+    hci_le_set_event_mask(evt_mask);
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+#else
+    (void)hci_reset();
+    hci_send_cmd_sync(0xFC80, s_nvds, sizeof(s_nvds), NULL, 5000);
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+    uint8_t evt_mask[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F};
+    hci_le_set_event_mask(evt_mask);
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+    hci_le_read_buffer_size(NULL, NULL);
+#endif
 }
 
 mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
@@ -836,72 +881,7 @@ mini_ble_err_t mini_ble_init(const char *device_name, mini_ble_evt_cb_t cb) {
         memcpy(s_adv_name, name, s_adv_name_len);
     }
 
-#if defined(MINI_BLE_HOST_TEST)
-    /* Host test: the mock radio cannot answer synchronous command-completes
-     * (radio_mini_init resets its injection queue), so the controller
-     * bring-up reset/buffer-size handshakes would stall on their timeouts.
-     * The mock has no controller state to reset; skip the sync round-trips
-     * and keep the async setup commands below. */
-#else
-    /* Full HCI reset before LE setup: a freshly RSS-booted controller needs
-     * the explicit reset to reach a known HCI state before advertising is
-     * accepted (parity with the Cordio DM bring-up, which resets first). The
-     * reset re-boots the controller firmware (~7 s), hence the 9 s timeout. */
-    (void)hci_reset();
-
-    /* After reset, send the Ambiq NVDS vendor command (0xFC80) to persist
-     * the controller BD address, LPCLK drift, wakeup times, and sleep
-     * configuration.  240-byte payload extracted from the Cordio
-     * nvds_data[] static (hci_drv_510L_radio.c).
-     *
-     * Must run AFTER hci_reset(): the reset clears the controller RAM, and
-     * NVDS written before reset would be discarded.  In Cordio's
-     * hciCoreResetSequence the equivalent commands (NVDS → LL Feature →
-     * TX Power → Reset + BD Address) are sequenced with the BD-address
-     * update following the reset, so the controller boots with a valid
-     * identity from the start.
-     *
-     * Without this the controller rejects LE Set Advertising Data (0x2008)
-     * and LE Set Scan Response Data (0x2009) with HCI status 0x12 because
-     * the HCI dispatcher passes node+0xa (the msg size field, opcode_hi=0x20
-     * for LE commands) as the handler payload pointer — the handler reads
-     * 0x20 > 0x1f and returns Invalid HCI Command Parameters.  The NVDS
-     * handler (vendor opcode) does not run through that dispatch path and
-     * succeeds regardless.  After NVDS is stored, the controller uses cached
-     * defaults and advertises without needing 0x2008/0x2009. */
-    {
-        static const uint8_t nvds[240] = {
-            0x53, 0x44, 0x56, 0x4e, 0x22, 0x06, 0x06, 0x01, 0x48, 0x88, 0x66, 0x44, 0x02, 0x06,
-            0x07, 0x59, 0x06, 0x0d, 0x01, 0xf4, 0x0e, 0x03, 0x20, 0x02, 0x03, 0x20, 0x02, 0x06,
-            0x20, 0x02, 0x06, 0x0f, 0x01, 0x06, 0x11, 0x03, 0x01, 0x06, 0x51, 0x01, 0x04, 0x06,
-            0x2f, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x06, 0x10, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00,
-        };
-        hci_send_cmd_sync(0xFC80, nvds, sizeof(nvds), NULL, 5000);
-        hci_drain_events(HCI_CMD_DRAIN_MS);
-    }
-
-    uint8_t evt_mask[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F};
-    hci_le_set_event_mask(evt_mask);
-    /* Flow control: let the controller drain its command buffer before the
-     * next command (see HCI_CMD_DRAIN_MS). */
-    hci_drain_events(HCI_CMD_DRAIN_MS);
-
-    hci_le_read_buffer_size(NULL, NULL);
-#endif
+    mini_ble_controller_setup();
 
     /* Cordio-parity identity: the working stack (ns_ble/DM) never programs a
      * random address — it advertises its PUBLIC BD address from the NVDS
@@ -1106,6 +1086,7 @@ mini_ble_err_t mini_ble_adv_start(uint16_t interval_ms) {
     }
     hci_drain_events(HCI_CMD_DRAIN_MS);
     g_mini_ble_health.adv_belief = 1;
+    s_legacy_adv_mode = true;
     if (s_app_cb) {
         mini_ble_evt_t evt;
         memset(&evt, 0, sizeof(evt));
@@ -1172,6 +1153,21 @@ mini_ble_err_t mini_ble_pawr_advertise_start(const mini_ble_pawr_config_t *cfg,
     }
     if (adv_len > 251U)
         adv_len = 251U;
+
+    /* BTDM v1.4.0 locks the advertising mode: once legacy 0x2006 was sent,
+     * extended/periodic commands return 0x0C Command Disallowed even after
+     * LE Set Advertising Enable(0). Reset + re-run the controller setup to
+     * clear that mode bit (no legacy 0x2006 follows), then start PAwR. */
+    if (s_legacy_adv_mode) {
+        mini_ble_controller_setup();
+        s_legacy_adv_mode = false;
+        g_mini_ble_health.adv_belief = 0;
+    } else if (g_mini_ble_health.adv_belief) {
+        if (hci_le_set_adv_enable(false) != 0)
+            return MINI_BLE_ERR_HCI;
+        hci_drain_events(HCI_CMD_DRAIN_MS);
+        g_mini_ble_health.adv_belief = 0;
+    }
 
     hci_le_ext_adv_params_t ext;
     memset(&ext, 0, sizeof(ext));
@@ -1251,17 +1247,20 @@ mini_ble_err_t mini_ble_pawr_set_subevent_data(uint8_t adv_handle, uint8_t num_s
                                                const mini_ble_pawr_subevent_t *entries) {
     if (num_subevents == 0U || num_subevents > 15U || entries == NULL)
         return MINI_BLE_ERR_PARAM;
-    hci_le_pawr_subevent_data_t hci[15];
-    memset(hci, 0, sizeof(hci));
+    /* BTDM v1.4.0 accepts exactly one subevent entry per Set Periodic
+     * Advertising Subevent Data command (0x2082 handler returns 0x47 for
+     * num_subevents > 1). Send one command per entry. */
     for (uint8_t i = 0; i < num_subevents; i++) {
-        hci[i].subevent = entries[i].subevent;
-        hci[i].response_slot_start = entries[i].response_slot_start;
-        hci[i].response_slot_count = entries[i].response_slot_count;
-        hci[i].data_len = entries[i].data_len;
-        hci[i].data = entries[i].data;
+        hci_le_pawr_subevent_data_t hci;
+        memset(&hci, 0, sizeof(hci));
+        hci.subevent = entries[i].subevent;
+        hci.response_slot_start = entries[i].response_slot_start;
+        hci.response_slot_count = entries[i].response_slot_count;
+        hci.data_len = entries[i].data_len;
+        hci.data = entries[i].data;
+        if (hci_le_set_per_adv_subevent_data(adv_handle, 1, &hci) != 0)
+            return MINI_BLE_ERR_HCI;
     }
-    if (hci_le_set_per_adv_subevent_data(adv_handle, num_subevents, hci) != 0)
-        return MINI_BLE_ERR_HCI;
     return MINI_BLE_OK;
 }
 

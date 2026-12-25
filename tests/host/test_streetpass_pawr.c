@@ -166,8 +166,8 @@ static void test_binding_and_broadcast(void) {
     assert(s_adv_start_calls == 1);
     assert(s_adv_cfg.adv_handle == cfg.adv_handle);
     assert(s_adv_cfg.adv_sid == cfg.adv_sid);
-    assert(s_adv_cfg.num_subevents == cfg.num_subevents);
-    assert(s_adv_cfg.subevent_interval == 12U);
+    assert(s_adv_cfg.num_subevents == pawr.own_chunk_count);
+    assert(s_adv_cfg.subevent_interval == 240U);
     assert(s_adv_cfg.response_slot_spacing == 2U);
     assert(s_adv_cfg.secondary_phy == 2U);
     assert(s_adv_len == 3U && s_adv_data[0] == 0x02U && s_adv_data[2] == 0x04U);
