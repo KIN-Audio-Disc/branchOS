@@ -46,8 +46,11 @@ jobs:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
         run: |
           git clone "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/KIN-AGENTS.git" ../../KIN-AGENTS
-          git -C ../../KIN-AGENTS checkout --detach 091e02d811eec7903f1619d1465cd30ecff365f5
+          git -C ../../KIN-AGENTS checkout --detach 3d7cc1b
           git -C ../../KIN-AGENTS rev-parse HEAD
+          mkdir -p /tmp/kin-contract-ws/FIRMWARE
+          ln -s "$GITHUB_WORKSPACE" /tmp/kin-contract-ws/FIRMWARE/branchOS
+          echo "KIN_CONTRACT_WORKSPACE=/tmp/kin-contract-ws" >> "$GITHUB_ENV"
 
       - name: Check out the pinned sibling kin-lib (owned codec C ABI)
         run: |
