@@ -5,6 +5,7 @@
 #include "am_bsp.h"
 #include "am_mcu_apollo.h"
 #include "arachnid_sink.h"
+#include "arachnid_speak.h"
 #include "arm_nn_types.h"
 #include "asset_store.h"
 #include "catalog_mount.h"
@@ -61,6 +62,7 @@ static kin_storage_boot_t g_boot;
  * with an injected write callback. */
 static arachnid_ring_t g_arachnid_ring;
 static arachnid_sink_t g_arachnid_sink;
+static arachnid_speak_t g_arachnid_speak;
 
 static void storage_boot(void) {
     const char *medium = "none";
@@ -234,6 +236,9 @@ int main(void) {
     debug_init();
 
     arachnid_sink_init_rtt(&g_arachnid_sink, &g_arachnid_ring);
+    arachnid_speak_init_rtt(&g_arachnid_speak);
+    arachnid_speak_default = &g_arachnid_speak;
+    arachnid_speak_boot(&g_arachnid_speak, 0u);
 
     nsx_core_config_t cfg = {
         .api = &nsx_core_V1_0_0,
@@ -267,7 +272,13 @@ int main(void) {
      * hardware tasks are the only pollers (docs/RTIC_ADR.md).
      */
     const int ble_status = ble_mini_host_init();
+    arachnid_speak_emit(ARACHNID_SPEAK_SET, ARACHNID_SPEAK_IPC, (int32_t)g_ui32IpcNotifyCalls,
+                        ap510_baremetal_tick_ms(), 0u);
+    arachnid_speak_emit(ARACHNID_SPEAK_SET, ARACHNID_SPEAK_SYNC, (int32_t)g_ui32IpcSyncResponses,
+                        ap510_baremetal_tick_ms(), 0u);
     if (ble_status != 0) {
+        arachnid_speak_emit(ARACHNID_SPEAK_FAIL, ARACHNID_SPEAK_UI, 0, ap510_baremetal_tick_ms(),
+                            0u);
         printf("[ERROR] miniBLE initialization failed: %d\r\n", ble_status);
         for (uint32_t report = 0; report < HIL_FAILURE_REPORT_COUNT; ++report) {
             printf("[HIL] FAIL: miniBLE init status=%d "
@@ -298,7 +309,10 @@ int main(void) {
     /* RTIC foundation (docs/RTIC_ADR.md): the bridge is installed inside
      * system_tasks_start(); C main remains the boot entry. */
     if (!creative_runtime_start()) {
+        arachnid_speak_emit(ARACHNID_SPEAK_FAIL, ARACHNID_SPEAK_UI, 0, ap510_baremetal_tick_ms(),
+                            0u);
         printf("[FATAL] creative runtime stopped\r\n");
         nsx_core_fail_loop();
     }
+    arachnid_speak_emit(ARACHNID_SPEAK_START, ARACHNID_SPEAK_UI, 1, ap510_baremetal_tick_ms(), 0u);
 }

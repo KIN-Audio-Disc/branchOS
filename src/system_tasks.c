@@ -29,6 +29,7 @@
 #include "nsx_mem.h"
 #include "psram_pasr.h"
 #include "rtic_bridge.h"
+#include "segger_rtt.h"
 #include "usb_cdc.h"
 #include "usb_medium.h"
 
@@ -63,6 +64,10 @@ uint32_t system_tasks_library_period_ms(void) {
 void system_tasks_ble_housekeeping(void) {
     mini_ble_poll();
     ble_mini_host_poll();
+    /* Drain the RTT down channel so Speak queries (?s ?a ?c ?r ?h) answer
+     * from the running image without adding a task or a timer. Bounded: the
+     * console reads only bytes already present in the down ring. */
+    rtt_console_poll();
 }
 
 void system_tasks_usb_poll(void) {

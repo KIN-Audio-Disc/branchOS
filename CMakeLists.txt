@@ -580,6 +580,8 @@ add_executable(branchos
     # manifest and one-page buffer; no FAT driver or second mount is added.
     src/arachnid_sink.c
     src/arachnid_sink_rtt.c
+    src/arachnid_speak.c
+    src/arachnid_speak_rtt.c
     third_party/kin-engines/arachnid/src/log.c
     third_party/kin-engines/gyrfalcon/src/ops_wire.c
     third_party/kin-engines/gyrfalcon/ops/generated/ops_emit.c

@@ -23,6 +23,7 @@
 #include "miniBLE.h"
 #include "native_mailbox.h"
 #include "rtic_bridge.h"
+#include "segger_rtt.h"
 #include "system_task_poll_stubs.h"
 #include "system_tasks.h"
 #include "tusb.h"
@@ -80,6 +81,8 @@ void mini_ble_poll(void) {
 }
 void ble_mini_host_poll(void) {
     ++s_ble_host_polls;
+}
+void rtt_console_poll(void) {
 }
 
 /* src/usb_cdc.c is compiled into this target with usb_cdc_task renamed to

@@ -54,11 +54,43 @@ are printed to RTT channel 0 prefixed `[RTT-CONSOLE]`:
 - `echo <text>` — repeats `<text>`
 - `pk` — prints `pong`
 
-`rtt_console_poll()` is wired into the periodic path of the one image: the
-creative frame-time heartbeat in `src/app_runtime.c` and the miniBLE poll
-`ap510_ble_poll_cm4_probe()` in `src/ble_mini_host.c` (the former `hil_heartbeat`
-timer stopped after `AP510_HIL_HEARTBEAT_COUNT`, so the console is polled from
-the always-live task loop instead).
+`rtt_console_poll()` is wired into the periodic path of the one image through
+`system_tasks_ble_housekeeping()` (`src/system_tasks.c`), which the RTIC STimer
+library task calls every 250 ms. The console is polled from the always-live
+task loop, not a scheduler hook.
+
+## Arachnid Speak (state language on RTT)
+
+Arachnid Speak is the device's tiny state language: nine integer state keys
+(`ble status radio opmode adv ipc sync ui kdp`), twelve verbs, and one line per
+state transition on RTT channel 0:
+
+```
+A0 branchos/apollo510d w1
+S ble=0 status=0 radio=0 opmode=0 adv=0 ipc=0 sync=0 ui=0 kdp=0
+#1+7 try ble=3
+#2+3 fail opmode=-1 ~1
+#3+0 fail status=-1 ~2
+#4+10 fail ui=0 ~3
+```
+
+`src/arachnid_speak.c` owns a fixed 32-fact history ring (512 B, no heap) and
+the RTT writer; `src/ble_mini_host.c` emits the BLE init stage facts and
+`src/main.c` emits `ipc`, `sync` and the `ui` outcome. Queries written to the
+down channel are dispatched by `rtt_console_dispatch()` when the line starts
+with `?`:
+
+- `?s` — current state (`=S ...`)
+- `?a <seq> <n>` — facts around a seq
+- `?c <seq> <depth>` — causal chain over `~cause` links
+- `?r <key|*> <from> <to>` — facts by key and range
+- `?h` — help
+
+Replies start with `=` and the batch ends with `=.`; errors start with `!`.
+The host bridge `tools/arachnid_speak_bridge.py` filters Speak lines from RTT
+channel 0 to stdout and forwards `?` lines from stdin to the down channel. It
+attaches read/query only (no reset, halt or write beyond the query line) and is
+owner-run; `--replay <file>` filters a saved RTT log offline.
 
 > **Security note:** RTT down-channel input is NOT wired into a security
 > boundary. The console commands are debug-only diagnostics (`help`, `status`,

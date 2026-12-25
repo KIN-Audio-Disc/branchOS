@@ -255,10 +255,21 @@ __attribute__((weak)) void rtt_console_cmd_softcrash(void) {
     rtt_console_print("softcrash: not enabled (built without AP510_ENABLE_PANIC_DUMP)");
 }
 
+/* Weak hook for Arachnid Speak queries; src/arachnid_speak.c provides the
+ * strong definition in the image. Host RTT tests link neither, so a '?' line
+ * stays an unknown console command there instead of failing to link. */
+__attribute__((weak)) int arachnid_speak_console_line(const char *line) {
+    (void)line;
+    return 0;
+}
+
 static void rtt_console_dispatch(const char *line) {
     const char *cmd = line;
     while (*cmd == ' ' || *cmd == '\t') {
         ++cmd;
+    }
+    if (cmd[0] == '?' && arachnid_speak_console_line(cmd) != 0) {
+        return;
     }
     if (strcmp(cmd, "help") == 0) {
         rtt_console_print("commands: help, status, echo <text>, pk, crash, softcrash");

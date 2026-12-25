@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "am_devices_510L_radio.h"
+#include "arachnid_speak.h"
 #include "ble_host.h"
 #include "ble_mini_engine_adapter.h"
 #include "ble_mini_kdp.h"
@@ -338,6 +339,9 @@ static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
 }
 
 int ble_mini_host_init(void) {
+    uint32_t cause = arachnid_speak_emit(ARACHNID_SPEAK_BOOT, ARACHNID_SPEAK_BLE, 0,
+                                         ap510_baremetal_tick_ms(), 0u);
+
     /* Stage 0: every diagnostic field is valid before any driver runs. */
     g_ble_mini_diag_stage = 0U;
     g_ble_mini_diag_status = 0U;
@@ -346,9 +350,13 @@ int ble_mini_host_init(void) {
 
     /* Stage 1: MRAM restore; a broken journal only logs, BLE still comes up. */
     g_ble_mini_diag_stage = 1U;
+    cause = arachnid_speak_emit(ARACHNID_SPEAK_TRY, ARACHNID_SPEAK_BLE, 1,
+                                ap510_baremetal_tick_ms(), cause);
     const ap510_bond_store_status_t bond_status = ap510_bond_store_init();
     g_ble_mini_diag_status = (uint32_t)(int32_t)bond_status;
     if (bond_status != AP510_BOND_STORE_OK) {
+        cause = arachnid_speak_emit(ARACHNID_SPEAK_FAIL, ARACHNID_SPEAK_STATUS,
+                                    (int32_t)bond_status, ap510_baremetal_tick_ms(), cause);
         ble_mini_diag_fail(1U, (long)(int)bond_status);
         printf("[ERROR] bond store init failed (status=%d); continuing without "
                "restored bonds\r\n",
@@ -358,40 +366,70 @@ int ble_mini_host_init(void) {
     /* Stage 2: arm the engine before the stack can raise its first event:
      * mini_ble_init() calls back into ble_mini_host_evt_cb(). */
     g_ble_mini_diag_stage = 2U;
+    cause = arachnid_speak_emit(ARACHNID_SPEAK_TRY, ARACHNID_SPEAK_BLE, 2,
+                                ap510_baremetal_tick_ms(), cause);
     const int32_t mb_ret = mb_init(&s_mb);
     g_ble_mini_diag_status = (uint32_t)mb_ret;
     if (mb_ret != MB_OK) {
+        (void)arachnid_speak_emit(ARACHNID_SPEAK_FAIL, ARACHNID_SPEAK_STATUS, mb_ret,
+                                  ap510_baremetal_tick_ms(), cause);
         ble_mini_diag_fail(2U, (long)mb_ret);
         return -2; /* distinct: identifies stage 2 in [HIL] FAIL status= */
     }
 
     /* Stage 3: the miniBLE stack (radio + HCI + GATT bring-up). */
     g_ble_mini_diag_stage = 3U;
+    const uint32_t init_try = arachnid_speak_emit(ARACHNID_SPEAK_TRY, ARACHNID_SPEAK_BLE, 3,
+                                                  ap510_baremetal_tick_ms(), cause);
+    cause = init_try;
     mini_ble_err_t ret = mini_ble_init(BLE_MINI_HOST_NAME, ble_mini_host_evt_cb);
     g_ble_mini_diag_status = (uint32_t)(int32_t)ret;
     if (&g_ui32RssOpmodeReqStatus != NULL)
         g_ble_mini_diag_opmode_status = g_ui32RssOpmodeReqStatus;
     if (ret != MINI_BLE_OK) {
+        const int32_t opmode = (int32_t)g_ble_mini_diag_opmode_status;
+        if (opmode != 0) {
+            cause = arachnid_speak_emit(ARACHNID_SPEAK_FAIL, ARACHNID_SPEAK_OPMODE, opmode,
+                                        ap510_baremetal_tick_ms(), cause);
+        }
+        (void)arachnid_speak_emit(ARACHNID_SPEAK_FAIL, ARACHNID_SPEAK_STATUS, (int32_t)ret,
+                                  ap510_baremetal_tick_ms(), cause);
         ble_mini_diag_fail(3U, (long)(int)ret);
         return -3; /* distinct: identifies stage 3 in [HIL] FAIL status= */
     }
+    const int32_t opmode_state = (int32_t)g_ble_mini_diag_opmode_status;
+    cause =
+        arachnid_speak_emit(opmode_state == 0 ? ARACHNID_SPEAK_OK : ARACHNID_SPEAK_FAIL,
+                            ARACHNID_SPEAK_OPMODE, opmode_state, ap510_baremetal_tick_ms(), cause);
+    cause = arachnid_speak_emit(ARACHNID_SPEAK_OK, ARACHNID_SPEAK_STATUS, 0,
+                                ap510_baremetal_tick_ms(), cause);
 
     /* Stage 4: Cordio-parity TX power (driver call, no status return). */
     g_ble_mini_diag_stage = 4U;
+    cause = arachnid_speak_emit(ARACHNID_SPEAK_OK, ARACHNID_SPEAK_BLE, 4, ap510_baremetal_tick_ms(),
+                                cause);
     radio_mini_set_tx_power(BLE_MINI_HOST_TX_POWER_DBM);
     g_ble_mini_diag_status = 0U;
 
     /* Stage 5: make the device discoverable. */
     g_ble_mini_diag_stage = 5U;
+    const uint32_t adv_try = arachnid_speak_emit(ARACHNID_SPEAK_TRY, ARACHNID_SPEAK_BLE, 5,
+                                                 ap510_baremetal_tick_ms(), cause);
     ret = mini_ble_adv_start(BLE_MINI_HOST_ADV_INTERVAL_MS);
     g_ble_mini_diag_status = (uint32_t)(int32_t)ret;
     if (ret != MINI_BLE_OK) {
+        (void)arachnid_speak_emit(ARACHNID_SPEAK_FAIL, ARACHNID_SPEAK_STATUS, (int32_t)ret,
+                                  ap510_baremetal_tick_ms(), adv_try);
         ble_mini_diag_fail(5U, (long)(int)ret);
         return -5; /* distinct: identifies stage 5 in [HIL] FAIL status= */
     }
+    cause = arachnid_speak_emit(ARACHNID_SPEAK_START, ARACHNID_SPEAK_ADV, 1,
+                                ap510_baremetal_tick_ms(), adv_try);
 
     g_ble_mini_diag_stage = 6U; /* ready */
     g_ble_mini_diag_status = 0U;
+    (void)arachnid_speak_emit(ARACHNID_SPEAK_OK, ARACHNID_SPEAK_BLE, 6, ap510_baremetal_tick_ms(),
+                              cause);
     return 0;
 }
 

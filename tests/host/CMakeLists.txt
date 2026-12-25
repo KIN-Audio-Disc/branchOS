@@ -451,6 +451,13 @@ target_include_directories(test_arachnid_sink PRIVATE
     "${PROJECT_ROOT}/tests/host/fakes"
     "${PROJECT_ROOT}/third_party/kin-engines/arachnid/include"
 )
+# Arachnid Speak device state language: header, state/verb lines and the
+# RTT query responder, proven host-side through an injected writer.
+add_executable(test_arachnid_speak
+    "${PROJECT_ROOT}/src/arachnid_speak.c"
+    "${PROJECT_ROOT}/tests/host/test_arachnid_speak.c"
+)
+target_include_directories(test_arachnid_speak PRIVATE "${PROJECT_ROOT}/src")
 
 # Vendored arachnid regression protocol: compile and RUN the upstream
 # log-ring proof from the pinned tree itself (wrap-preempt and u32-wrap), so
@@ -1200,6 +1207,7 @@ kin_host_test(miniuwb_adapter test_miniuwb_adapter core)
 kin_host_test(streetpass_adapter test_streetpass_adapter ble)
 kin_host_test(streetpass_offline_file test_streetpass_offline_file ble)
 kin_host_test(arachnid_sink test_arachnid_sink core)
+kin_host_test(arachnid_speak test_arachnid_speak core)
 kin_host_test(vendored_arachnid_log test_vendored_arachnid_log core)
 kin_host_test(native_mailbox test_native_mailbox core)
 kin_host_test(library_manager test_library_manager core)
