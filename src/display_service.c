@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "display_service.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /*
@@ -73,9 +74,9 @@ typedef struct {
 static display_state_t g_display;
 volatile uintptr_t g_display_framebuffer_address;
 volatile uint32_t g_display_frame_number;
-#if !defined(DISPLAY_USE_NEMAGFX)
+/* Always present: the software framebuffer is the named fallback when the
+ * NemaGFX GPU power/init path fails, so the runtime and KDP mirror still run. */
 static NSX_MEM_SRAM_BSS uint16_t g_software_framebuffer[DISPLAY_WIDTH * DISPLAY_HEIGHT];
-#endif
 
 static uint16_t rgba_to_rgb565(uint32_t rgba) {
     const uint16_t red = (uint16_t)((rgba >> 27U) & 0x1FU);
@@ -128,23 +129,31 @@ bool display_service_init(void) {
     memset(&g_display, 0, sizeof(g_display));
 
 #if defined(DISPLAY_USE_NEMAGFX)
-    if (am_hal_pwrctrl_periph_enable(AM_HAL_PWRCTRL_PERIPH_GFX) != AM_HAL_STATUS_SUCCESS) {
-        return false;
+    /* NemaGFX is an accelerator, not a prerequisite for the runtime: if the
+     * GPU power/init/framebuffer step fails, keep the software framebuffer so
+     * the UI/KDP tasks still start and report a named warning. The KDP tap is
+     * independent of the rasteriser, so the mirror stays live either way. */
+    bool gpu_ready = false;
+    if (am_hal_pwrctrl_periph_enable(AM_HAL_PWRCTRL_PERIPH_GFX) == AM_HAL_STATUS_SUCCESS) {
+        am_hal_interrupt_master_enable();
+        if (nema_init() == 0) {
+            const int framebuffer_size =
+                (int)(DISPLAY_WIDTH * DISPLAY_HEIGHT * DISPLAY_BYTES_PER_PIXEL);
+            g_display.buffer = nema_buffer_create_pool(NEMA_MEM_POOL_FB, framebuffer_size);
+            if (g_display.buffer.base_virt != NULL) {
+                g_display.pixels = (uint16_t *)nema_buffer_map(&g_display.buffer);
+                g_display.command_list = nema_cl_create();
+                nema_cl_bind(&g_display.command_list);
+                g_display.gpu_enabled = true;
+                gpu_ready = true;
+            }
+        }
     }
-    am_hal_interrupt_master_enable();
-    if (nema_init() != 0) {
-        return false;
+    if (!gpu_ready) {
+        g_display.pixels = g_software_framebuffer;
+        g_display.gpu_enabled = false;
+        printf("[WARN] graphics: NemaGFX unavailable; using software fallback\r\n");
     }
-
-    const int framebuffer_size = (int)(DISPLAY_WIDTH * DISPLAY_HEIGHT * DISPLAY_BYTES_PER_PIXEL);
-    g_display.buffer = nema_buffer_create_pool(NEMA_MEM_POOL_FB, framebuffer_size);
-    if (g_display.buffer.base_virt == NULL) {
-        return false;
-    }
-    g_display.pixels = (uint16_t *)nema_buffer_map(&g_display.buffer);
-    g_display.command_list = nema_cl_create();
-    nema_cl_bind(&g_display.command_list);
-    g_display.gpu_enabled = true;
 #else
     g_display.pixels = g_software_framebuffer;
 #endif
