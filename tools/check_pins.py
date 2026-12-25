@@ -229,7 +229,7 @@ PINS = [
     Pin(
         name="kin-wireless",
         repo="https://github.com/KIN-Audio-Disc/kin-wireless.git",
-        commit="62efc91e25ae5960a73245ea1ffdc9da2bd35266",
+        commit="41e4eb36b70677c6267d1d2f992e254021e0a608",
         tag=None,
         vendored="third_party/kin-wireless",
         from_tarball=True,

@@ -46,7 +46,7 @@ endif()
 #
 # ONE authority. A normal (non-cache) variable cannot be overridden by a stale
 # -D from an old build tree; everything below is derived from it.
-set(KIN_ALL_ENGINES "minible;miniuwb")
+set(KIN_ALL_ENGINES "minible;miniuwb;streetpass")
 set(KIN_GATE_ENGINES "${KIN_ALL_ENGINES}" CACHE STRING
     "Engines the root gate configures, builds and tests (derived from KIN_ALL_ENGINES)")
 

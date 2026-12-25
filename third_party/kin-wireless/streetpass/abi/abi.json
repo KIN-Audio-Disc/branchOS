@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "version": { "major": 0, "minor": 1, "patch": 0 },
+  "note": "kin-streetpass/1 portable engine — the SINGLE authority for refusal/event/state/transport enums, limits, struct widths and golden vectors. Generated C and fixtures are derived; never hand-edit them. Hardware boundary: Apollo510L BTDM v1.4.0 has NO PAwR (branchOS/docs/STATUS.md:179-187); Phase 1 makes no RF/HIL/flash/power claim.",
+  "enums": {
+    "refusal": [
+      { "name": "SP_REFUSAL_NONE", "label": "NONE", "value": 0 },
+      { "name": "SP_REFUSAL_NO_AUTHORITY", "label": "NO_AUTHORITY", "value": 1 },
+      { "name": "SP_REFUSAL_PAWR_TRANSPORT_UNSUPPORTED", "label": "PAWR_TRANSPORT_UNSUPPORTED", "value": 2 },
+      { "name": "SP_REFUSAL_CONSENT_REQUIRED", "label": "CONSENT_REQUIRED", "value": 3 },
+      { "name": "SP_REFUSAL_MALFORMED_PACKET", "label": "MALFORMED_PACKET", "value": 4 },
+      { "name": "SP_REFUSAL_STORE_FULL", "label": "STORE_FULL", "value": 5 },
+      { "name": "SP_REFUSAL_PARTIAL_PROFILE", "label": "PARTIAL_PROFILE", "value": 6 },
+      { "name": "SP_REFUSAL_REPLAY_REJECTED", "label": "REPLAY_REJECTED", "value": 7 },
+      { "name": "SP_REFUSAL_BAD_ARGUMENT", "label": "BAD_ARGUMENT", "value": 8 }
+    ],
+    "event": [
+      { "name": "SP_EVT_NONE", "value": 0 },
+      { "name": "SP_EVT_PAWR_REQUEST", "value": 1 },
+      { "name": "SP_EVT_CHUNK_RX", "value": 2 },
+      { "name": "SP_EVT_AVATAR_RX", "value": 3 },
+      { "name": "SP_EVT_OFFLINE_BUNDLE_RX", "value": 4 },
+      { "name": "SP_EVT_RESET", "value": 5 }
+    ],
+    "state": [
+      { "name": "SP_STATE_IDLE", "value": 0 },
+      { "name": "SP_STATE_ASSEMBLING", "value": 1 },
+      { "name": "SP_STATE_ENCOUNTERED", "value": 2 },
+      { "name": "SP_STATE_REFUSED", "value": 3 }
+    ],
+    "transport": [
+      { "name": "SP_TRANSPORT_NONE", "value": 0 },
+      { "name": "SP_TRANSPORT_PAW_R", "value": 1 },
+      { "name": "SP_TRANSPORT_PERIODIC_ADV_LITE", "value": 2 },
+      { "name": "SP_TRANSPORT_OFFLINE_FILE", "value": 3 }
+    ]
+  },
+  "limits": {
+    "PACKET_VERSION": 1,
+    "USERNAME_MAX": 24,
+    "TOP_GENRES": 3,
+    "DIGEST_LEN": 8,
+    "CRC32_LEN": 4,
+    "TLV_CRITICAL": 128,
+    "TLV_VERSION": 1,
+    "TLV_FLAGS": 2,
+    "TLV_USERNAME": 3,
+    "TLV_NOW_PLAYING": 4,
+    "TLV_TOP_GENRES": 5,
+    "TLV_BIRTHDAY": 6,
+    "TLV_REGION": 7,
+    "TLV_AVATAR_DIGEST": 8,
+    "TLV_PUBKEY_HASH": 9,
+    "TLV_CRC32": 10,
+    "CONSENT_USERNAME": 1,
+    "CONSENT_NOW_PLAYING": 2,
+    "CONSENT_TOP_GENRES": 4,
+    "CONSENT_BIRTHDAY": 8,
+    "CONSENT_REGION": 16,
+    "CONSENT_DEFAULT": 0,
+    "CONSENT_ALL": 31,
+    "SUBEVENT_MAX": 31,
+    "CHUNK_HEADER": 19,
+    "CHUNK_PAYLOAD": 12,
+    "CHUNK_COUNT_MAX": 8,
+    "CHUNK_KIND_AVATAR": 65,
+    "FRAME_MAX": 96,
+    "ENCOUNTER_CAPACITY": 8,
+    "ENCOUNTER_WIRE_BYTES": 26,
+    "STORE_SLOT_SIZE": 256,
+    "STORE_HEADER_SIZE": 32,
+    "STORE_CRC_OFFSET": 16,
+    "STORE_COMMIT_OFFSET": 28,
+    "STORE_PAYLOAD_CAPACITY": 224,
+    "STORE_MAGIC": 827347787,
+    "STORE_FORMAT_VERSION": 1,
+    "STORE_COMMITTED": 3226277869,
+    "REFUSAL_QUEUE_MAX": 8
+  },
+  "structs": {
+    "sp_avatar_profile_t": { "bytes": 60, "fields": "flags, username_len, username[24], release_id u32, track_no u16, top_genres[3], birthday_mm, birthday_dd, region u16, avatar_digest[8], pubkey_hash[8]" },
+    "sp_encounter_t": { "bytes": 28, "fields": "peer_pubkey_hash[8], avatar_digest[8], seen_at_ticks u32, rssi_i8, transport, flags, chart_summary[3]" },
+    "sp_chunk_t": { "bytes": 32, "fields": "kind, chunk_index, chunk_count, pubkey_hash[8], avatar_digest[8], payload[12], payload_len" },
+    "sp_event_t": { "bytes": 108, "fields": "type, transport, flags, rssi_i8, seen_at_ticks u32, payload_len u16, payload[96]" },
+    "sp_reassembler_t": { "bytes": 118, "fields": "active, transport, chunk_count, received_mask, pubkey_hash[8], avatar_digest[8], frame_len u16, frame[96]" },
+    "sp_engine_t": { "bytes": 348, "fields": "state, refusal_count, last_refusal, reserved, encounter_count u16, rx sp_reassembler_t, encounters[8]" },
+    "sp_peer_store_t": { "bytes": 516, "fields": "generation u32, slots[2][256]" }
+  },
+  "golden": {
+    "crc_check": {
+      "input": "313233343536373839",
+      "check_value": "cbf43926"
+    },
+    "avatars": [
+      {
+        "name": "minimal",
+        "flags": 0,
+        "username": "",
+        "release_id": 0,
+        "track_no": 0,
+        "top_genres": [0, 0, 0],
+        "birthday_mm": 0,
+        "birthday_dd": 0,
+        "region": 0,
+        "avatar_digest": "0102030405060708",
+        "pubkey_hash": "1112131415161718"
+      },
+      {
+        "name": "full-consent",
+        "flags": 31,
+        "username": "KIN",
+        "release_id": 66051,
+        "track_no": 7,
+        "top_genres": [3, 5, 8],
+        "birthday_mm": 7,
+        "birthday_dd": 19,
+        "region": 165,
+        "avatar_digest": "0102030405060708",
+        "pubkey_hash": "1112131415161718"
+      },
+      {
+        "name": "consent-gated",
+        "flags": 7,
+        "username": "KIN",
+        "release_id": 66051,
+        "track_no": 7,
+        "top_genres": [3, 5, 8],
+        "birthday_mm": 7,
+        "birthday_dd": 19,
+        "region": 165,
+        "avatar_digest": "0102030405060708",
+        "pubkey_hash": "1112131415161718"
+      }
+    ],
+    "encounters": [
+      { "n": 1, "event": "SP_EVT_PAWR_REQUEST", "avatar": "-", "transport": 1, "ticks": 1, "rssi": -30, "refusal": "PAWR_TRANSPORT_UNSUPPORTED", "state": "SP_STATE_REFUSED", "count": 0 },
+      { "n": 2, "event": "SP_EVT_OFFLINE_BUNDLE_RX", "avatar": "full-consent", "transport": 3, "ticks": 100, "rssi": -45, "refusal": "NONE", "state": "SP_STATE_ENCOUNTERED", "count": 1 },
+      { "n": 3, "event": "SP_EVT_OFFLINE_BUNDLE_RX", "avatar": "full-consent", "transport": 3, "ticks": 100, "rssi": -45, "refusal": "REPLAY_REJECTED", "state": "SP_STATE_REFUSED", "count": 1 },
+      { "n": 4, "event": "SP_EVT_OFFLINE_BUNDLE_RX", "avatar": "minimal", "transport": 3, "ticks": 120, "rssi": -50, "refusal": "NONE", "state": "SP_STATE_ENCOUNTERED", "count": 1 },
+      { "n": 5, "event": "SP_EVT_OFFLINE_BUNDLE_RX", "avatar": "full-consent", "transport": 3, "ticks": 110, "rssi": -40, "refusal": "REPLAY_REJECTED", "state": "SP_STATE_REFUSED", "count": 1 },
+      { "n": 6, "event": "SP_EVT_AVATAR_RX", "avatar": "full-consent", "transport": 2, "ticks": 130, "rssi": -60, "refusal": "NONE", "state": "SP_STATE_ENCOUNTERED", "count": 2 }
+    ]
+  }
+}

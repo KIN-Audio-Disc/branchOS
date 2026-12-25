@@ -1,0 +1,34 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "host-base",
+            "hidden": true,
+            "displayName": "streetpass host",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
+        },
+        {
+            "name": "host-debug",
+            "inherits": "host-base",
+            "displayName": "streetpass host Debug",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "host-release",
+            "inherits": "host-base",
+            "displayName": "streetpass host Release",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "host-debug", "configurePreset": "host-debug" },
+        { "name": "host-release", "configurePreset": "host-release" }
+    ],
+    "testPresets": [
+        { "name": "host-debug", "configurePreset": "host-debug", "output": { "outputOnFailure": true } },
+        { "name": "host-release", "configurePreset": "host-release", "output": { "outputOnFailure": true } }
+    ]
+}

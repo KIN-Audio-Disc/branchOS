@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Configure, build and test both engines from the family root
+      - name: Configure, build and test every engine from the family root
         run: |
           cmake --preset host-debug
           cmake --build --preset host-debug

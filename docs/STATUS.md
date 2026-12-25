@@ -184,7 +184,7 @@ named-function addresses are tracked in `docs/CM4_NAMED_FUNCTIONS.md`. The
 | Extended advertising / periodic adv / CSA#2 | YES | 0x2036–0x2046 handlers |
 | **ISO (CIS + BIG / broadcast)** | **YES** | `le_create_cis` 0x204D, `le_set_cig_params` 0x204B, `le_create_big` 0x2068 — **LE Audio is reachable** |
 | PAST / CTE (AoA/AoD) | YES | 0x207B–0x207F |
-| **PAwR (BLE 5.4 periodic responses)** | **NO** | feature bit 5.2 = 0; no 0x2069–0x206C handlers |
+| **PAwR (BLE 5.4 periodic responses)** | **NO** | feature bit 5.2 = 0; no PAwR opcodes (`0x2082`–`0x2086` in the BLE 5.4 SDK, conflicting with miniBLE's CTE/periodic-RX numbering); `0x2069`–`0x206C` are ISO/BIG system-table commands, not PAwR |
 
 ### BR/EDR + LE combined
 

@@ -8,8 +8,9 @@ There is no radio, HCI, pin or wire access in the adapter.
 ## Hardware boundary — PAwR absence
 
 `docs/STATUS.md:179-187` records that the installed Apollo510L BTDM v1.4.0 has
-**NO PAwR**: LE feature bit 5.2 = 0 and no HCI `0x2069`–`0x206C` handlers
-(extended/periodic adv and BIG/ISO are present). Therefore:
+**NO PAwR**: LE feature bit 5.2 = 0 and no PAwR HCI handlers
+(extended/periodic adv and BIG/ISO are present; `0x2069`–`0x206C` are ISO/BIG
+system-table commands, not PAwR). Therefore:
 
 - `streetpass_adapter_pawr_open()` and `streetpass_adapter_submit()` with
   `transport = SP_TRANSPORT_PAW_R` (1) always return refusal 2
