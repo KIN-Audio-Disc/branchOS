@@ -1,6 +1,6 @@
 /* GENERATED from tools/check_generated.py - do not edit by hand. */
 /* Provenance: third_party/leafos/dist/leafos-core.pin.json, the
- * leafos-core.wasm of two1zero3/leafOS v0.41.0; sha256 117abed7b66ebde71b995352a39cba88b124f0ffc2ad20feb0eb74326a874be6.
+ * leafos-core.wasm of two1zero3/leafOS v0.41.1; sha256 117abed7b66ebde71b995352a39cba88b124f0ffc2ad20feb0eb74326a874be6.
  *
  * The freestanding leafOS CORE wasm: zero imports, one linear memory, the
  * published export surface the guest's `leafos` imports are bridged to by

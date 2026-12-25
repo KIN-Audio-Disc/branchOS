@@ -1,9 +1,9 @@
 {
 	"repo": "two1zero3/leafOS",
 	"artefact": "leafos-creative.wasm",
-	"tag": "v0.41.0",
-	"wasmSha256": "18afdfdffa80de88d91c4f2b41acaa7f08ee79da6fd25c6eee124f818a0969bf",
-	"wasmBytes": 90947,
+	"tag": "v0.41.1",
+	"wasmSha256": "c8d4f11d3fc50361810758d3b6c2e578da71041e9b8fe7c0b1de1b62aaf7634e",
+	"wasmBytes": 104960,
 	"module": "leafos",
 	"abi": 524374,
 	"memory": {
@@ -64,6 +64,10 @@
 		"draw",
 		"drawPage",
 		"drawWorld",
+		"hostAvatarProfile",
+		"hostEncounter",
+		"hostPlaying",
+		"hostTrackLoad",
 		"input_cap",
 		"input_ptr",
 		"memory",
@@ -83,10 +87,20 @@
 		"present",
 		"presented_ticks",
 		"requestScreen",
+		"retiredRingDoors",
 		"screen",
 		"state_cap",
 		"state_len",
 		"state_present",
-		"state_ptr"
+		"state_ptr",
+		"streetPassAuthority",
+		"streetPassChartRow",
+		"streetPassEncounterCount",
+		"streetPassHistogramAt",
+		"streetPassHostMediaDurMs",
+		"streetPassHostMediaPosMs",
+		"streetPassIntentRefusal",
+		"streetPassLastSeenTicks",
+		"streetPassReset"
 	]
 }

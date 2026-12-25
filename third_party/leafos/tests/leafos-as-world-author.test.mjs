@@ -40,16 +40,19 @@ const HOST_IDS = Object.fromEntries(RECORDS.state_host.map((f) => [
 ]));
 const STATE_CORE_OP = constOf("STATE_CORE_OP");
 const STATE_HOST_OP = constOf("STATE_HOST_OP");
-/* The CRC convention is the STORE's own, not a second C header: the encoder
- * under test and this checker read the same AS source. */
-const WIRE_HEADER = fs.readFileSync(path.join(root, "src", "world_author.ts"), "utf8");
+/* The CRC convention lives in the EMITTED AS codec (generated from ops.json +
+ * contract.json by KIN-AGENTS/tools/contract-emitter/emit.mjs), not in the
+ * hand-written store: this checker reads the same generated view the store
+ * imports, so a CRC policy change has to be regenerated in both. */
+const WIRE_HEADER = fs.readFileSync(path.join(root, "src", "generated", "contract.generated.ts"), "utf8");
+assert.match(WIRE_HEADER, /kin-contract-emitter\/1/, "the codec must be a generated view");
 const CRC_POLY = (() => {
   const m = /0xEDB88320/i.exec(WIRE_HEADER);
-  assert.ok(m, "src/world_author.ts must name the reflected CRC-32 polynomial");
+  assert.ok(m, "src/generated/contract.generated.ts must name the reflected CRC-32 polynomial");
   return Number(m[0]);
 })();
 assert.match(WIRE_HEADER, /init and final 0xFFFFFFFF/,
-  "src/world_author.ts must name the CRC init/final convention");
+  "src/generated/contract.generated.ts must name the CRC init/final convention");
 const CRC_BYTES = 4; /* CRC-32 is four bytes by definition, not a field width. */
 const CRC_INIT_FINAL = 0xffffffff;
 

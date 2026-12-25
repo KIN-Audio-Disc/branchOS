@@ -216,12 +216,12 @@ Stateful painters register through `Painter` (`ViewSpec.addPainter`) and a node
 
 | page | view spec now | components / layouts |
 |---|---|---|
-| `src/pages/home.ts` | static `ViewSpec` (`Radial` root) | polar `Radial` + polar `Ring` (7 declared sectors incl. `@gift`) + `HubLabel` (`KIN`) + page `Painter` motion rect; `RING`/`PAGE` declarations unchanged |
+| `src/pages/home.ts` | static `ViewSpec` (`Radial` root) | polar `Radial` + polar `Ring` (7 declared sectors incl. `@gift`) + `HubLabel` (`KIN`) + `PolarGrid` consent cells + avatar readout / motion `Painter`s; `RING`/`PAGE` declarations unchanged |
 | `src/pages/playing.ts` | static `ViewSpec` (`Radial` root) | polar `Radial` + `Cover` (dither override + dither modifier) + polar `Ring` (no arcs) + `Label` + `ProgressRing` painter; `PlayingViewState`/Albatross/ring action wiring kept; source markers kept |
-| `src/pages/browse.ts` | static `ViewSpec` (`ZStack` root) | box `Grid`/`Tile` in the safe square; `TILE` hit records; shell cover handle |
-| `src/pages/playlist.ts` | static `ViewSpec` (`ZStack` root) | box `List`/`Row` (playlist mode); `ROWS` remains the single row declaration; generated row tables consumed |
-| `src/pages/history.ts` | static `ViewSpec` (`ZStack` root) | box `Divider` + `List`/`Row` (history mode, pack-count bound) |
-| `src/pages/settings.ts` | static `ViewSpec` (`ZStack` root) | box `List`/`Toggle` rows + `Slider` value readout + page `Painter` media indicator (state_host ids 70/73); crossfade/pingpong ring wiring kept |
+| `src/pages/browse.ts` | static `ViewSpec` (`PolarRadial` root) | polar `PolarGrid` (registered two-ring spec of three cells each); `REGION_CELL` hit records; cover box projection + indicator arc; shell cover handle |
+| `src/pages/playlist.ts` | static `ViewSpec` (`PolarRadial` root) | polar `ArcList` (selection mode); `ROWS` remains the single row declaration; generated `LIST_ROW_CENTRES`/`LIST_ROW_RADII` set the annular band; `REGION_SECTOR` hit records |
+| `src/pages/history.ts` | static `ViewSpec` (`PolarRadial` root) | polar `Divider` chord + `ArcList` (`ARCLIST_MODE_CHARTS` derived rows); generated row tables set the annular band; `REGION_SECTOR` hit records |
+| `src/pages/settings.ts` | static `ViewSpec` (`PolarRadial` root) | polar `ArcList` (toggle gates) + `AlongArc` `Slider` value readout + page `Painter` media indicator (state_host ids 70/73); crossfade/pingpong ring wiring kept |
 
 `RING`/`ROWS`/`PAGE` stay the page-owned declarations and the source of
 `tools/gen-nav-registry.mjs` / `tools/parse-page-ring.mjs`; no generator shape
@@ -252,6 +252,7 @@ their source spelling); `SEEK_STEP` and `CROSSFADE_STEP` remain owned by
 - determinism, layout cache reuse, no allocation after init, and shipped
   guest determinism / op-count sanity.
 
-The existing gates stay green: `./scripts/gate.sh --clean-first` (ctest 40 +
-node suite) and `npm test`; the design-goldens switch (`docs/SCREEN.md`) is
-unchanged and no frame golden was re-baselined by this framework.
+The existing gates stay green: `./scripts/gate.sh --clean-first` (ctest 41 +
+node 214/214 after the Phase 1 StreetPass rows) and `npm test`; the
+design-goldens switch (`docs/SCREEN.md`) is unchanged and no frame golden was
+re-baselined by this framework.

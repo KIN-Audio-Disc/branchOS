@@ -51,6 +51,20 @@ export const AUTHORED_BYTES = 128;
 export const AUTHORED_REFUSALS = Object.freeze({
   present: -1, len: -2, ptr: -3, absent: -4,
 });
+
+/* Documented defaults for the host-fact fields (state_host ids 73, 74,
+ * 80..84), matching WEBSITE/apps/store/src/lib/leafos/hostContract.ts
+ * HOST_FACT_DEFAULTS as consumed by creativeBridge/wasmPanelHost.hostFacts().
+ * An absent lane takes these values, never last tick's confirmed fact. */
+export const HOST_FACT_DEFAULTS = Object.freeze({
+  media_pos_ms: 0,
+  media_dur_ms: -1,
+  media_audio_asset: -1,
+  media_codec: 0,
+  media_bits: 0,
+  media_channels: 0,
+  media_rate: 0
+});
 const AUTHORED_REFUSED_PRESENT = AUTHORED_REFUSALS.present;
 const AUTHORED_REFUSED_LEN = AUTHORED_REFUSALS.len;
 const AUTHORED_REFUSED_PTR = AUTHORED_REFUSALS.ptr;
@@ -594,18 +608,18 @@ export function appendStateHost(core, values = {}) {
     media_status: values.mediaStatus ?? 0,
     media_release_id: values.mediaReleaseId ?? 0,
     media_track_no: values.mediaTrackNo ?? 0,
-    media_pos_ms: values.mediaPosMs ?? 0,
-    media_dur_ms: values.mediaDurMs ?? -1,
+    media_pos_ms: values.mediaPosMs ?? HOST_FACT_DEFAULTS.media_pos_ms,
+    media_dur_ms: values.mediaDurMs ?? HOST_FACT_DEFAULTS.media_dur_ms,
     queue_index: values.queueIndex ?? 0xffff,
     queue_count: values.queueCount ?? 0,
     queue_repeat: values.queueRepeat ?? 0,
     queue_context: values.queueContext ?? 0,
     media_refusal: values.mediaRefusal ?? 0,
-    media_audio_asset: values.mediaAudioAsset ?? -1,
-    media_codec: values.mediaCodec ?? 0,
-    media_bits: values.mediaBits ?? 0,
-    media_channels: values.mediaChannels ?? 0,
-    media_rate: values.mediaRate ?? 0
+    media_audio_asset: values.mediaAudioAsset ?? HOST_FACT_DEFAULTS.media_audio_asset,
+    media_codec: values.mediaCodec ?? HOST_FACT_DEFAULTS.media_codec,
+    media_bits: values.mediaBits ?? HOST_FACT_DEFAULTS.media_bits,
+    media_channels: values.mediaChannels ?? HOST_FACT_DEFAULTS.media_channels,
+    media_rate: values.mediaRate ?? HOST_FACT_DEFAULTS.media_rate
   });
   const at = core.exports.lk_wasm_heap_base() >>> 0;
   const mem = new Uint8Array(core.exports.memory.buffer);

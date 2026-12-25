@@ -1,6 +1,6 @@
 {
 	"repo": "two1zero3/leafOS",
-	"tag": "v0.41.0",
+	"tag": "v0.41.1",
 	"wasmSha256": "117abed7b66ebde71b995352a39cba88b124f0ffc2ad20feb0eb74326a874be6",
 	"wasmBytes": 175937,
 	"exports": [

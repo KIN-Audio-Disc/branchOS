@@ -134,14 +134,15 @@
 # "ctest 0 test(s)" in green (reproduced on this tree). This is a HOST gate:
 # it refuses a cached or CMAKE_TOOLCHAIN_FILE cross/system configure, forces
 # -DLEAFOS_BUILD_TESTS=ON and -DLEAFOS_CORE_WASM=OFF at configure, and requires
-# a parseable JUnit with EXACTLY 40 testcase rows before EITHER PASS line.
-# 40 is the registered count on this tree, not a floor: a floor lets rows
+# a parseable JUnit with EXACTLY 41 testcase rows before EITHER PASS line.
+# 41 is the registered count on this tree, not a floor: a floor lets rows
 # disappear and still pass, so a configure that forgot a subdirectory can go
 # green. A drop is a FAILURE; a rise needs this number updated in the same
 # change that registers the row. It used to be 119: the 79 leafOS C suites
 # were removed in the cutover because every C TU they exercised is deleted;
-# the node-driven history-fixture row and the 39 rows the pinned family repos
-# register for themselves remain. It counts registered rows, not passing ones:
+# the node-driven history-fixture row and the 40 rows the pinned family repos
+# register for themselves (including kin-graphics f81c278's honest `backend-seam`
+# row) remain. It counts registered rows, not passing ones:
 # KNOWN_RED still runs
 # and names its declared failures, and design mode still reports its skips.
 #
@@ -210,6 +211,10 @@ step "kin-graphics pin surface (what the pin claims vs docs/kin-engines-op-surfa
 node --test "$root/tests/leafos-op-surface.test.mjs"
 
 step 'generated navigation + strict sketch bindings + op-surface record + pins'
+# One contract emitter owns the state_host codec, KDP table and pin resolver.
+# --check regenerates in memory from the pinned ops.json and pin authorities;
+# a hand-edited generated AS view is refused here, not only at the site gate.
+node "$root/../../KIN-AGENTS/tools/contract-emitter/emit.mjs" --check --consumer leafos
 node "$root/tools/gen-nav-registry.mjs" --check
 # --strict refuses a door that is linked but not published; the non-strict
 # check cannot see that half of a drift, and both pass on this tree today.
@@ -265,7 +270,7 @@ rm -f "$failed_log" "$junit"
 # The rows are independent; ctest owns the schedule. Four workers let the
 # 60 s `history-fixture` tick loop overlap the other 39 rows instead of
 # serialising behind them. This changes ONLY wall-clock: every row still runs,
-# the JUnit report still has to contain exactly 40 testcase elements, and a
+# the JUnit report still has to contain exactly 41 testcase elements, and a
 # failure is still named by ctest. Measured on this tree 2026-12-18: serial
 # ~91 s, -j 4 ~63 s for the ctest step.
 set +e
@@ -276,7 +281,7 @@ set -e
 # Parseable JUnit and an EXACT count of REGISTERED rows, before any PASS.
 # Python is already a gate dependency; ElementTree rejects a truncated or
 # hand-edited report that grep would happily count.
-ctest_expected_rows=40
+ctest_expected_rows=41
 step 'ctest JUnit proof (parseable XML, exact registered-row count)'
 ctest_summary=$(python3 - "$junit" "$ctest_expected_rows" <<'PY'
 import sys

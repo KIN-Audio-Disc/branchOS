@@ -232,736 +232,376 @@ const seekedDegrees = (core) => {
   return Math.min(359, Math.floor((360 * pos) / dur));
 };
 
-test('the shipped PLAYING page reads only the projection and refuses UNKNOWN', async () => {
+/* Option A helpers: confirmed host facts (state_host 73/74/80) plus the
+ * shell's mirror of the authored publish (70..72, 75..79). The ring reads
+ * ONLY those facts; the one-shot Albatross time doors are never called. */
+const DEG_BAM = (degrees) => Math.floor((degrees * 65536) / 360);
+const angleDeg = (posMs, durMs) =>
+  Math.min(MAX_DEGREES, Math.floor((360 * posMs) / durMs));
+const arcBam = (posMs, durMs) => DEG_BAM(angleDeg(posMs, durMs));
+const MAX_DEGREES = 359;
+const OPTION_A_MODULE = compileSketch(ENTRY, 'option-a-player');
+const playBam = (bytes) => playingArcs(bytes).map((arc) => arc.a1);
 
+/* One shell+guest pair with a canonical pair loaded into TRANSPORT. */
+async function optionAHost(overrides = {}) {
+  const core = await createCore(buildCore());
+  assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
+  core.exports.lk_wasm_media_set(CORE_DURATION_S, CORE_POSITION_S);
+  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
+  const state = {
+    posMs: 26000, durMs: 65000, audioAsset: 1234, playing: 1,
+    releaseId: RELEASE_ID, trackNo: TRACK_NO,
+    mediaRefusal: 0, ...overrides
+  };
+  const calls = [];
+  const albatross = {
+    ...unboundPingpong(),
+    alb_as_media_duration: () => {
+      calls.push('media_duration');
+      return state.durMs / 1000;
+    },
+    alb_as_media_position: () => {
+      calls.push('media_position');
+      return Math.floor(state.posMs / 1000);
+    },
+    alb_as_toggle: () => {
+      calls.push('toggle');
+      state.playing = state.playing ? 0 : 1;
+      return state.playing;
+    }
+  };
+  const module = new WebAssembly.Module(readFileSync(OPTION_A_MODULE));
+  let lastAxis = -1;
+  const sketch = await instantiateSketch(module, core, undefined,
+    { albatross, claim: MEDIA_CLAIM }, {
+      lk_wasm_seek_set: (real) => (axis) => { lastAxis = axis; return real(axis); }
+    });
+  if (state.releaseId && state.trackNo)
+    assert.equal(sketch.exports.hostTrackLoad(state.releaseId, state.trackNo, state.durMs), 1,
+      'the host installed the canonical pair');
+  const host = {
+    core, sketch, x: sketch.exports, state, calls,
+    layers: 0x01010101,
+    get lastAxis() { return lastAxis; },
+    seekCalls: () => sketch.crossings.byName.lk_wasm_seek_set ?? 0,
+    motionCalls: () => (sketch.crossings.byName.lk_wasm_motion_to ?? 0) +
+                       (sketch.crossings.byName.lk_wasm_motion_cancel ?? 0),
+    authored: () => {
+      const p = sketch.host.lk_wasm_world_authored.published;
+      const f = decodeRecord('state_host', p.bytes.subarray(0, p.bytes.length - 4)).fields;
+      const u8 = (name) => f[name][0];
+      return { status: u8('media_status'), refusal: u8('media_refusal') };
+    },
+    present(tick) {
+      sketch.exports.hostPlaying(state.playing ? 1 : 0);
+      appendStateHost(core, {
+        bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN',
+        layers: host.layers,
+        mediaStatus: state.playing ? 2 : 3,
+        mediaReleaseId: state.releaseId, mediaTrackNo: state.trackNo,
+        mediaPosMs: state.posMs, mediaDurMs: state.durMs,
+        mediaAudioAsset: state.audioAsset, mediaRefusal: state.mediaRefusal
+      });
+      const len = sketch.exports.present(tick);
+      assert.ok(len > 0, `present(${tick}) emitted no ops`);
+      return frameBytes(sketch, len);
+    },
+    tap(target, tick) {
+      const sector = declared.targets.indexOf(target);
+      assert.ok(sector >= 0, `PLAYING has no ${target} sector`);
+      const bam = declared.angles[sector];
+      core.exports.lk_wasm_event(EV_TAP, bam > 32767 ? bam - 65536 : bam, RING_RADIUS, 0);
+      core.exports.lk_wasm_tick();
+      return host.present(tick);
+    }
+  };
+  return host;
+}
+const declared = parsePageRing(
+  readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8'),
+  join(root, 'src', 'pages', 'playing.ts'));
+
+test('the shipped PLAYING page reads confirmed host facts and refuses UNKNOWN', async () => {
   const wasm = compileSketch(ENTRY, 'albatross-player');
   const module = new WebAssembly.Module(readFileSync(wasm));
   assertShippedImportSet(module);
-  const albatrossImports = WebAssembly.Module.imports(module)
-    .filter((i) => i.module === 'albatross').map((i) => i.name).sort();
-  assert.deepEqual(albatrossImports,
+  assert.deepEqual(WebAssembly.Module.imports(module)
+    .filter((i) => i.module === 'albatross').map((i) => i.name).sort(),
     ['alb_as_media_duration', 'alb_as_media_position', 'alb_as_pingpong_start',
      'alb_as_pingpong_status', 'alb_as_pingpong_stop', 'alb_as_toggle'],
-    'the shipped guest must import the three PLAYING doors and the three SETTINGS ping-pong doors');
+    'the shipped guest still binds the six pinned Albatross doors');
 
-  const core = await createCore(buildCore());
-  assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
-  assert.equal(core.exports.lk_wasm_playing(), 1, 'the core starts in PLAYING');
-  core.exports.lk_wasm_media_set(CORE_DURATION_S, CORE_POSITION_S);
-  /* The page transition is a device-side fade-out then fade-in. Wait for the
-   * destination page to be the one on screen before pinning its door calls. */
-  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-  assert.equal(core.exports.lk_wasm_media_duration(), CORE_DURATION_S,
+  const host = await optionAHost();
+  const len = host.present(0);
+  assert.equal(host.x.active_sketch(), 2, 'PLAYING was the active sketch');
+  assert.deepEqual(host.calls, [], 'no one-shot Albatross time door was called on draw');
+  assert.equal(host.core.exports.lk_wasm_media_duration(), CORE_DURATION_S,
     'the core kept its own different duration');
-
-  const loadLine = `load ${RELEASE_ID} ${TRACK_NO} ${PROJECTED_DURATION_MS} ${PROJECTED_POSITION_MS}`;
-  const guestCalls = [];
-  const fixtureLog = [];
-  const answers = {};
-
-  const replay = await fixtureHost();
-  function replayValue(log) {
-    const line = replay(log);
-    const value = Number(line.split(' ')[1]);
-    assert.ok(Number.isInteger(value), `the host answered ${line}`);
-    return value;
-  }
-
-  function bind(name, line) {
-    return () => {
-      guestCalls.push(line);
-      fixtureLog.push(line);
-      const value = replayValue(fixtureLog);
-      answers[line] = value;
-      return value;
-    };
-  }
-
-  /* The key is installed by the host fixture BEFORE any guest call. Replaying
-   * the load first means a page that invented a different key, or read the
-   * core's media instead of the doors, cannot produce the expected frame. */
-  fixtureLog.push(loadLine);
-  const sketch = await instantiateSketch(module, core, undefined, {
-    albatross: {
-      ...unboundPingpong(),
-      alb_as_media_duration: bind('media_duration', 'media_duration'),
-      alb_as_media_position: bind('media_position', 'media_position'),
-      alb_as_toggle: () => assert.fail('a draw-only frame must not flip transport')
-    },
-    claim: MEDIA_CLAIM
-  });
-  const x = sketch.exports;
-  const len = x.present(2);
-  assert.ok(len > 0, 'the shipped guest emitted no ops');
-  assert.equal(x.overflow(), 0, 'the shipped guest overflowed its op arena');
-  assert.equal(x.active_sketch(), 2, 'PLAYING was the active sketch');
-
-  assert.deepEqual(guestCalls, ['media_duration', 'media_position'],
-    'the shipped page did not call BOTH projection time doors, in order');
-  assert.deepEqual(fixtureLog,
-    [loadLine, 'media_duration', 'media_position'],
-    'the canonical key and the guest calls must replay exactly, in that order');
-  assert.deepEqual(answers, { media_duration: 65, media_position: 26 },
-    'the one authority did not project 65 s / 26 s into the two doors');
-  const frames = frameBytes(sketch, len);
-  assert.deepEqual(progressRings(frames), [{ r: 116, a0: 0, a1: 0 }],
+  assert.deepEqual(progressRings(len), [{ r: 116, a0: 0, a1: 0 }],
     'PLAYING drew one full background ring at the navigation radius');
-  assert.deepEqual(progressArcs(frames), [],
-    'the first frame COMMANDS the tween from the drawn state; it does not jump');
-  assert.equal(sketch.crossings.byName.lk_wasm_motion_to, 1,
-    'the first sampled position commissioned slot 0 after the draw');
-
-  /* The one sampled position is a 60-tick LINEAR tween in the core, presented
-   * every two ticks. Drive two lk_tick calls per present and read the ARC end
-   * the guest actually emitted: 26/65 -> 144 degrees -> 26214 BAM16, advanced
-   * by 2.4 degrees per tick (873 BAM16 per 30 Hz frame). The final frame is
-   * drawn from the page's target latch after slot 0 settles and leaves the
-   * motion lane. */
-  const animated = [];
-  const expectedBam = (frame) => {
-    const elapsed = 2 * frame;
-    /* The sampler truncates elapsed<<16 / duration BEFORE it scales the
-     * delta; 144<<16 is an exact number of whole Q16 degrees, so the
-     * second truncation is simply 144 * that Q16 fraction. */
-    const fraction = elapsed >= 60 ? 65536 : Math.floor((elapsed * 65536) / 60);
-    return Math.floor((144 * fraction) / 360);
-  };
-  for (let frame = 1; frame <= 30; frame++) {
-    const before = guestCalls.length;
-    core.exports.lk_wasm_tick();
-    core.exports.lk_wasm_tick();
-    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-    const lenFrame = x.present(2 + 2 * frame);
-    assert.ok(lenFrame > 0, `animation frame ${frame} emitted no ops`);
-    assert.deepEqual(guestCalls.slice(before),
-      ['media_duration', 'media_position'],
-      `frame ${frame} read the projection once per door, not a second clock`);
-    const arcs = progressArcs(frameBytes(sketch, lenFrame));
-    assert.equal(arcs.length, 1, `frame ${frame} drew no single progress arc`);
-    assert.equal(arcs[0].a1, expectedBam(frame),
-      `frame ${frame}: BAM16 ${arcs[0].a1} is not the LINEAR sample`);
-    animated.push(arcs[0].a1);
-  }
-  assert.deepEqual(animated.slice(0, 3), [873, 1747, 2621],
-    'the first three 30 Hz frames are 4.8-degree steps, not a 1 Hz snap');
-  assert.equal(animated[29], 26214, 'frame 30 settles at the existing whole-second endpoint');
-  assert.equal(new Set(animated).size, 30,
-    'two presentation frames reported the same arc end');
-  assert.equal(sketch.crossings.byName.lk_wasm_motion_to, 1,
-    'one new authority sample commissioned one tween');
-  assert.equal(sketch.crossings.byName.lk_wasm_motion_cancel ?? 0, 0,
-    'a still-playing single sample never cancels the tween');
+  assert.deepEqual(playBam(len), [targetBam(144)],
+    'the sweep is (360 * 26000) / 65000 = 144 degrees from confirmed host facts');
+  assert.equal(host.motionCalls(), 0, 'no core motion command from the ring');
+  assert.deepEqual(host.authored(), { status: 2, refusal: 0 });
 
   const pageSource = readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8');
   assert.ok(!pageSource.includes('world.mediaDur') && !pageSource.includes('world.mediaPos'),
-    'the page must not mix a second media clock into the projection');
+    'the page must not mix a second media clock into the host facts');
+  assert.ok(pageSource.includes('world.hostMediaPosMs') &&
+            pageSource.includes('world.hostMediaDurMs'),
+    'the page reads the confirmed state_host ids 73/74');
+  assert.ok(pageSource.includes('TRANSPORT.pendingSeek') &&
+            pageSource.includes('TRANSPORT.refusal'),
+    'the page reads the ONE machine\'s pending seek and named refusal');
+  assert.ok(!pageSource.includes('alb.durationSeconds') &&
+            !pageSource.includes('alb.positionSeconds'),
+    'the page never uses the Albatross seconds projection as ring authority');
+  assert.ok(!pageSource.includes('motionTo(') && !pageSource.includes('motionCancel('),
+    'no motionTo/motionCancel call from the play ring');
+  const viewSource = readFileSync(join(root, 'src', 'sound', 'playing-view.ts'), 'utf8');
+  assert.ok(!viewSource.includes('CURSOR_PRESENTATION') &&
+            !viewSource.includes('motion_cursor_reset_generation'),
+    'no core cursor-reset generation as play-ring authority');
+  const ringSource = readFileSync(join(root, 'src', 'ui', 'components', 'progress-ring.ts'), 'utf8');
+  assert.ok(!ringSource.includes('commands(') && !ringSource.includes('motionTo('),
+    'ProgressRingPainter.commands() is retired as an authority');
   assert.match(pageSource, /name == "next"\) alb\.next\(\)/,
     'NEXT is assigned to the Albatross transport, not the raw queue door');
   assert.match(pageSource, /name == "prev"\) alb\.prev\(\)/,
     'PREV is assigned to the same transport');
   assert.ok(!pageSource.includes('resetPending'),
     'the page keeps no page-local reset latch');
-  const viewSource = readFileSync(join(root, 'src', 'sound', 'playing-view.ts'), 'utf8');
-  assert.match(viewSource, /motionStateMotionCursorResetTargetQ16/,
-    'a reset frame reads the generation-scoped id-49 target');
   assert.match(pageSource, /view\.frame\(/,
-    'the page delegates the progress latch and generation consumption to the view machine');
-  assert.doesNotMatch(pageSource, /lastTargetQ16\s*=\s*liveQ16/,
-    'a reset frame must not latch the generic motion_value_q16');
-  assert.ok(!pageSource.includes('motionTo(PROGRESS_SLOT, 0, 1'),
-    'the page never issues the core-owned reset command');
+    'the page delegates the confirmed angle to the view machine');
   assert.match(pageSource, /private drawTrack\([\s\S]*?resetTransform\(\)[\s\S]*?\.ring\(/,
     'the full track ring resets the inherited label transform before drawing');
   assert.match(pageSource, /private drawProgress\([\s\S]*?resetTransform\(\)[\s\S]*?\.arc\(/,
     'the progress sweep resets the same transform before drawing');
-  /* The step doors are stable exports of the published core; the AS page
-   * binds them through the generated façade, never through a second C helper. */
-  assert.equal(typeof core.exports.lk_wasm_queue_next, 'function',
-    'the published core exports the NEXT step door');
-  assert.equal(typeof core.exports.lk_wasm_queue_prev, 'function',
-    'the published core exports the PREV step door');
 
-  /* A host that did not bind the authority answers UNKNOWN, and the shipped
-   * page must draw no measured position at all. */
-  const unboundLog = [];
-  const unboundCalls = [];
-  const unboundAnswer = {};
-  const unboundReplay = await fixtureHost();
-  const unbound = await instantiateSketch(module, core, undefined, {
-    albatross: {
-      alb_as_media_duration: () => {
-        unboundCalls.push('media_duration');
-        unboundLog.push('media_duration');
-        const value = Number(unboundReplay(unboundLog).split(' ')[1]);
-        unboundAnswer.duration = value;
-        return value;
-      },
-      alb_as_media_position: () => {
-        unboundCalls.push('media_position');
-        assert.fail('an UNKNOWN duration must not be followed by a position read');
-      },
-      alb_as_toggle: () => assert.fail('a draw-only frame must not flip transport'),
-      ...unboundPingpong()
-    },
-    claim: []
+  /* A host with no confirmed facts and no canonical pair draws no measured
+   * position at all, and no one-shot Albatross door is called either. */
+  const unbound = await optionAHost({
+    posMs: 0, durMs: -1, audioAsset: -1,
+    releaseId: 0, trackNo: 0, playing: 0
   });
-  const unboundLen = unbound.exports.present(2);
-  assert.ok(unboundLen > 0, 'the unbound guest emitted no ops');
-  assert.equal(unboundAnswer.duration, -1, 'an unbound host answers UNKNOWN, not 0');
-  assert.deepEqual(unboundCalls, ['media_duration'],
-    'the page must refuse the UNKNOWN pair without asking for a position');
-  assert.deepEqual(unboundLog, ['media_duration'],
-    'no canonical load and no time projection happened on the unbound path');
-  const unboundFrames = frameBytes(unbound, unboundLen);
-  assert.equal(progressRings(unboundFrames).length, 1,
-    'the background ring is always present');
-  assert.deepEqual(progressArcs(unboundFrames), [],
+  const unboundBytes = unbound.present(0);
+  assert.deepEqual(unbound.calls, [], 'the unbound path crossed no projection time door');
+  assert.equal(progressRings(unboundBytes).length, 1, 'the background ring is always present');
+  assert.deepEqual(playBam(unboundBytes), [],
     'UNKNOWN time is a named refusal, never a core-media fallback');
-  assert.equal(core.exports.lk_wasm_media_duration(), CORE_DURATION_S,
+  assert.equal(unbound.core.exports.lk_wasm_media_duration(), CORE_DURATION_S,
     'the core kept its own time; the page simply did not read it');
 
-  console.log(`ALBATROSS_PLAYER guest=${guestCalls.length} calls, ` +
-              `fixture=${fixtureLog.length} lines, unbound=${unboundCalls.length} call, ` +
-              `keys=${RELEASE_ID}/${TRACK_NO}, source=${ENTRY}, ` +
-              `animation=${animated.length} frames (${animated.slice(0, 3).join(',')}...` +
-              `${animated[animated.length - 1]})`);
+  console.log('ALBATROSS_PLAYER confirmed host facts, 0 alb time calls, 144deg arc');
 });
 
-test('core-owned cursor jumps PLAYING progress to the seeked position and ramps on a later sample', async () => {
-  const corePath = buildCore();
-
-  const playingFile = join(root, 'src', 'pages', 'playing.ts');
-  const declared = parsePageRing(readFileSync(playingFile, 'utf8'), playingFile);
-  const wasm = compileSketch(ENTRY, 'albatross-reset');
-  const module = new WebAssembly.Module(readFileSync(wasm));
-  assertShippedImportSet(module);
-  /* Both seek gestures are accepted on a core with a KNOWN duration: the
-   * position must move before the jump can be derived. NEXT/PREV acceptances
-   * are proved in the C transport gate; on this fixture they are refusals. */
+test('confirmed host facts advance PLAYING progress with no core motion command', async () => {
   const resetTargets = ['@ff', '@rewind'];
   const observed = [];
-
   for (const target of resetTargets) {
-    const sector = declared.targets.indexOf(target);
-    assert.ok(sector >= 0, `the PLAYING ring has no ${target} sector`);
-    const core = await createCore(corePath);
-    assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
-    /* media_set derives a live seek of 102, so BOTH directions have room
-     * to move: FF to 134, REWIND to 70. Neither needs a pre-seed write. */
-    core.exports.lk_wasm_media_set(PROJECTED_DURATION_MS / 1000, PROJECTED_POSITION_MS / 1000);
-    for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-
-    /* The crossing spy records the ARGUMENTS: the page must NOT command a
-     * jump of its own. Only the ordinary sample and the later genuine sample
-     * may call motionTo, both before the arc they command. */
-    const commands = [];
-    const spied = {
-      ...core,
-      exports: {
-        ...core.exports,
-        lk_wasm_motion_to: (...args) => {
-          commands.push(args);
-          return core.exports.lk_wasm_motion_to(...args);
-        }
-      }
-    };
-    /* The projection reads the SAME core the gesture moves: the page's
-     * lastSample latch must name the new seeked position on the jump frame. */
-    let override = null;
-    const sketch = await instantiateSketch(module, spied, undefined, {
-      albatross: {
-        ...unboundPingpong(),
-        alb_as_media_duration: () => PROJECTED_DURATION_MS / 1000,
-        alb_as_media_position: () => override ?? core.exports.lk_wasm_media_position(),
-        alb_as_toggle: () => assert.fail(`${target} must not flip transport`)
-      },
-      claim: MEDIA_CLAIM
-    });
-    const x = sketch.exports;
-
-    /* Commission the ordinary 26/65 -> 144-degree tween, then let two core
-     * ticks put it mid-flight before the ring gesture lands. */
-    const firstLen = x.present(2);
-    assert.ok(firstLen > 0, `${target}: the first present emitted no ops`);
-    assert.deepEqual(progressArcs(frameBytes(sketch, firstLen)), [],
-      `${target}: the commissioning frame must not jump to the target`);
-    assert.deepEqual(commands, [[0, 144 << 16, 60, 0]],
-      `${target}: the ordinary sample must commission one 60-tick LINEAR tween`);
-    core.exports.lk_wasm_tick();
-    core.exports.lk_wasm_tick();
-    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-    const midArcs = progressArcs(frameBytes(sketch, x.present(4)));
-    assert.equal(midArcs.length, 1, `${target}: no mid-tween arc to interrupt`);
-    assert.equal(midArcs[0].a1, rampBam(1, 0, 144),
-      `${target}: the interrupted arc is not the expected 30 Hz sample`);
-
-    /* lk_wasm_event takes the angle as a SIGNED i16: the last two sectors
-     * cross the door as negative BAM16 offsets, not as 43691/54613, which
-     * would saturate to 32767 and hit SELECT instead. */
-    const bam = declared.angles[sector];
-    const tapAngle = bam > 32767 ? bam - 65536 : bam;
-    core.exports.lk_wasm_event(EV_TAP, tapAngle, RING_RADIUS, 0);
-    core.exports.lk_wasm_tick();
-    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-    const stale = firstMotionRecord(core);
-    assert.equal(stale.slot, 0, `${target}: the captured state lost slot 0`);
-    assert.ok(stale.value > 0, `${target}: the captured slot has no old value to override`);
-    const beforeCommands = commands.length;
-    const beforeGen = generationOf(core);
-    const beforePos = core.exports.lk_wasm_media_position();
-    const jumpArcs = progressArcs(frameBytes(sketch, x.present(6)));
-    const degrees = seekedDegrees(core);
-    assert.notEqual(core.exports.lk_wasm_media_position(), beforePos,
-      `${target}: the accepted seek did not move the tab`);
-    assert.equal(jumpArcs.length, 1, `${target}: the jump frame drew no arc`);
-    assert.equal(jumpArcs[0].a1, targetBam(degrees),
-      `${target}: the jump frame drew the stale ${stale.value} Q16 slot`);
-    assert.ok(jumpArcs[0].a1 > 0, `${target}: the seeked target is not a non-zero arc`);
-    const published = firstMotionRecord(core);
-    assert.equal(published.target, degrees << 16,
-      `${target}: the command frame did not publish the id-49 Q16 target`);
-    assert.equal(published.generation, beforeGen + 1,
-      `${target}: generation and target are not one published pair`);
-    assert.equal(commands.length, beforeCommands,
-      `${target}: the page commanded a tween instead of drawing the core jump`);
-    assert.equal(generationOf(core), beforeGen + 1,
-      `${target}: the accepted command did not bump the generation`);
-
-    /* Two core ticks later the jump has left the motion lane and the same
-     * position is STILL the sample: no stale ramp may be commissioned. */
-    core.exports.lk_wasm_tick();
-    core.exports.lk_wasm_tick();
-    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-    const cleared = firstMotionRecord(core);
-    assert.notEqual(cleared.slot, 0, `${target}: slot 0 is still active after the jump`);
-    assert.equal(cleared.mask & 1, 0, `${target}: the jumped slot is still active`);
-    const stableArcs = progressArcs(frameBytes(sketch, x.present(8)));
-    assert.equal(stableArcs[0]?.a1, targetBam(degrees),
-      `${target}: the unchanged sample lost the jumped arc`);
-    assert.equal(commands.length, beforeCommands,
-      `${target}: an unchanged position commissioned a stale ramp`);
-
-    /* A later GENUINE position sample may animate LINEAR/30 Hz from the
-     * jumped target, not from zero and not from the interrupted slot. */
-    override = 45;
-    const laterDegrees = Math.floor((360 * override) / 65);
-    const freshLen = x.present(10);
-    const freshArcs = progressArcs(frameBytes(sketch, freshLen));
-    assert.equal(freshArcs[0]?.a1, targetBam(degrees),
-      `${target}: the sample frame drew before commissioning the new tween`);
-    assert.deepEqual(commands[commands.length - 1],
-      [0, laterDegrees << 16, 60, 0],
-      `${target}: the later sample did not start a 60-tick LINEAR ramp`);
-    const ramp = [];
-    for (let frame = 1; frame <= 30; frame++) {
-      core.exports.lk_wasm_tick();
-      core.exports.lk_wasm_tick();
-      appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-      const arcs = progressArcs(frameBytes(sketch, x.present(10 + 2 * frame)));
-      assert.equal(arcs.length, 1, `${target}: ramp frame ${frame} drew no arc`);
-      assert.equal(arcs[0].a1, rampBam(frame, degrees, laterDegrees),
-        `${target}: ramp frame ${frame} is not the LINEAR sample from the jump`);
-      ramp.push(arcs[0].a1);
+    const host = await optionAHost();
+    const first = host.present(0);
+    assert.deepEqual(playBam(first), [targetBam(144)],
+      `${target}: first frame draws confirmed 26s/65s`);
+    assert.equal(host.motionCalls(), 0, `${target}: no tween commissioned`);
+    /* Monotonic confirmed host timeupdate frames. */
+    let tick = 2;
+    for (const posMs of [30000, 35000, 40000]) {
+      host.state.posMs = posMs;
+      const frame = host.present(tick += 2);
+      assert.deepEqual(playBam(frame), [arcBam(posMs, 65000)],
+        `${target}: confirmed ${posMs}ms drew its exact angle`);
     }
-    assert.equal(ramp[29], targetBam(laterDegrees),
-      `${target}: the ramp does not settle at the later sample`);
-    assert.equal(commands.length, beforeCommands + 1,
-      `${target}: exactly one fresh ramp followed the core-owned jump`);
-    observed.push(`${target.slice(1)}=${beforePos}->` +
-                  `${core.exports.lk_wasm_media_position()}` +
-                  `:${degrees}deg:${jumpArcs[0].a1}:${ramp[0]}`);
+    assert.equal(host.motionCalls(), 0, `${target}: no motionCancel/tween on timeupdate`);
+    const held = arcBam(host.state.posMs, 65000);
+    const beforeCalls = host.calls.length;
+    const seeksBefore = host.seekCalls();
+    const jump = host.tap(target, 60);
+    assert.equal(host.seekCalls(), seeksBefore + 1,
+      `${target}: one seekSet command on the tap`);
+    assert.equal(host.calls.length, beforeCalls, `${target}: tap did not read the time doors`);
+    assert.deepEqual(playBam(jump), [held],
+      `${target}: the command frame holds the last confirmed angle (SEEKING)`);
+    /* Host element currentTime converges to (axis/255)*duration. */
+    host.state.posMs = Math.floor((65000 * host.lastAxis) / 255);
+    const settled = host.present(62);
+    const degrees = angleDeg(host.state.posMs, 65000);
+    assert.deepEqual(playBam(settled), [targetBam(degrees)],
+      `${target}: the converged frame follows confirmed host facts`);
+    assert.equal(host.authored().refusal, 0, `${target}: convergence cleared no refusal`);
+    assert.equal(host.motionCalls(), 0, `${target}: no tween/cancel from the ring`);
+    observed.push(`${target.slice(1)}=${degrees}deg:${targetBam(degrees)}`);
   }
-
-  console.log(`ALBATROSS_JUMP ${resetTargets.length} gestures, ` +
-              `pos:degrees:arc:first-ramp ${observed.join(' ')}`);
+  console.log(`ALBATROSS_FACTS ${observed.join(' ')} motion=0`);
 });
 
-test('the first presentation observes a pre-existing FF jump and snaps to its id-49 target', async () => {
+test('the first presentation draws the confirmed host angle with no core jump', async () => {
   const core = await createCore(buildCore());
   assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
-  core.exports.lk_wasm_media_set(PROJECTED_DURATION_MS / 1000, PROJECTED_POSITION_MS / 1000);
+  core.exports.lk_wasm_media_set(CORE_DURATION_S, CORE_POSITION_S);
   for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-
-  /* The FF gesture lands BEFORE the first present: generation 1 is the first
-   * value CursorPresentation ever observes, so a baseline-only observe would
-   * swallow it. Use the seek door directly so no un-consumed nav hit is left
-   * for the first present to dispatch a SECOND gesture. */
-  core.exports.lk_wasm_seek_set(core.exports.lk_wasm_seek() + 32);
-  core.exports.lk_wasm_tick();
-  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-  const published = firstMotionRecord(core);
-  assert.equal(published.generation, 1, 'FF bumped generation before any present');
-  const degrees = seekedDegrees(core);
-  assert.equal(published.target, degrees << 16,
-    'the id-49 target was published with the first generation');
-
-  const commands = [];
-  const spied = {
-    ...core,
-    exports: {
-      ...core.exports,
-      lk_wasm_motion_to: (...args) => {
-        commands.push(args);
-        return core.exports.lk_wasm_motion_to(...args);
-      }
-    }
-  };
+  appendStateHost(core, {
+    bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN',
+    mediaStatus: 2, mediaPosMs: 26000, mediaDurMs: 65000, mediaAudioAsset: 1234
+  });
+  const genBefore = generationOf(core);
   const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'first-observation')));
   assertShippedImportSet(module);
-  const sketch = await instantiateSketch(module, spied, undefined, {
+  const sketch = await instantiateSketch(module, core, undefined, {
     albatross: {
       ...unboundPingpong(),
-      alb_as_media_duration: () => PROJECTED_DURATION_MS / 1000,
-      alb_as_media_position: () => core.exports.lk_wasm_media_position(),
-      alb_as_toggle: () => assert.fail('a presentation must not flip transport')
+      alb_as_media_duration: () => assert.fail('the ring must not read alb_as_media_duration'),
+      alb_as_media_position: () => assert.fail('the ring must not read alb_as_media_position'),
+      alb_as_toggle: () => assert.fail('a presentation must not flip transport'),
     },
     claim: MEDIA_CLAIM
   });
-  const len = sketch.exports.present(2);
+  assert.equal(sketch.exports.hostTrackLoad(RELEASE_ID, TRACK_NO, 65000), 1);
+  const len = sketch.exports.present(0);
   assert.ok(len > 0, 'the first present emitted no ops');
   const arcs = progressArcs(frameBytes(sketch, len));
   assert.equal(arcs.length, 1, 'the first frame drew no progress arc');
-  assert.equal(arcs[0].a1, targetBam(degrees),
-    'the first observation swallowed the pre-existing jump');
-  assert.deepEqual(commands, [], 'the first observation issued no motionTo');
-  console.log(`FIRST_OBSERVATION gen=${published.generation} target=${published.target} ` +
-              `degrees=${degrees} arc=${arcs[0].a1} motionTo=${commands.length}`);
+  assert.equal(arcs[0].a1, targetBam(144),
+    'the first frame drew confirmed core-independent host facts');
+  assert.equal(sketch.crossings.byName.lk_wasm_motion_to ?? 0, 0,
+    'no motionTo was commissioned');
+  assert.equal(sketch.crossings.byName.lk_wasm_seek_set ?? 0, 0,
+    'no seek command was issued');
+  assert.equal(generationOf(core), genBefore,
+    'the core cursor-reset generation is not the ring authority');
+  console.log(`FIRST_OBSERVATION gen=${genBefore} arc=${arcs[0].a1} motionTo=0`);
 });
 
-test('an accepted no-delta seek publishes no jump and draws no arc', async () => {
-  const core = await createCore(buildCore());
-  assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
-  /* A one-second track maps many seek steps onto the SAME whole second. */
-  core.exports.lk_wasm_media_set(1, 0);
-  for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
+test('a no-delta seek holds the confirmed angle and publishes no motion command', async () => {
+  const host = await optionAHost({ posMs: 1000, durMs: 1000, playing: 0 });
+  const first = host.present(0);
+  assert.deepEqual(playBam(first), [targetBam(359)],
+    'the full track holds the 359-degree endpoint');
+  const before = host.seekCalls();
+  const frame = host.tap('@ff', 2);
+  assert.equal(host.seekCalls(), before + 1, 'the saturated FF emitted one command');
+  assert.equal(host.lastAxis, 255, 'the command saturates at axis 255');
+  assert.deepEqual(playBam(frame), [targetBam(359)],
+    'the command frame holds the last confirmed angle');
+  host.present(4);
+  assert.equal(host.authored().refusal, 0, 'a no-delta convergence names no refusal');
+  assert.equal(host.motionCalls(), 0, 'no tween/cancel was commissioned');
+  /* The core's own seek door may bump its cursor-reset generation; the ring
+   * ignores that generation and follows confirmed host facts only. */
+  console.log('NO_DELTA_SEEK axis=255 arc=359deg motion=0');
+});
 
-  const commands = [];
-  const spied = {
-    ...core,
-    exports: {
-      ...core.exports,
-      lk_wasm_motion_to: (...args) => {
-        commands.push(args);
-        return core.exports.lk_wasm_motion_to(...args);
-      }
-    }
+test('confirmed facts hold across hidden layers, crossfades, pause, repeats and timeout', async () => {
+  const host = () => optionAHost();
+  const hostState = async () => {
+    const h = await host();
+    assert.deepEqual(playBam(h.present(2)), [targetBam(144)],
+      'the confirmed 26s/65s arc is drawn');
+    return h;
   };
-  const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'no-delta-seek')));
-  assertShippedImportSet(module);
-  const sketch = await instantiateSketch(module, spied, undefined, {
-    albatross: {
-      ...unboundPingpong(),
-      alb_as_media_duration: () => 1,
-      alb_as_media_position: () => 0,
-      alb_as_toggle: () => assert.fail('a seek must not flip transport')
-    },
-    claim: MEDIA_CLAIM
-  });
-  const x = sketch.exports;
-  assert.ok(x.present(2) > 0, 'the commissioning frame emitted no ops');
-  assert.deepEqual(commands, [[0, 0, 60, 0]],
-    'the ordinary zero sample commissioned one tween');
-  core.exports.lk_wasm_tick();
-  core.exports.lk_wasm_tick();
-  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-  assert.ok(x.present(4) > 0, 'the settled frame emitted no ops');
 
-  const before = firstMotionRecord(core);
-  const seekBefore = core.exports.lk_wasm_seek();
-  const genBefore = before.generation;
-  core.exports.lk_wasm_seek_set(seekBefore + 32);
-  core.exports.lk_wasm_tick();
-  appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-  const after = firstMotionRecord(core);
-  const pos = core.exports.lk_wasm_media_position();
-  assert.equal(core.exports.lk_wasm_seek(), 32, 'the in-range seek was accepted');
-  assert.equal(pos, 0, 'the short track stayed at the same measured second');
-  assert.equal(after.generation, genBefore, 'no-delta seek bumped the generation');
-  assert.equal(after.target, before.target, 'no-delta seek published a new id-49 target');
-  assert.deepEqual(progressArcs(frameBytes(sketch, x.present(6))), [],
-    'no-delta seek snapped a progress arc');
-  assert.equal(commands.length, 1, 'no-delta seek commissioned a tween');
-  console.log(`NO_DELTA_SEEK seek=${seekBefore}->32 pos=0->${pos} ` +
-              `generation=${genBefore}->${after.generation} target=${after.target}`);
-});
-
-test('the generation latch outranks hidden layers, crossfades, pause and repeats', async () => {
-  const corePath = buildCore();
-  const declared = parsePageRing(readFileSync(join(root, 'src', 'pages', 'playing.ts'), 'utf8'),
-    join(root, 'src', 'pages', 'playing.ts'));
-  const module = new WebAssembly.Module(readFileSync(compileSketch(ENTRY, 'generation-latch')));
-  const host = (core, layers = 0x01010101) => appendStateHost(core, {
-    bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN', layers
-  });
-
-  async function open() {
-    const core = await createCore(corePath);
-    assert.equal(core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING requested');
-    /* FF needs a known duration for the core to derive the seeked target. */
-    core.exports.lk_wasm_media_set(PROJECTED_DURATION_MS / 1000, PROJECTED_POSITION_MS / 1000);
-    for (let i = 0; i < 31; i++) core.exports.lk_wasm_tick();
-    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-    const commands = [];
-    const cancels = [];
-    const spied = {
-      ...core,
-      exports: {
-        ...core.exports,
-        lk_wasm_motion_to: (...args) => {
-          commands.push(args);
-          return core.exports.lk_wasm_motion_to(...args);
-        },
-        lk_wasm_motion_cancel: (...args) => {
-          cancels.push(args);
-          return core.exports.lk_wasm_motion_cancel(...args);
-        }
-      }
-    };
-    const calls = { duration: 0, position: 0, toggle: 0 };
-    const projection = { unknown: false, unknownPosition: false, override: null };
-    const sketch = await instantiateSketch(module, spied, undefined, {
-      albatross: {
-        alb_as_media_duration: () => {
-          calls.duration++;
-          return projection.unknown ? -1 : PROJECTED_DURATION_MS / 1000;
-        },
-        alb_as_media_position: () => {
-          calls.position++;
-          if (projection.unknownPosition) return -1;
-          return projection.override ?? core.exports.lk_wasm_media_position();
-        },
-        alb_as_toggle: () => { calls.toggle++; return 1; },
-        ...unboundPingpong()
-      },
-      claim: MEDIA_CLAIM
-    });
-    const s = { core, sketch, x: sketch.exports, commands, cancels, calls, projection };
-    assert.deepEqual(playingArcs(frameBytes(sketch, s.x.present(2))), [],
-      'the commissioning frame draws no jump');
-    assert.deepEqual(commands, [[0, 144 << 16, 60, 0]],
-      'the ordinary sample commissioned one 60-tick LINEAR ramp');
-    core.exports.lk_wasm_tick();
-    core.exports.lk_wasm_tick();
-    appendStateHost(core, { bg: rgba(0, 0, 0), accent: rgba(80, 140, 255), label: 'KIN' });
-    const mid = playingArcs(frameBytes(sketch, s.x.present(4)));
-    assert.equal(mid[0]?.a1, rampBam(1, 0, 144), 'the interrupted ramp is mid-flight');
-    return s;
-  }
-
-  function tap(s, target, layers = 0x01010101) {
-    const sector = declared.targets.indexOf(target);
-    assert.ok(sector >= 0, `PLAYING has no ${target} sector`);
-    const bam = declared.angles[sector];
-    const tapAngle = bam > 32767 ? bam - 65536 : bam;
-    s.core.exports.lk_wasm_event(EV_TAP, tapAngle, RING_RADIUS, 0);
-    s.core.exports.lk_wasm_tick();
-    host(s.core, layers);
-  }
-
-  /* An unchanged position after a core jump holds the published target:
-   * the page must not commission a ramp from a stale sample. */
-  function expectHeld(s, tick, degrees, commandCount) {
-    s.core.exports.lk_wasm_tick();
-    s.core.exports.lk_wasm_tick();
-    host(s.core);
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(tick)));
-    assert.equal(arcs[0]?.a1, targetBam(degrees),
-      'the unchanged sample holds the jumped target');
-    assert.equal(s.commands.length, commandCount,
-      'an unchanged position commissioned no stale ramp');
-  }
-
-  /* A genuine later position sample draws the held target FIRST, commissions
-   * one 60-tick LINEAR ramp from it, then advances at 30 Hz. */
-  function expectRamp(s, tick, fromDegrees, toDegrees, commandCount) {
-    s.core.exports.lk_wasm_tick();
-    s.core.exports.lk_wasm_tick();
-    host(s.core);
-    const first = playingArcs(frameBytes(s.sketch, s.x.present(tick)));
-    assert.equal(first[0]?.a1, targetBam(fromDegrees),
-      'the sample frame still draws the held target');
-    assert.deepEqual(s.commands.at(-1), [0, toDegrees << 16, 60, 0],
-      'the next ordinary sample commissions a 60-tick LINEAR ramp');
-    assert.equal(s.commands.length, commandCount, 'exactly one new ramp was commissioned');
-    s.core.exports.lk_wasm_tick();
-    s.core.exports.lk_wasm_tick();
-    host(s.core);
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(tick + 2)));
-    assert.equal(arcs[0]?.a1, rampBam(1, fromDegrees, toDegrees),
-      'the fresh ramp advances LINEAR from the held target');
-  }
-
-  /* 1. A hidden IND layer cannot swallow the generation: the event is held
-   * centrally until the indicator is shown again, and no stale ramp is
-   * commissioned on the hidden frame. */
+  /* 1. A hidden IND layer cannot consume a pending seek: the last confirmed
+   * angle is held until the indicator paints again. */
   {
-    const s = await open();
-    const gen = generationOf(s.core);
-    const commands = s.commands.length;
-    host(s.core, 0x00010101);
-    tap(s, '@ff', 0x00010101);
-    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
-      'a hidden indicator emits no sweep at all');
-    const degrees = seekedDegrees(s.core);
-    assert.equal(generationOf(s.core), gen + 1, 'the core accepted the hidden gesture');
-    assert.equal(s.commands.length, commands, 'the hidden frame commanded no stale ramp');
-    host(s.core);
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(8)));
-    assert.equal(arcs[0]?.a1, targetBam(degrees),
-      'the first visible frame after the jump draws its published target');
-    assert.equal(s.commands.length, commands, 'the observed jump frame issued no motionTo');
-    expectHeld(s, 10, degrees, commands);
+    const h = await hostState();
+    h.layers = 0x00010101;
+    assert.deepEqual(playBam(h.present(4)), [], 'a hidden indicator emits no sweep');
+    const held = arcBam(h.state.posMs, 65000);
+    h.tap('@ff', 6);
+    assert.deepEqual(playBam(h.present(8)), [], 'hidden frame still emits no sweep');
+    h.layers = 0x01010101;
+    assert.deepEqual(playBam(h.present(10)), [held],
+      'the first visible frame holds the confirmed angle while pendingSeek');
+    assert.equal(h.motionCalls(), 0, 'the hidden frame commanded no stale ramp');
   }
 
-  /* 2. A crossfade can present another page on the gesture frame: no PLAYING
-   * time doors are called, but the generation is still observed centrally and
-   * applies when PLAYING is presented again. */
+  /* 2. A crossfade presents another page, then returns to PLAYING with the
+   * same confirmed host facts and no motion command. */
   {
-    const s = await open();
-    assert.equal(s.core.exports.lk_wasm_screen_req(0), 0, 'HOME requested');
-    for (let i = 0; i < 32; i++) s.core.exports.lk_wasm_tick();
-    host(s.core);
-    assert.equal(s.core.exports.lk_wasm_screen(), 0, 'HOME settled');
-    /* Re-enter PLAYING: the core switches the route at once, while the
-     * first half of the crossfade still PRESENTS the page being left. */
-    assert.equal(s.core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0,
-      'PLAYING re-entered');
-    for (let i = 0; i < 8; i++) s.core.exports.lk_wasm_tick();
-    host(s.core);
-    const tr = transitionOf(s.core);
-    assert.equal(tr.active, 1, 'the crossfade is live');
-    assert.equal(tr.from, 0, 'HOME is the page being presented');
-    assert.equal(tr.to, SCREEN_PLAYING, 'PLAYING is the route and the action owner');
-    assert.ok(tr.prog < 32768, 'the fade has not reached its midpoint');
-    assert.equal(s.core.exports.lk_wasm_screen(), SCREEN_PLAYING,
-      'the route still belongs to the page that owns the action');
-    const gen = generationOf(s.core);
-    const commands = s.commands.length;
-    const calls = s.calls.duration;
-    tap(s, '@ff');
-    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
-      'the crossfade frame drew no PLAYING sweep');
-    const degrees = seekedDegrees(s.core);
-    assert.equal(s.calls.duration, calls, 'the other page was presented, not PLAYING');
-    assert.equal(generationOf(s.core), gen + 1, 'the core jumped during the crossfade');
-    assert.equal(s.commands.length, commands, 'no stale ramp crossed the fade');
-    /* Wait for the crossfade to finish: the held notice applies when PLAYING
-     * is actually presented again, not while HOME is still on screen. */
-    for (let i = 0; i < 64; i++) s.core.exports.lk_wasm_tick();
-    host(s.core);
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(8)));
-    assert.equal(arcs[0]?.a1, targetBam(degrees),
-      'the held generation draws the published target on the first PLAYING frame');
-    assert.equal(s.commands.length, commands, 'the crossfade did not resurrect an old ramp');
-    expectHeld(s, 10, degrees, commands);
+    const h = await hostState();
+    assert.equal(h.core.exports.lk_wasm_screen_req(0), 0, 'HOME requested');
+    for (let i = 0; i < 32; i++) h.core.exports.lk_wasm_tick();
+    h.present(6);
+    assert.equal(h.core.exports.lk_wasm_screen(), 0, 'HOME settled');
+    assert.equal(h.core.exports.lk_wasm_screen_req(SCREEN_PLAYING), 0, 'PLAYING re-entered');
+    for (let i = 0; i < 8; i++) h.core.exports.lk_wasm_tick();
+    assert.equal(h.core.exports.lk_wasm_screen(), SCREEN_PLAYING,
+      'the crossfade route still belongs to PLAYING');
+    assert.deepEqual(playBam(h.present(8)), [], 'the crossfade frame drew no sweep');
+    for (let i = 0; i < 64; i++) h.core.exports.lk_wasm_tick();
+    assert.deepEqual(playBam(h.present(10)), [arcBam(h.state.posMs, 65000)],
+      'the first PLAYING frame draws confirmed host facts, not a resurrected ramp');
+    assert.equal(h.motionCalls(), 0, 'the crossfade commissioned no ramp');
   }
 
-  /* 3. PAUSE and an UNKNOWN duration on the jump frame must not cancel the
-   * accepted jump: the generation branch runs before both refusal paths. */
+  /* 3. PAUSE and an UNKNOWN duration produce no motionCancel and no invented
+   * clock; commandSeek names UNKNOWN_TIME instead. */
   {
-    const s = await open();
-    s.projection.unknown = true;
-    s.core.exports.lk_wasm_toggle_play();
-    assert.equal(s.core.exports.lk_wasm_playing(), 0, 'the core is paused');
-    const gen = generationOf(s.core);
-    const commands = s.commands.length;
-    tap(s, '@ff');
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(6)));
-    const degrees = seekedDegrees(s.core);
-    assert.equal(arcs[0]?.a1, targetBam(degrees),
-      'an UNKNOWN, paused jump frame still draws the target');
-    assert.deepEqual(s.cancels, [], 'the jump was not cancelled by pause or UNKNOWN');
-    assert.equal(generationOf(s.core), gen + 1, 'the generation outranked the refusals');
-    assert.equal(s.commands.length, commands, 'no ramp was commissioned on the jump frame');
-    /* Restore the projection and the transport. UNKNOWN left lastSample at
-     * -1, so the next valid position is a genuine sample and may ramp. */
-    s.projection.unknown = false;
-    s.core.exports.lk_wasm_toggle_play();
-    s.core.exports.lk_wasm_tick();
-    host(s.core);
-    assert.equal(s.core.exports.lk_wasm_playing(), 1, 'the core plays again');
-    expectRamp(s, 8, degrees, degrees, commands + 1);
+    const h = await hostState();
+    h.state.playing = 0;
+    h.state.durMs = -1;
+    assert.deepEqual(playBam(h.present(6)), [targetBam(144)],
+      'an UNKNOWN, paused frame holds the last confirmed angle');
+    assert.equal(h.motionCalls(), 0, 'pause/UNKNOWN cannot cancel a core tween');
+    const before = h.seekCalls();
+    const frame = h.tap('@ff', 8);
+    assert.equal(h.seekCalls(), before, 'no seek command without duration');
+    assert.equal(h.authored().refusal, 2, 'UNKNOWN_TIME on state_host 79');
+    assert.ok(new TextDecoder().decode(frame).includes('UNKNOWN_TIME'),
+      'the named refusal is on the page');
   }
 
-  /* 3b. A known duration with an UNKNOWN position is the other refusal:
-   * it cannot cancel or undo an accepted jump either. */
+  /* 4. Rapid double FF emits ONE command; an unconfirmed seek times out with
+   * SEEK_TIMEOUT and the ring resumes following confirmed host facts. */
   {
-    const s = await open();
-    s.projection.unknownPosition = true;
-    const gen = generationOf(s.core);
-    const commands = s.commands.length;
-    tap(s, '@ff');
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(6)));
-    const degrees = seekedDegrees(s.core);
-    assert.equal(arcs[0]?.a1, targetBam(degrees),
-      'an UNKNOWN position on the jump frame still draws the target');
-    assert.deepEqual(s.cancels, [], 'the UNKNOWN position did not cancel the jump');
-    assert.equal(generationOf(s.core), gen + 1, 'the generation outranked UNKNOWN');
-    assert.equal(s.commands.length, commands, 'no ramp was commissioned on the jump frame');
-    s.projection.unknownPosition = false;
-    expectRamp(s, 8, degrees, degrees, commands + 1);
+    const h = await hostState();
+    const held = arcBam(h.state.posMs, 65000);
+    const ff = declared.angles[declared.targets.indexOf('@ff')];
+    h.core.exports.lk_wasm_event(EV_TAP, ff, RING_RADIUS, 0);
+    h.core.exports.lk_wasm_event(EV_TAP, ff, RING_RADIUS, 0);
+    h.core.exports.lk_wasm_tick();
+    const frame = h.present(6);
+    assert.equal(h.seekCalls(), 1, 'rapid double FF issued ONE command');
+    assert.deepEqual(playBam(frame), [held], 'both frames held the confirmed angle');
+    for (let i = 0; i < 29; i++) {
+      assert.deepEqual(playBam(h.present(8 + 2 * i)), [held]);
+      assert.equal(h.authored().refusal, 0, `present ${i} still inside the tick budget`);
+    }
+    const timedOut = h.present(66);
+    assert.equal(h.authored().refusal, 9, 'SEEK_TIMEOUT on state_host 79');
+    assert.ok(new TextDecoder().decode(timedOut).includes('SEEK_TIMEOUT'),
+      'SEEK_TIMEOUT is rendered as short text on the playing page');
+    h.state.posMs = 45500;
+    assert.deepEqual(playBam(h.present(68)), [arcBam(45500, 65000)],
+      'after timeout the ring follows confirmed host facts, never frozen');
+    assert.equal(h.motionCalls(), 0);
   }
 
-  /* 4. Two accepted gestures before a visible present produce ONE generation
-   * observation and the LAST published target, not two competing commands. */
+  /* 5. SELECT and a refused NEXT are not seeks: no command, no generation. */
   {
-    const s = await open();
-    const gen = generationOf(s.core);
-    const commands = s.commands.length;
-    host(s.core, 0x00010101);
-    tap(s, '@ff', 0x00010101);
-    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(6))), [],
-      'first hidden gesture presented nothing');
-    tap(s, '@ff', 0x00010101);
-    assert.deepEqual(playingArcs(frameBytes(s.sketch, s.x.present(8))), [],
-      'second hidden gesture presented nothing');
-    const degrees = seekedDegrees(s.core);
-    assert.equal(generationOf(s.core), gen + 2, 'both commands bumped the generation');
-    host(s.core);
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(10)));
-    assert.equal(arcs[0]?.a1, targetBam(degrees),
-      'one observation drew the last target, not a resurrected value');
-    assert.equal(s.commands.length, commands, 'no stale ramp survived two gestures');
-    expectHeld(s, 12, degrees, commands);
+    const h = await hostState();
+    const gen = generationOf(h.core);
+    const before = h.seekCalls();
+    h.tap('@select', 6);
+    assert.equal(h.seekCalls(), before, 'SELECT issued no seek command');
+    h.tap('@next', 8);
+    assert.equal(h.seekCalls(), before, 'NEXT issued no seek command');
+    assert.equal(generationOf(h.core), gen, 'no core jump generation was bumped');
+    assert.equal(h.motionCalls(), 0, 'neither path cancelled or commissioned a tween');
   }
 
-  /* 5. SELECT and a refused NEXT are not jumps: no generation, no snap. */
+  /* 6. A later confirmed host sample moves the ring directly. */
   {
-    const s = await open();
-    const gen = generationOf(s.core);
-    tap(s, '@select');
-    const selectArcs = playingArcs(frameBytes(s.sketch, s.x.present(6)));
-    assert.equal(selectArcs.length, 1, 'SELECT keeps the sweep on screen');
-    assert.equal(generationOf(s.core), gen, 'SELECT did not bump the generation');
-    assert.equal(s.calls.toggle, 1, 'SELECT reached the one authority');
-    tap(s, '@next');
-    const refusedArcs = playingArcs(frameBytes(s.sketch, s.x.present(8)));
-    assert.equal(refusedArcs.length, 1, 'a refused NEXT keeps the current ramp');
-    assert.ok(refusedArcs[0].a1 > selectArcs[0].a1, 'the ordinary ramp advanced');
-    assert.equal(generationOf(s.core), gen, 'a refused command did not bump the generation');
-    assert.deepEqual(s.cancels, [], 'neither path cancelled the tween');
+    const h = await hostState();
+    h.state.posMs = 45500;
+    assert.deepEqual(playBam(h.present(6)), [arcBam(45500, 65000)],
+      'the next confirmed sample draws its angle with no ramp');
+    assert.equal(h.motionCalls(), 0);
   }
 
-  /* 6. Later genuine position samples may animate LINEAR/30 Hz from the
-   * jumped target; the unchanged seeked position itself never does. */
-  {
-    const s = await open();
-    const commands = s.commands.length;
-    tap(s, '@ff');
-    const arcs = playingArcs(frameBytes(s.sketch, s.x.present(6)));
-    const degrees = seekedDegrees(s.core);
-    assert.equal(arcs[0]?.a1, targetBam(degrees), 'the jump drew its target');
-    assert.equal(s.commands.length, commands, 'the jump frame issued no motionTo');
-    const laterDegrees = Math.floor((360 * 45) / 65);
-    s.projection.override = 45;
-    expectRamp(s, 8, degrees, laterDegrees, commands + 1);
-  }
-
-  console.log('GENERATION_LATCH hidden=target crossfade=held pause=target ' +
-              'repeats=last select=no-reset refusal=inert later-sample=ramp');
+  console.log('OPTION_A_HOLDS hidden=held crossfade=facts pause=no-cancel ' +
+              'double_ff=1 timeout=9 select=inert later=facts');
 });
 
 /* The control path: one PLAYING ring tap is ONE authority call, the resulting

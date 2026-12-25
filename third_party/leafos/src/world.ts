@@ -52,6 +52,12 @@ export const LAYER_IND: Slot = 3;
 export const LAYER_ORDER: StaticArray<Slot> =
   [LAYER_GFX, LAYER_TEXT, LAYER_MENU, LAYER_IND];
 
+/* Named defaults for confirmed host facts (state_host ids 73, 74, 80). An
+ * absent field takes its documented default, never last tick's fact. */
+export const HOST_MEDIA_POS_MS_DEFAULT: U32 = 0;
+export const HOST_MEDIA_DUR_MS_DEFAULT: I32 = -1;
+export const HOST_AUDIO_ASSET_DEFAULT: I32 = -1;
+
 export class World {
   bytes: Uint8Array = new Uint8Array(0);
   len: I32 = 0;
@@ -90,20 +96,24 @@ export class World {
   get queueContext(): U8 { return authoredWorld().hostQueueContext; }
   get mediaRefusal(): U8 { return authoredWorld().hostMediaRefusal; }
 
-  /* Host-fact fields: absent is the documented default, never last tick's
-   * fact and never a sentinel a page would draw. */
-  get mediaPosMs(): U32 {
+  /* Confirmed host facts (ids 73, 74, 80): the ONLY ring clock and audio
+   * asset authority. Absent is the named default, never last tick's fact. */
+  get hostMediaPosMs(): U32 {
     const v: i32 = st.stateHostMediaPosMs(this.bytes, this.len);
-    return v == st.STATE_ABSENT ? <u32>0 : <u32>v;
+    return v == st.STATE_ABSENT ? HOST_MEDIA_POS_MS_DEFAULT : <u32>v;
   }
-  get mediaDurMs(): I32 {
+  get hostMediaDurMs(): I32 {
     const v: i32 = st.stateHostMediaDurMs(this.bytes, this.len);
-    return v == st.STATE_ABSENT ? -1 : v;
+    return v == st.STATE_ABSENT ? HOST_MEDIA_DUR_MS_DEFAULT : v;
   }
-  get mediaAudioAsset(): I32 {
+  get hostAudioAsset(): I32 {
     const v: i32 = st.stateHostMediaAudioAsset(this.bytes, this.len);
-    return v == st.STATE_ABSENT ? -1 : v;
+    return v == st.STATE_ABSENT ? HOST_AUDIO_ASSET_DEFAULT : v;
   }
+  /* Legacy aliases over the same three confirmed facts. */
+  get mediaPosMs(): U32 { return this.hostMediaPosMs; }
+  get mediaDurMs(): I32 { return this.hostMediaDurMs; }
+  get mediaAudioAsset(): I32 { return this.hostAudioAsset; }
   get mediaCodec(): U8 {
     const v: i32 = st.stateHostMediaCodec(this.bytes, this.len);
     return v == st.STATE_ABSENT ? <u8>0 : <u8>v;

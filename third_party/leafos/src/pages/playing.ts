@@ -1,22 +1,25 @@
 /* pages/playing.ts — PLAYING on the framework: Radial + ProgressRing + Text/Cover.
  *
- * The page still reads media time ONLY through the host's Albatross
- * projection, owns the PlayingViewState machine (mode, latch, reset
- * consumption), and emits the same track -> label -> sweep op order. The
- * cover is a Cover component with an env dither override; the ring is the
+ * Option A: the ring reads ONLY confirmed host facts (World.hostMediaPosMs,
+ * World.hostMediaDurMs), TRANSPORT status/pendingSeek/refusal and the pure
+ * PlayingViewState angle machine. No Albatross time readback, no core
+ * motion_state generation, no motionTo/motionCancel command and no local
+ * playing bit. Named refusals are drawn as short text on this page.
+ * The cover is a Cover component with an env dither override; the ring is the
  * page's Ring component with no arcs (PLAYING owns a track/sweep instead).
  */
 import { Graphics } from "../graphics";
 import { Albatross } from "../albatross";
-import { World, TOKEN_SELECTION, TOKEN_TEXT } from "../world";
-import { Colour, motionTo, motionCancel } from "../generated/sketch.generated";
+import { World, TOKEN_TEXT } from "../world";
+import { Colour } from "../generated/sketch.generated";
 import { Device } from "../device";
 import { SketchPage } from "./interface";
 import {
     PlayingViewState, FULL_TURN_DEGREES
 } from "../sound/playing-view";
 import {
-    SEEK_STEP, TRANSPORT_PLAYING
+    TRANSPORT, SEEK_STEP,
+    REFUSAL_NONE, REFUSAL_BAD_ARGUMENT, REFUSAL_SEEK_TIMEOUT
 } from "../sound/transport";
 import {
     LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_RING, LAYER_TEXT,
@@ -85,7 +88,27 @@ const COVER_SIZE: I32 = 240;
 /* KDP image dither: 0 exact RGB222 levels, 1 ordered Bayer. */
 const COVER_DITHER: I32 = 1;
 
-/* One caller over the host's projection. A page never installs a key or
+/* Short text for every named media_refusal code (0..9), built at module init
+ * so a draw never allocates a string. The playing page renders the active
+ * refusal; the host mirrors the same name in DevPanel/status line. */
+const REFUSAL_TEXT: StaticArray<Uint8Array> = [
+    Uint8Array.wrap(String.UTF8.encode("")),
+    Uint8Array.wrap(String.UTF8.encode("NO_AUTHORITY")),
+    Uint8Array.wrap(String.UTF8.encode("UNKNOWN_TIME")),
+    Uint8Array.wrap(String.UTF8.encode("NO_DESCRIPTOR")),
+    Uint8Array.wrap(String.UTF8.encode("UNPROVISIONED_AUDIO")),
+    Uint8Array.wrap(String.UTF8.encode("QUEUE_END")),
+    Uint8Array.wrap(String.UTF8.encode("NO_QUEUE")),
+    Uint8Array.wrap(String.UTF8.encode("UNSUPPORTED_FORMAT")),
+    Uint8Array.wrap(String.UTF8.encode("BAD_ARGUMENT")),
+    Uint8Array.wrap(String.UTF8.encode("SEEK_TIMEOUT"))
+];
+
+function refusalText(code: u8): Uint8Array {
+    return code <= REFUSAL_SEEK_TIMEOUT ? REFUSAL_TEXT[code] : REFUSAL_TEXT[REFUSAL_BAD_ARGUMENT];
+}
+
+/* One caller over the host's control doors. A page never installs a key or
  * mounts a pack: the host owns both, and this object holds no transport state. */
 const alb = new Albatross();
 
@@ -111,8 +134,8 @@ function labelBytes(id: string): Uint8Array {
 export class PlayingPage implements SketchPage, Painter {
     private actions: PlayingActions = new PlayingActions();
     private ring: RingComponent = new RingComponent(RING, this.actions);
-    /* The PLAYING view-mode machine owns the mode, the progress latch and the
-     * cursor-reset generation consumption (src/sound/playing-view.ts). */
+    /* The PLAYING view-mode machine owns the mode and the confirmed ring angle
+     * (src/sound/playing-view.ts); TRANSPORT owns status and refusal. */
     private view: PlayingViewState = new PlayingViewState();
     private progress: ProgressRingPainter = new ProgressRingPainter();
     private spec: ViewSpec = new ViewSpec(24);
@@ -169,25 +192,34 @@ export class PlayingPage implements SketchPage, Painter {
     }
 
     /* The coloured half of the control ring, painted over the white track.
-     * The view machine owns the reset-generation consumption, mode, progress
-     * latch and tween decision; the page draws FIRST from the frame's state and
-     * only then commands the one tween or cancel the machine asked for. */
+     * Only confirmed host facts and TRANSPORT drive the angle; SEEKING holds
+     * the last confirmed angle until ack or SEEK_TIMEOUT. */
     private drawProgress(g: Graphics, world: World): void {
-        const dur: I32 = alb.durationSeconds();
-        const atSec: I32 = dur > 0 ? alb.positionSeconds() : -1;
-        const playing: bool = world.mediaStatus == TRANSPORT_PLAYING;
-        const valueQ16: I32 = this.view.frame(
-            world.bytes, world.len, world.present,
-            atSec, dur, playing, world.mediaStatus);
-        /* One turn is 360<<16 Q16 degrees or 65536 wire angle units. */
-        const bam: I32 = valueQ16 / FULL_TURN_DEGREES;
+        const posMs: I32 = <i32>world.hostMediaPosMs;
+        const durMs: I32 = world.hostMediaDurMs;
+        const degrees: I32 = this.view.frame(
+            posMs, durMs, world.mediaStatus, TRANSPORT.pendingSeek);
+        const bam: I32 = (degrees << 16) / FULL_TURN_DEGREES;
         if (bam > 0) {
             g.flush();
             g.resetTransform();
             this.progress.arc(g, bam);
             g.flush();
         }
-        this.progress.commands(this.view);
+        this.drawRefusal(g, world);
+    }
+
+    /* A named refusal is short text on the playing page, never dropped. */
+    private drawRefusal(g: Graphics, world: World): void {
+        const code: u8 = TRANSPORT.refusal != REFUSAL_NONE
+            ? TRANSPORT.refusal : world.mediaRefusal;
+        const label: Uint8Array = refusalText(code);
+        if (label.length == 0) return;
+        g.flush();
+        g.resetTransform();
+        g.text(label, 12, 34, 12, label.length, 0,
+               g.color(255, 96, 96, 255));
+        g.flush();
     }
 
     paint(g: Graphics, world: World, tick: i32, pool: NodePool,
@@ -205,7 +237,7 @@ export class PlayingPage implements SketchPage, Painter {
         LAYERS.present(g, world, tick, this, NO_SCOPE);
     }
 
-    /* The ring owns tap dispatch; time comes only from the host projection. */
+    /* The ring owns tap dispatch; time comes only from confirmed host facts. */
     onHit(kind: i32, sector: i32, action: i32, target: i32): void {
         this.ring.hit(kind, sector);
     }

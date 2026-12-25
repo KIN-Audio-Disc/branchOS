@@ -20,9 +20,9 @@ const ST = { IDLE: 0, LOADING: 1, PLAYING: 2, PAUSED: 3, ENDED: 4, UNAVAILABLE: 
 const RF = {
   NONE: 0, NO_AUTHORITY: 1, UNKNOWN_TIME: 2, NO_DESCRIPTOR: 3,
   UNPROVISIONED_AUDIO: 4, QUEUE_END: 5, NO_QUEUE: 6, UNSUPPORTED_FORMAT: 7,
-  BAD_ARGUMENT: 8
+  BAD_ARGUMENT: 8, SEEK_TIMEOUT: 9
 };
-const VIEW = { REST: 0, SCRUBBING: 1, PAUSED: 2, ENDED: 3, UNKNOWN: 4 };
+const VIEW = { REST: 0, SCRUBBING: 1, PAUSED: 2, ENDED: 3, UNKNOWN: 4, SEEKING: 5 };
 const REPEAT = { OFF: 0, ALL: 1, ONE: 2 };
 const CONTEXT = { NONE: 0, RELEASE: 1, PLAYLIST: 2, QUEUE: 3, HISTORY: 4, SINGLE: 5 };
 const REL = 0x4b494e55;
@@ -33,6 +33,7 @@ const SOURCE_LOCAL = 0;
 const SOURCE_NON_LOCAL = 1;
 const FULL_TURN = 360;
 const MAX_DEG = 359;
+const SEEK_STEP = 32;
 
 const wasmPath = compileSketch(
   path.join(root, 'tests', 'fixtures', 'leafos-state-probe.ts'), 'state-model');
@@ -359,7 +360,10 @@ test('transport: every named refusal code is reachable and changes no coerced fa
   assert.equal(x.tReportPosition(-1), RF.UNKNOWN_TIME);
   assert.equal(x.tPos(), 2000, 'an UNKNOWN position is refused, never a zero');
   assert.equal(x.tReportError(0), RF.BAD_ARGUMENT);
-  assert.equal(x.tReportError(9), RF.BAD_ARGUMENT);
+  /* 9 is now the named AS-side SEEK_TIMEOUT (state_host media_refusal 79);
+   * 10 is the out-of-range code refused as BAD_ARGUMENT. */
+  assert.equal(x.tReportError(RF.SEEK_TIMEOUT), RF.SEEK_TIMEOUT);
+  assert.equal(x.tReportError(10), RF.BAD_ARGUMENT);
   assert.equal(x.tReportHostPlaying(-1), RF.NO_AUTHORITY);
   assert.equal(x.tRefusal(), RF.NO_AUTHORITY);
 
@@ -552,155 +556,177 @@ test('queue: capacity 64, atomic load refusal, mutators and named refusals', () 
   console.log('QUEUE capacity/context/mutators/refusals ok');
 });
 
-/* ── playing view: modes, scrub window, progress and generation protocol ── */
-test('playing-view: modes, 60-tick scrub arm/expire, progress latch and the generation protocol', () => {
+/* ── playing view: pure confirmed-fact angle and SEEKING hold ─────────── */
+test('playing-view: modes, 60-tick scrub arm/expire and the confirmed-fact angle', () => {
   x.vReset();
   assert.equal(x.vMode(), VIEW.REST);
-  assert.equal(x.vModeFor(ST.PLAYING, 1), VIEW.REST);
-  assert.equal(x.vModeFor(ST.PAUSED, 1), VIEW.PAUSED);
-  assert.equal(x.vModeFor(ST.ENDED, 1), VIEW.ENDED);
-  assert.equal(x.vModeFor(ST.PLAYING, 0), VIEW.UNKNOWN);
-  assert.equal(x.vModeFor(ST.UNAVAILABLE, 1), VIEW.UNKNOWN);
+  assert.equal(x.vModeFor(ST.PLAYING, 1, 0), VIEW.REST);
+  assert.equal(x.vModeFor(ST.PAUSED, 1, 0), VIEW.PAUSED);
+  assert.equal(x.vModeFor(ST.ENDED, 1, 0), VIEW.ENDED);
+  assert.equal(x.vModeFor(ST.PLAYING, 0, 0), VIEW.UNKNOWN);
+  assert.equal(x.vModeFor(ST.UNAVAILABLE, 1, 0), VIEW.UNKNOWN);
+  assert.equal(x.vModeFor(ST.PLAYING, 1, 1), VIEW.SEEKING,
+    'a pending seek is its own named mode');
 
   // scrub arm -> 60-tick window -> expires to the transport mode.
   assert.equal(x.vScrubWindow(), 60);
-  assert.equal(x.vArmScrub(ST.PLAYING, 1), VIEW.SCRUBBING);
+  assert.equal(x.vArmScrub(ST.PLAYING, 1, 0), VIEW.SCRUBBING);
   assert.equal(x.vScrubTicks(), 60);
-  for (let i = 0; i < 59; i++) x.vTickScrub(ST.PAUSED, 1);
+  for (let i = 0; i < 59; i++) x.vTickScrub(ST.PAUSED, 1, 0);
   assert.equal(x.vMode(), VIEW.SCRUBBING, 'the window has not expired at 59 ticks');
-  assert.equal(x.vTickScrub(ST.PAUSED, 1), VIEW.PAUSED,
+  assert.equal(x.vTickScrub(ST.PAUSED, 1, 0), VIEW.PAUSED,
     'at zero ticks the scrub expires to the paused mode');
-  // re-arm refreshes the 60-tick window.
-  x.vArmScrub(ST.PLAYING, 1);
-  for (let i = 0; i < 10; i++) x.vTickScrub(ST.PLAYING, 1);
+  x.vArmScrub(ST.PLAYING, 1, 0);
+  for (let i = 0; i < 10; i++) x.vTickScrub(ST.PLAYING, 1, 0);
   assert.equal(x.vScrubTicks(), 50);
-  x.vArmScrub(ST.PLAYING, 1);
+  x.vArmScrub(ST.PLAYING, 1, 0);
   assert.equal(x.vScrubTicks(), 60);
   assert.equal(x.vMode(), VIEW.SCRUBBING);
-  for (let i = 0; i < 60; i++) x.vTickScrub(ST.PLAYING, 1);
+  for (let i = 0; i < 60; i++) x.vTickScrub(ST.PLAYING, 1, 0);
   assert.equal(x.vMode(), VIEW.REST);
 
-  // Reset frame: generation observed, target latched WITH the sample, no
-  // tween and no cancel — it outranks both pause and UNKNOWN.
+  // Option A: angle = (360 * confirmedPosMs) / confirmedDurMs clamped 0..359.
   x.vReset();
-  const targetQ16 = (26 * FULL_TURN / 65) << 16;
-  let moveBytes = motionLane({
-    motion_slot: 0, motion_value_q16: 9 << 16,
-    motion_cursor_reset_generation: 1, motion_cursor_reset_target_q16: targetQ16
-  });
-  writeBuffer(x.vBufPtr(), x.vBufCap(), moveBytes);
-  x.vObserve(moveBytes.length);
-  assert.equal(x.vPending(), 1, 'the first observed generation is an event');
-  assert.equal(x.vGeneration(), 1);
-  const resetValue = x.vFrame(moveBytes.length, 1, -1, -1, 0, ST.PAUSED);
-  assert.equal(resetValue, targetQ16, 'a reset frame draws the id-49 target, not the stale slot');
-  assert.equal(x.vWantsTween(), 0, 'a reset frame commissions no tween');
-  assert.equal(x.vWantsCancel(), 0, 'pause/UNKNOWN cannot cancel the reset frame');
-  assert.equal(x.vLastSample(), -1, 'an unknown sample latches -1, never 0');
-  assert.equal(x.vLastTargetQ16(), targetQ16);
-  assert.equal(x.vPending(), 0, 'the generation is consumed exactly once');
-  // negative control: the reset frame must NOT say it wants a tween.
-  assert.throws(() => assert.equal(x.vWantsTween(), 1),
-    'the reset frame assertion catches a wrongly commissioned tween');
+  assert.equal(x.vFrame(26000, 65000, ST.PLAYING, 0), 144);
+  assert.equal(x.vMode(), VIEW.REST);
+  assert.equal(x.vLastDegrees(), 144);
+  assert.equal(x.vHasConfirmedAngle(), 1);
+  assert.equal(x.vFrame(0, 65000, ST.PAUSED, 0), 0);
+  assert.equal(x.vMode(), VIEW.PAUSED);
+  assert.equal(x.vFrame(65000, 65000, ST.ENDED, 0), 359,
+    'a full track saturates at 359 degrees, never wraps to 0');
+  assert.equal(x.vMode(), VIEW.ENDED);
+  assert.equal(x.vFrame(999999, 1000, ST.PLAYING, 0), 359,
+    'an over-running confirmed position is clamped');
+  assert.equal(x.vFrame(26000, -1, ST.PLAYING, 0), 359,
+    'an unknown duration holds the last confirmed angle');
+  assert.equal(x.vMode(), VIEW.UNKNOWN);
 
-  // A valid sample on a reset frame latches target+sample together.
+  // SEEKING holds the last confirmed angle until host convergence or timeout.
   x.vReset();
-  x.vObserve(moveBytes.length);
-  const resetValue2 = x.vFrame(moveBytes.length, 1, 26, 65, 1, ST.PLAYING);
-  assert.equal(resetValue2, targetQ16);
-  assert.equal(x.vLastSample(), 26);
-  assert.equal(x.vLastTargetQ16(), targetQ16);
-  assert.equal(x.vWantsTween(), 0);
-  assert.equal(x.vWantsCancel(), 0);
+  assert.equal(x.vFrame(26000, 65000, ST.PLAYING, 0), 144);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(x.vFrame(26000, 65000, ST.PLAYING, 1), 144,
+      `held frame ${i} did not move while pendingSeek`);
+    assert.equal(x.vMode(), VIEW.SEEKING);
+  }
+  assert.equal(x.vFrame(45500, 65000, ST.PLAYING, 0), 252,
+    'on convergence the ring follows the newly confirmed host facts');
+  assert.equal(x.vMode(), VIEW.REST);
 
-  // Changed sample: one 60-tick LINEAR tween; drawing happens before it.
-  const nextSample = 27;
-  const nextDegrees = Math.min(MAX_DEG, Math.floor((FULL_TURN * nextSample) / 65));
-  const nextTargetQ16 = nextDegrees << 16;
-  moveBytes = motionLane({
-    motion_slot: 0, motion_value_q16: targetQ16,
-    motion_cursor_reset_generation: 1, motion_cursor_reset_target_q16: targetQ16
-  });
-  writeBuffer(x.vBufPtr(), x.vBufCap(), moveBytes);
-  const drawn = x.vFrame(moveBytes.length, 1, nextSample, 65, 1, ST.PLAYING);
-  assert.equal(drawn, targetQ16, 'the sample frame draws the held value before commissioning');
-  assert.equal(x.vWantsTween(), 1, 'a changed sample commissions exactly one tween');
-  assert.equal(x.vTweenTargetQ16(), nextTargetQ16);
-  assert.equal(x.vPendingSample(), nextSample);
-  assert.equal(x.vSlot(), 0);
-  assert.equal(x.vTweenTicks(), 60);
-  assert.equal(x.vTweenCurve(), 0, 'LINEAR curve');
-  assert.equal(x.vLastSample(), 26, 'the latch moves only when the core accepts the tween');
-  x.vTweenAccepted();
-  assert.equal(x.vLastSample(), nextSample);
-  assert.equal(x.vLastTargetQ16(), nextTargetQ16);
-  // Unchanged sample: no tween, no cancel.
-  assert.equal(x.vFrame(moveBytes.length, 1, nextSample, 65, 1, ST.PLAYING), targetQ16);
-  assert.equal(x.vWantsTween(), 0);
-  assert.equal(x.vWantsCancel(), 0);
-
-  // Pause / UNKNOWN stop the progress tween once: wantsCancel, cleared only
-  // when the core accepted the cancel.
-  assert.equal(x.vFrame(moveBytes.length, 1, nextSample, 65, 0, ST.PAUSED), targetQ16);
-  assert.equal(x.vWantsCancel(), 1, 'pause stops the progress tween');
-  assert.equal(x.vWantsTween(), 0);
-  assert.equal(x.vLastSample(), nextSample, 'the latch clears only after motionCancel succeeds');
-  x.vCancelAccepted();
-  assert.equal(x.vLastSample(), -1);
-  assert.equal(x.vLastTargetQ16(), 0);
-  // A second paused frame has nothing of ours left to cancel; the live slot
-  // value is still what the core reports for the ring.
-  assert.equal(x.vFrame(moveBytes.length, 1, nextSample, 65, 0, ST.PAUSED), targetQ16);
-  assert.equal(x.vWantsCancel(), 0);
-  // UNKNOWN time (dur <= 0 / sample < 0) is the same stopProgress path.
-  x.vReset();
-  x.vObserve(moveBytes.length);
-  x.vFrame(moveBytes.length, 1, 26, 65, 1, ST.PLAYING);
-  assert.equal(x.vFrame(moveBytes.length, 1, -1, 65, 1, ST.PLAYING), targetQ16);
-  assert.equal(x.vWantsCancel(), 1, 'an UNKNOWN sample stops progress');
-  x.vCancelAccepted();
-  x.vReset();
-  x.vObserve(moveBytes.length);
-  x.vFrame(moveBytes.length, 1, 26, 65, 1, ST.PLAYING);
-  assert.equal(x.vFrame(moveBytes.length, 1, 26, -1, 1, ST.PLAYING), targetQ16);
-  assert.equal(x.vWantsCancel(), 1, 'UNKNOWN duration stops progress');
-  assert.equal(x.vWantsTween(), 0);
-
-  // Hidden layer / crossfade: observations held centrally while not painted,
-  // then consumed once with the LAST published target — not swallowed and
-  // not resurrected on a later frame.
-  x.vReset();
-  const first = motionLane({
-    motion_slot: 0, motion_value_q16: 1 << 16,
-    motion_cursor_reset_generation: 1, motion_cursor_reset_target_q16: 10 << 16
-  });
-  writeBuffer(x.vBufPtr(), x.vBufCap(), first);
-  x.vObserve(first.length);
-  const second = motionLane({
-    motion_slot: 255, motion_active_mask: 0, motion_value_q16: 0,
-    motion_cursor_reset_generation: 2, motion_cursor_reset_target_q16: 33 << 16
-  });
-  writeBuffer(x.vBufPtr(), x.vBufCap(), second);
-  x.vObserve(second.length);
-  assert.equal(x.vPending(), 1, 'two hidden jumps stay one held observation');
-  assert.equal(x.vGeneration(), 2);
-  assert.equal(x.vFrame(second.length, 1, 10, 65, 1, ST.PLAYING), 33 << 16,
-    'the held observation draws the LAST published target');
-  assert.equal(x.vWantsTween(), 0);
-  assert.equal(x.vPending(), 0);
-  // The same generation observed again is not a new event.
-  x.vObserve(second.length);
-  assert.equal(x.vPending(), 0, 'a repeated generation is not an event');
-  assert.equal(x.vFrame(second.length, 1, 10, 65, 1, ST.PLAYING), 33 << 16);
-  assert.equal(x.vWantsTween(), 0, 'no stale ramp after the held generation');
+  // UNAVAILABLE holds the last confirmed angle and names UNKNOWN mode.
+  assert.equal(x.vFrame(45500, 65000, ST.UNAVAILABLE, 0), 252);
+  assert.equal(x.vMode(), VIEW.UNKNOWN);
 
   // model constants exported by the playing view
-  assert.equal(x.vProgressSlot(), 0);
-  assert.equal(x.vTweenTicksConst(), 60);
-  assert.equal(x.vCurveLinear(), 0);
   assert.equal(x.vFullTurn(), 360);
   assert.equal(x.vMaxDegrees(), 359);
-  console.log('PLAYING_VIEW modes/scrub/latch/generation ok');
+  assert.equal(x.vViewSeeking(), VIEW.SEEKING);
+  console.log('PLAYING_VIEW modes/scrub/confirmed-angle/seeking-hold ok');
+});
+
+/* ── transport commandSeek / adoptHostFacts: the one bounded machine ───── */
+test('transport: commandSeek -> bounded pendingSeek -> convergence, timeout and refusals', () => {
+  x.tReset();
+  assert.equal(x.tSeekBudget(), 30);
+  assert.equal(x.tSeekAxisMax(), 255);
+  assert.equal(x.tRefusalSeekTimeout(), 9);
+
+  /* FF tap: ONE command axis, bounded budget, no movement of the transport
+   * clock until the host confirms the new facts. */
+  assert.equal(x.tLoad(REL, TRACK, 65000, SOURCE_LOCAL, ASSET, CODEC_MP3), RF.NONE);
+  assert.equal(x.tAdoptHostFacts(26000, 65000, ASSET), RF.NONE);
+  assert.equal(x.tReportHostPlaying(1), RF.NONE);
+  assert.equal(x.tCommandSeek(SEEK_STEP), RF.NONE);
+  const axis = x.tTakeSeekCommand();
+  assert.equal(axis, Math.floor((255 * 26) / 65) + 32, 'one normalized seek axis');
+  assert.equal(x.tTakeSeekCommand(), -1, 'the command is consumed exactly once');
+  assert.equal(x.tPendingSeek(), 1);
+  assert.equal(x.tSeekTicksLeft(), 30);
+  tInvariants();
+
+  /* Rapid double FF while pending emits NO second command. */
+  assert.equal(x.tCommandSeek(SEEK_STEP), RF.NONE);
+  assert.equal(x.tTakeSeekCommand(), -1, 'a second tap coalesces into the one command');
+  assert.equal(x.tSeekTicksLeft(), 30, 'a second tap does not refresh the budget');
+
+  /* Five presents with delayed convergence hold the pending state. */
+  for (let i = 0; i < 5; i++) {
+    assert.equal(x.tAdoptHostFacts(26000, 65000, ASSET), RF.NONE);
+    assert.equal(x.tPendingSeek(), 1);
+    assert.equal(x.tSeekTicksLeft(), 30 - (i + 1));
+    tInvariants();
+  }
+  const targetMs = Math.floor((65000 * axis) / 255);
+  assert.equal(x.tAdoptHostFacts(targetMs, 65000, ASSET), RF.NONE,
+    'convergence clears the pending seek');
+  assert.equal(x.tPendingSeek(), 0);
+  assert.equal(x.tRefusal(), RF.NONE);
+  assert.equal(x.tPos(), targetMs);
+  tInvariants();
+
+  /* A seek that never converges times out with the named SEEK_TIMEOUT and
+   * clears pendingSeek so the ring resumes following confirmed facts. */
+  assert.equal(x.tCommandSeek(-SEEK_STEP), RF.NONE);
+  assert.ok(x.tTakeSeekCommand() >= 0);
+  for (let i = 0; i < 29; i++) {
+    assert.equal(x.tAdoptHostFacts(targetMs, 65000, ASSET), RF.NONE);
+    assert.equal(x.tPendingSeek(), 1);
+    tInvariants();
+  }
+  assert.equal(x.tAdoptHostFacts(targetMs, 65000, ASSET), RF.SEEK_TIMEOUT,
+    'the 30th present names SEEK_TIMEOUT');
+  assert.equal(x.tPendingSeek(), 0);
+  assert.equal(x.tRefusal(), RF.SEEK_TIMEOUT);
+  tInvariants();
+
+  /* No duration, no track and unprovisioned asset refuse without a command. */
+  x.tReset();
+  assert.equal(x.tCommandSeek(SEEK_STEP), RF.NO_AUTHORITY);
+  assert.equal(x.tTakeSeekCommand(), -1);
+  tInvariants();
+  x.tReset();
+  x.tLoad(REL, TRACK, -1, SOURCE_LOCAL, ASSET, CODEC_MP3);
+  assert.equal(x.tAdoptHostFacts(0, -1, ASSET), RF.NONE);
+  assert.equal(x.tCommandSeek(SEEK_STEP), RF.UNKNOWN_TIME);
+  assert.equal(x.tTakeSeekCommand(), -1);
+  tInvariants();
+  x.tReset();
+  x.tLoad(REL, TRACK, 65000, SOURCE_LOCAL, 0, CODEC_MP3);
+  assert.equal(x.tCommandSeek(SEEK_STEP), RF.UNPROVISIONED_AUDIO);
+  assert.equal(x.tTakeSeekCommand(), -1);
+  tInvariants();
+  x.tReset();
+  x.tAdoptHostFacts(0, -1, -1);
+  assert.equal(x.tStatus(), ST.IDLE, 'no confirmed facts and no pair is idle');
+  assert.equal(x.tCommandSeek(SEEK_STEP), RF.NO_AUTHORITY);
+  assert.equal(x.tTakeSeekCommand(), -1);
+  tInvariants();
+  assert.equal(x.tRecordRefusal(RF.SEEK_TIMEOUT), RF.SEEK_TIMEOUT);
+  assert.equal(x.tRecordRefusal(10), RF.BAD_ARGUMENT);
+  tInvariants();
+
+  /* Saturation, pause/resume/end: status comes from host facts + host answer. */
+  x.tReset();
+  x.tLoad(REL, TRACK, 65000, SOURCE_LOCAL, ASSET, CODEC_MP3);
+  assert.equal(x.tReportHostPlaying(1), RF.NONE);
+  assert.equal(x.tAdoptHostFacts(0, 65000, ASSET), RF.NONE);
+  assert.equal(x.tStatus(), ST.PLAYING);
+  assert.equal(x.tCommandSeek(SEEK_STEP * 100), RF.NONE);
+  assert.equal(x.tTakeSeekCommand(), 255, 'a large FF saturates at axis 255');
+  assert.equal(x.tAdoptHostFacts(65000, 65000, ASSET), RF.NONE);
+  assert.equal(x.tStatus(), ST.ENDED);
+  assert.equal(x.tPendingSeek(), 0);
+  tInvariants();
+  assert.equal(x.tReportHostPlaying(0), RF.NONE);
+  assert.equal(x.tAdoptHostFacts(0, 65000, ASSET), RF.NONE);
+  assert.equal(x.tStatus(), ST.PAUSED, 'pause after restart derives from host answer');
+  tInvariants();
+  assert.equal(x.tReportHostPlaying(1), RF.NONE);
+  assert.equal(x.tAdoptHostFacts(1000, 65000, ASSET), RF.NONE);
+  assert.equal(x.tStatus(), ST.PLAYING, 'resume derives from the host answer');
+  tInvariants();
+  console.log('TRANSPORT commandSeek/budget/convergence/timeout/saturation/pause-resume ok');
 });
 
 /* ── World host-fact getters over the state_host lane ──────────────────── */
@@ -723,6 +749,9 @@ test('World: host-fact getters read the state_host lane, absent -> documented de
   assert.equal(x.wQueueContext(), 4);
   assert.equal(x.wMediaRefusal(), 5);
   assert.ok(x.wQueueIndex() < x.wQueueCount(), 'queue_index < queue_count invariant');
+  assert.equal(x.wHostMediaPosMs(), 1234, 'hostMediaPosMs (id 73)');
+  assert.equal(x.wHostMediaDurMs(), -1, 'hostMediaDurMs (id 74)');
+  assert.equal(x.wHostAudioAsset(), -1, 'hostAudioAsset (id 80)');
   assert.equal(x.wMediaPosMs(), 1234);
   assert.equal(x.wMediaDurMs(), -1);
   assert.equal(x.wMediaAudioAsset(), -1);
@@ -742,6 +771,9 @@ test('World: host-fact getters read the state_host lane, absent -> documented de
   assert.equal(x.wQueueRepeat(), 0);
   assert.equal(x.wQueueContext(), 0);
   assert.equal(x.wMediaRefusal(), 0);
+  assert.equal(x.wHostMediaPosMs(), 0);
+  assert.equal(x.wHostMediaDurMs(), -1);
+  assert.equal(x.wHostAudioAsset(), -1);
   assert.equal(x.wMediaPosMs(), 0);
   assert.equal(x.wMediaDurMs(), -1);
   assert.equal(x.wMediaAudioAsset(), -1);

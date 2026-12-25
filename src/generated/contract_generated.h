@@ -4,8 +4,8 @@
  * authority ops.json sha256: a9ce7a44e9ac099cd25cbbc8852e4b9b37383c7cfada92d514bb61cecc290e63
  * authority contract.json sha256: 0c4dad7d213db22531de417bf274f2bd5840486d0eddc3c0375994e279dab7d3
  * authority pins.json sha256: ec0e8d379b8c0ff12ec2f5b15e953d11dc012a871831f599ebf7d5cd9c3b2742
- * authority host-pin sha256: 844bdb774f65e4cb587009701dcc8efab89ab0c96c48e5517bb7ec98f08d9d3a (v0.41.0)
- * contract sha256: 4263c6dbfd84020e97dd629373858cd3d9c929cb539cdd16851b2c8f6112d7b1
+ * authority host-pin sha256: f9e52e20148cbffb61f63131c4201ea6557bf097d2e1768b45cfccc8ab2a464e (v0.41.1)
+ * contract sha256: 9f85623c206bc99cbac0b56cd34668217495255a0ef2ba86d99091524773e2c6
  * language: C — state_host codec + KDP op/record table + pin resolver
  */
 
@@ -25,11 +25,11 @@
 
 #define KIN_CONTRACT_GENERATED 1
 #define KIN_CONTRACT_GENERATOR_MARKER "kin-contract-emitter/1"
-#define KIN_CONTRACT_AUTHORITY_SHA256 "4263c6dbfd84020e97dd629373858cd3d9c929cb539cdd16851b2c8f6112d7b1"
+#define KIN_CONTRACT_AUTHORITY_SHA256 "9f85623c206bc99cbac0b56cd34668217495255a0ef2ba86d99091524773e2c6"
 #define KIN_CONTRACT_OPS_SHA256 "a9ce7a44e9ac099cd25cbbc8852e4b9b37383c7cfada92d514bb61cecc290e63"
 #define KIN_CONTRACT_POLICY_SHA256 "0c4dad7d213db22531de417bf274f2bd5840486d0eddc3c0375994e279dab7d3"
 #define KIN_CONTRACT_PINS_SHA256 "ec0e8d379b8c0ff12ec2f5b15e953d11dc012a871831f599ebf7d5cd9c3b2742"
-#define KIN_CONTRACT_HOST_PIN_SHA256 "844bdb774f65e4cb587009701dcc8efab89ab0c96c48e5517bb7ec98f08d9d3a"
+#define KIN_CONTRACT_HOST_PIN_SHA256 "f9e52e20148cbffb61f63131c4201ea6557bf097d2e1768b45cfccc8ab2a464e"
 #define KIN_CONTRACT_WIRE_VERSION 8u
 #define KIN_CONTRACT_CRC_POLY 0xEDB88320u
 #define KIN_CONTRACT_CRC_INIT 0xFFFFFFFFu
@@ -232,7 +232,7 @@
 #define KIN_CONTRACT_SCREEN_SETTINGS 5u
 
 /* Host pin scalar facts, resolved from the pin authority. */
-#define KIN_CONTRACT_PIN_TAG "v0.41.0"
+#define KIN_CONTRACT_PIN_TAG "v0.41.1"
 #define KIN_CONTRACT_PIN_CONTRACT_VERSION 1u
 #define KIN_CONTRACT_PIN_PANEL_W 240u
 #define KIN_CONTRACT_PIN_PANEL_H 240u

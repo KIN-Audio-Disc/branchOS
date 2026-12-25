@@ -7,15 +7,15 @@ is compiled and there is no native `lk_core` arena any more. The guest does not
 emit a frame for the host to replay: it calls doors, the host bridges them to
 the core wasm's exports, and the guest draws its pages through those doors.
 
-Both modules come from the vendored leafOS v0.41.0 release commit
-`9d08d1a9` (`third_party/leafos/dist/`, the UI-framework tree), pinned by
+Both modules come from the vendored leafOS v0.41.1 release tag commit
+`50a84f9` (`third_party/leafos/dist/`, the UI-framework tree), pinned by
 `third_party/PINS.json` and
 derived into C byte arrays by `tools/check_generated.py --write`:
 
 | artefact | bytes | sha256 | facts |
 | --- | --- | --- | --- |
 | `dist/leafos-core.wasm` | 175,937 | `117abed7…` | zero imports, 57 pages, 221 exports, no `lk_wasm_abi` |
-| `dist/leafos-creative.wasm` | 90,947 | `18afdfd…` | ABI 524374, 40 imports, 2/2 FIXED pages |
+| `dist/leafos-creative.wasm` | 104,960 | `c8d4f11d…` | ABI 524374, 40 imports, 2/2 FIXED pages |
 
 The generated C arrays are `src/generated/leafos_core_wasm.inc` and
 `src/generated/guest_wasm.inc`; the firmware flashes and the host test

@@ -12,15 +12,35 @@
  * sizeof<T>() — no number is typed for an id or a width.
  *
  * `encode` writes (id u8, width u8, little-endian value) triples into a
- * caller-owned buffer, then a reflected CRC-32 over those record bytes (poly
- * 0xEDB88320, init and final 0xFFFFFFFF, as in leafos_wire.h). The CRC proves
- * an authored field changed without moving any other field's bytes; it is NOT
- * sent on the old state channel in this slice.
+ * caller-owned buffer, then the reflected CRC-32 over those record bytes.
+ * The TLV codec, CRC, scratch size and documented defaults are EMITTED from
+ * ops.json + the pin authorities into src/generated/contract.generated.ts by
+ * KIN-AGENTS/tools/contract-emitter/emit.mjs; this store holds the typed facts
+ * and the ONE adoptLanes fill point, not a second codec.
  *
  * One store and one scratch buffer are built at module init. No method
  * allocates: the buffer is reused, and no draw grows memory.
  */
 import * as st from "./generated/state.generated";
+import {
+  AUTHORED_RECORD_SCRATCH_BYTES,
+  AUTHORED_DEFAULT_FG, AUTHORED_DEFAULT_BG, AUTHORED_DEFAULT_ACCENT,
+  AUTHORED_DEFAULT_LAYERS, AUTHORED_DEFAULT_MEDIA_DUR, AUTHORED_DEFAULT_LABEL_AT,
+  AUTHORED_DEFAULT_MEDIA_STATUS, AUTHORED_DEFAULT_MEDIA_RELEASE_ID,
+  AUTHORED_DEFAULT_MEDIA_TRACK_NO, AUTHORED_DEFAULT_QUEUE_INDEX,
+  AUTHORED_DEFAULT_QUEUE_COUNT, AUTHORED_DEFAULT_QUEUE_REPEAT,
+  AUTHORED_DEFAULT_QUEUE_CONTEXT, AUTHORED_DEFAULT_MEDIA_REFUSAL,
+  recordHead, putU8, putI16, putU16, putU32, putI32, putCrc,
+} from "./generated/contract.generated";
+export {
+  AUTHORED_RECORD_SCRATCH_BYTES,
+  AUTHORED_DEFAULT_FG, AUTHORED_DEFAULT_BG, AUTHORED_DEFAULT_ACCENT,
+  AUTHORED_DEFAULT_LAYERS, AUTHORED_DEFAULT_MEDIA_DUR, AUTHORED_DEFAULT_LABEL_AT,
+  AUTHORED_DEFAULT_MEDIA_STATUS, AUTHORED_DEFAULT_MEDIA_RELEASE_ID,
+  AUTHORED_DEFAULT_MEDIA_TRACK_NO, AUTHORED_DEFAULT_QUEUE_INDEX,
+  AUTHORED_DEFAULT_QUEUE_COUNT, AUTHORED_DEFAULT_QUEUE_REPEAT,
+  AUTHORED_DEFAULT_QUEUE_CONTEXT, AUTHORED_DEFAULT_MEDIA_REFUSAL,
+} from "./generated/contract.generated";
 import { STATE_LANE_BYTES, LABEL_BYTE_CAP } from "./state_lane_io";
 import { TRANSPORT, REFUSAL_NONE } from "./sound/transport";
 import { QUEUE } from "./sound/queue";
@@ -31,37 +51,10 @@ function absentOr(v: i32, fallback: i32): i32 {
   return v == st.STATE_ABSENT ? fallback : v;
 }
 
-/* The DOCUMENTED DEFAULTS. One home for every non-zero default: field
- * initialisers, reset() and the one adoptLanes fill method all read these,
- * so a default cannot drift between the store and the code that fills it.
- * Every other field takes zero, which is its natural default. */
-export const AUTHORED_DEFAULT_FG: u32 = 0xffffffff;
-export const AUTHORED_DEFAULT_BG: u32 = 0xff000000;
-export const AUTHORED_DEFAULT_ACCENT: u32 = 0xffffffff;
-export const AUTHORED_DEFAULT_LAYERS: u32 = 0x01010101;
-export const AUTHORED_DEFAULT_MEDIA_DUR: i32 = -1;
-export const AUTHORED_DEFAULT_LABEL_AT: i32 = -1;
-/* The leafOS-authored state_host fields (ids 70,71,72,75,76,77,78,79). One
- * home for their non-zero default: queue_index has no cursor (0xFFFF). */
-export const AUTHORED_DEFAULT_MEDIA_STATUS: u8 = 0;
-export const AUTHORED_DEFAULT_MEDIA_RELEASE_ID: u32 = 0;
-export const AUTHORED_DEFAULT_MEDIA_TRACK_NO: u16 = 0;
-export const AUTHORED_DEFAULT_QUEUE_INDEX: u16 = 0xffff;
-export const AUTHORED_DEFAULT_QUEUE_COUNT: u16 = 0;
-export const AUTHORED_DEFAULT_QUEUE_REPEAT: u8 = 0;
-export const AUTHORED_DEFAULT_QUEUE_CONTEXT: u8 = 0;
-export const AUTHORED_DEFAULT_MEDIA_REFUSAL: u8 = 0;
-
-/* Field counts are from the pinned one-store record: 13 u8, 2 i16, 6 u16,
- * 1 u32, 1 i32 from state_core plus the leafOS-authored state_host fields
- * (4 u8, 1 u32, 3 u16), plus the four CRC bytes. Widths are type-derived via
- * sizeof<T>(), never typed here. tests/leafos-as-world-author.test.mjs
- * re-derives this number from the generated RECORDS table, so a pin width
- * change cannot silently shrink the scratch. */
-export const AUTHORED_RECORD_SCRATCH_BYTES: i32 =
-  (2 + sizeof<u8>()) * 17 + (2 + sizeof<i16>()) * 2 +
-  (2 + sizeof<u16>()) * 9 + (2 + sizeof<u32>()) * 2 +
-  (2 + sizeof<i32>()) + sizeof<u32>();
+/* The DOCUMENTED DEFAULTS and the scratch cap live in the emitted AS view
+ * (src/generated/contract.generated.ts), one home for every non-zero default
+ * and for the field-count arithmetic. Field initialisers, reset() and the one
+ * adoptLanes fill method all read these. */
 
 /** One fully typed authored world. ONLY these fields are the store: the
  * scalar exports below are host probes, not a second model. */
@@ -268,143 +261,76 @@ export class AuthoredWorld {
     this.giftTap = sector;
   }
 
-  /* A field header is (id, width); a refusal leaves the target untouched
-   * beyond the bytes already written, so callers check the negative return. */
-  private static head(t: Uint8Array, at: i32, id: i32, width: i32): i32 {
-    if (at + 2 + width > t.length) return -1;
-    t[at] = <u8>id;
-    t[at + 1] = <u8>width;
-    return at + 2;
-  }
-
-  private static putU8(t: Uint8Array, at: i32, id: i32, value: u8): i32 {
-    const v: i32 = AuthoredWorld.head(t, at, id, sizeof<u8>());
-    if (v < 0) return -1;
-    t[v] = value;
-    return v + sizeof<u8>();
-  }
-
-  private static putI16(t: Uint8Array, at: i32, id: i32, value: i16): i32 {
-    const v: i32 = AuthoredWorld.head(t, at, id, sizeof<i16>());
-    if (v < 0) return -1;
-    t[v] = <u8>(value & 0xff);
-    t[v + 1] = <u8>((value >> 8) & 0xff);
-    return v + sizeof<i16>();
-  }
-
-  private static putU16(t: Uint8Array, at: i32, id: i32, value: u16): i32 {
-    const v: i32 = AuthoredWorld.head(t, at, id, sizeof<u16>());
-    if (v < 0) return -1;
-    t[v] = <u8>(value & 0xff);
-    t[v + 1] = <u8>((value >> 8) & 0xff);
-    return v + sizeof<u16>();
-  }
-
-  private static putU32(t: Uint8Array, at: i32, id: i32, value: u32): i32 {
-    const v: i32 = AuthoredWorld.head(t, at, id, sizeof<u32>());
-    if (v < 0) return -1;
-    for (let i: i32 = 0; i < sizeof<u32>(); i++) t[v + i] = <u8>(value >> (i * 8));
-    return v + sizeof<u32>();
-  }
-
-  private static putI32(t: Uint8Array, at: i32, id: i32, value: i32): i32 {
-    const v: i32 = AuthoredWorld.head(t, at, id, sizeof<i32>());
-    if (v < 0) return -1;
-    for (let i: i32 = 0; i < sizeof<i32>(); i++) t[v + i] = <u8>(value >> (i * 8));
-    return v + sizeof<i32>();
-  }
-
-  /* Reflected CRC-32 over the record bytes only; the appended CRC is not
-   * part of its own input. The polynomial is the one leafos_wire.h names. */
-  private static crc(t: Uint8Array, len: i32): u32 {
-    let sum: u32 = 0xffffffff;
-    for (let i: i32 = 0; i < len; i++) {
-      sum ^= <u32>t[i];
-      for (let bit: i32 = 0; bit < 8; bit++) {
-        const mask: u32 = (sum & 1) != 0 ? 0xffffffff : 0;
-        sum = (sum >> 1) ^ (0xedb88320 & mask);
-      }
-    }
-    return ~sum;
-  }
-
-  private static putCrc(t: Uint8Array, at: i32): i32 {
-    if (at + sizeof<u32>() > t.length) return -1;
-    const sum: u32 = AuthoredWorld.crc(t, at);
-    for (let i: i32 = 0; i < sizeof<u32>(); i++) t[at + i] = <u8>(sum >> (i * 8));
-    return at + sizeof<u32>();
-  }
-
   /** Write every authored field in the pinned record order and return the
    * byte count (record + CRC), or -1 if the caller's buffer is too short. */
   encode(target: Uint8Array): i32 {
     let at: i32 = 0;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_SCREEN, this.screen);
+    at = putU8(target, at, st.STATE_CORE_ID_SCREEN, this.screen);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_PLAYING, this.playing);
+    at = putU8(target, at, st.STATE_CORE_ID_PLAYING, this.playing);
     if (at < 0) return -1;
-    at = AuthoredWorld.putI16(target, at, st.STATE_CORE_ID_SELECTION, this.selection);
+    at = putI16(target, at, st.STATE_CORE_ID_SELECTION, this.selection);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU32(target, at, st.STATE_CORE_ID_MEDIA_POS, this.mediaPos);
+    at = putU32(target, at, st.STATE_CORE_ID_MEDIA_POS, this.mediaPos);
     if (at < 0) return -1;
-    at = AuthoredWorld.putI32(target, at, st.STATE_CORE_ID_MEDIA_DUR, this.mediaDur);
+    at = putI32(target, at, st.STATE_CORE_ID_MEDIA_DUR, this.mediaDur);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_SEEK, this.seek);
+    at = putU8(target, at, st.STATE_CORE_ID_SEEK, this.seek);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_SCRUB, this.scrub);
+    at = putU8(target, at, st.STATE_CORE_ID_SCRUB, this.scrub);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_VOLUME, this.volume);
+    at = putU8(target, at, st.STATE_CORE_ID_VOLUME, this.volume);
     if (at < 0) return -1;
-    at = AuthoredWorld.putI16(target, at, st.STATE_CORE_ID_QUEUE_INDEX, this.queueIndex);
+    at = putI16(target, at, st.STATE_CORE_ID_QUEUE_INDEX, this.queueIndex);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_CORE_ID_QUEUE_COUNT, this.queueCount);
+    at = putU16(target, at, st.STATE_CORE_ID_QUEUE_COUNT, this.queueCount);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_REPEAT, this.repeat);
+    at = putU8(target, at, st.STATE_CORE_ID_REPEAT, this.repeat);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_PACK_STATUS, this.packStatus);
+    at = putU8(target, at, st.STATE_CORE_ID_PACK_STATUS, this.packStatus);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_CORE_ID_PACK_COUNT, this.packCount);
+    at = putU16(target, at, st.STATE_CORE_ID_PACK_COUNT, this.packCount);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_CORE_ID_COVER_ID, this.coverId);
+    at = putU16(target, at, st.STATE_CORE_ID_COVER_ID, this.coverId);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_REASON, this.reason);
+    at = putU8(target, at, st.STATE_CORE_ID_REASON, this.reason);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_NAV_SCREEN, this.navScreen);
+    at = putU8(target, at, st.STATE_CORE_ID_NAV_SCREEN, this.navScreen);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_NAV_ZONE, this.navZone);
+    at = putU8(target, at, st.STATE_CORE_ID_NAV_ZONE, this.navZone);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_CORE_ID_NAV_ANGLE_BAM16, this.navAngleBam16);
+    at = putU16(target, at, st.STATE_CORE_ID_NAV_ANGLE_BAM16, this.navAngleBam16);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_CORE_ID_NAV_SEQ, this.navSeq);
+    at = putU16(target, at, st.STATE_CORE_ID_NAV_SEQ, this.navSeq);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_CORE_ID_NAV_RADIUS, this.navRadius);
+    at = putU16(target, at, st.STATE_CORE_ID_NAV_RADIUS, this.navRadius);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_NAV_HIT_SECTOR, this.navHitSector);
+    at = putU8(target, at, st.STATE_CORE_ID_NAV_HIT_SECTOR, this.navHitSector);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_NAV_HIT_TARGET, this.navHitTarget);
+    at = putU8(target, at, st.STATE_CORE_ID_NAV_HIT_TARGET, this.navHitTarget);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_CORE_ID_NAV_HIT_ACTION, this.navHitAction);
+    at = putU8(target, at, st.STATE_CORE_ID_NAV_HIT_ACTION, this.navHitAction);
     if (at < 0) return -1;
     /* The leafOS-authored state_host fields travel in the SAME TLV+CRC record,
      * in id order. Host-fact ids (73,74,80..84) are read-only and never
      * encoded here. */
-    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_MEDIA_STATUS, this.hostMediaStatus);
+    at = putU8(target, at, st.STATE_HOST_ID_MEDIA_STATUS, this.hostMediaStatus);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU32(target, at, st.STATE_HOST_ID_MEDIA_RELEASE_ID, this.hostMediaReleaseId);
+    at = putU32(target, at, st.STATE_HOST_ID_MEDIA_RELEASE_ID, this.hostMediaReleaseId);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_HOST_ID_MEDIA_TRACK_NO, this.hostMediaTrackNo);
+    at = putU16(target, at, st.STATE_HOST_ID_MEDIA_TRACK_NO, this.hostMediaTrackNo);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_HOST_ID_QUEUE_INDEX, this.hostQueueIndex);
+    at = putU16(target, at, st.STATE_HOST_ID_QUEUE_INDEX, this.hostQueueIndex);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU16(target, at, st.STATE_HOST_ID_QUEUE_COUNT, this.hostQueueCount);
+    at = putU16(target, at, st.STATE_HOST_ID_QUEUE_COUNT, this.hostQueueCount);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_QUEUE_REPEAT, this.hostQueueRepeat);
+    at = putU8(target, at, st.STATE_HOST_ID_QUEUE_REPEAT, this.hostQueueRepeat);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_QUEUE_CONTEXT, this.hostQueueContext);
+    at = putU8(target, at, st.STATE_HOST_ID_QUEUE_CONTEXT, this.hostQueueContext);
     if (at < 0) return -1;
-    at = AuthoredWorld.putU8(target, at, st.STATE_HOST_ID_MEDIA_REFUSAL, this.hostMediaRefusal);
+    at = putU8(target, at, st.STATE_HOST_ID_MEDIA_REFUSAL, this.hostMediaRefusal);
     if (at < 0) return -1;
-    return AuthoredWorld.putCrc(target, at);
+    return putCrc(target, at);
   }
 }
 

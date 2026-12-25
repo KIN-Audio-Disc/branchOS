@@ -17,12 +17,7 @@ import * as st from "./generated/state.generated";
 import { copyStateLanes } from "./state_lane_io";
 import { NavResolver, NavStack, HIT_SECTOR_HOLD } from "./nav";
 import { LK_NAV_SCREEN_HOME } from "./generated/nav.generated";
-import {
-  CURSOR_PRESENTATION, CursorPresentation
-} from "./sound/playing-view";
 import { U32, I32, Slot, i32FromU8 } from "./types";
-
-export { CURSOR_PRESENTATION, CursorPresentation };
 
 export const SCREEN_COUNT: Slot = 6;
 export const PRESENT_DIVISOR: I32 = 2;
@@ -89,7 +84,6 @@ export class KestrelRouter {
         <i32>world.motionBytes.dataStart, world.motionBytes.length,
         st.STATE_LANE_MOTION);
       world.parseMotion(world.motionBytes, motionLen > 0 ? motionLen : 0);
-      CURSOR_PRESENTATION.observe(world.bytes, world.len);
       PRESENTATION.draw(g, world, tick, PAGES, route);
     }
   }

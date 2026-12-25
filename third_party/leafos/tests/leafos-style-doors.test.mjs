@@ -591,8 +591,10 @@ test('HOME ring labels: seven rotated sector names on the ring edge', async () =
   const len = guest.exports.present(0);
   const stream = frameBytes(guest, len);
   const texts = frameTexts(stream);
-  assert.equal(texts.length, 8,
-    'seven ring labels, one per declared sector, plus the centred KIN run');
+  /* Phase 1 StreetPass adds one avatar readout run (NO_AUTHORITY with no
+   * consented host label) after KIN, on the same frozen text door. */
+  assert.equal(texts.length, 9,
+    'seven ring labels, the centred KIN run, and the avatar readout refusal');
 
   const nAt = fieldOff('text', 'n');
   const angleAt = fieldOff('text', 'angle_bam16');

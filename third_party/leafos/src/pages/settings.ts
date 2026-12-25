@@ -1,15 +1,16 @@
-/* pages/settings.ts — SETTINGS on the framework: List + Toggle rows + Slider.
+/* pages/settings.ts — SETTINGS on the framework: ArcList toggles + AlongArc slider.
  *
- * The four layer rows are one List of Toggle rows (each bound to a shell gate
- * byte); the crossfade readout is a Slider in the value mode reading the
- * typed registry; the indicator bar is the page's Painter over the extended
- * state_host model (status id 70, position id 73), never the frozen legacy
- * state_core media fields. The ring declarations stay the nav/action source.
+ * The four layer rows are one ArcList of Toggle sectors (each bound to a shell
+ * gate byte); the crossfade readout is a Slider placed by AlongArc in the
+ * value mode reading the typed registry; the indicator bar is the page's
+ * Painter over the extended state_host model (status id 70, position id 73),
+ * never the frozen legacy state_core media fields. The ring declarations stay
+ * the nav/action source.
  */
 import { Graphics } from "../graphics";
-import { World, TOKEN_SELECTION, LAYER_ORDER } from "../world";
+import { World, LAYER_ORDER } from "../world";
 import { SketchPage } from "./interface";
-import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_RING, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
+import { LAYERS, LAYER_BACKGROUND, LAYER_PAGE, LAYER_TEXT, LAYER_INDICATOR, NO_SCOPE } from "../layers";
 import { RingSector, RingActions, RingComponent, PageDecl } from "./ring";
 import { Device } from "../device";
 import { Albatross } from "../albatross";
@@ -17,16 +18,19 @@ import * as sk from "../generated/sketch.generated";
 import {
   CROSSFADE_STEP, CROSSFADE_FADE_MS_PER_UNIT, TRANSPORT_PLAYING
 } from "../sound/transport";
+import { deg, I32 } from "../types";
 import { ViewSpec, Painter } from "../ui/view";
 import {
   ViewNode, NodePool, NODE_CONTAINER, NODE_HIT, NODE_PRIMITIVE,
-  TAG_PAGE_WASH, TAG_RING_HIT, TAG_RING_SECTOR, TAG_LIST, TAG_ROW,
-  TAG_LABEL, TAG_SLIDER, TAG_CUSTOM, NF_NO_PAINT, NF_HIT_ONLY
+  TAG_PAGE_WASH, TAG_ARCLIST, TAG_ROW, TAG_LABEL, TAG_SLIDER, TAG_CUSTOM,
+  TAG_NONE, NF_NO_PAINT, NF_HIT_ONLY
 } from "../ui/node";
-import { Environment, envR, envG, envB, RING_INNER, RING_OUTER } from "../ui/env";
+import { Environment } from "../ui/env";
+import { polarToXY } from "../ui/polar";
 import {
-  LAYOUT_ZSTACK, LAYOUT_RING, LAYOUT_LIST, LIST_MODE_SETTINGS
+  LAYOUT_POLAR_RADIAL, LAYOUT_ARCLIST, LAYOUT_POLAR_ALONGARC
 } from "../ui/layout";
+import { ARCLIST_MODE_TOGGLE } from "../ui/components/polar";
 import { renderLayer } from "../ui/render";
 import { SliderPainter, SLIDER_MODE_VALUE } from "../ui/components/controls";
 
@@ -34,6 +38,11 @@ import { SliderPainter, SLIDER_MODE_VALUE } from "../ui/components/controls";
  * the page names it once, not in every gesture. CROSSFADE_STEP and the
  * crossfade ms-per-unit constant come from the sound model. */
 const CROSSFADE_KEY: i32 = 0;
+const TOGGLE_INNER_R: i32 = 24;
+const TOGGLE_OUTER_R: i32 = 96;
+const READOUT_R: i32 = 90;
+const READOUT_START: I32 = deg(300);
+const READOUT_STEP: I32 = deg(60);
 
 /* Page-owned ring: angles in degrees (0 at 12 o'clock, clockwise) and links.
  * `id` names the hit sector; `target` is where a tap leads (empty = stay);
@@ -92,24 +101,25 @@ export class SettingsPage implements SketchPage, Painter {
 
   constructor() {
     const root = this.view.root;
-    this.view.node(root).layoutId = LAYOUT_ZSTACK;
+    this.view.node(root).layoutId = LAYOUT_POLAR_RADIAL;
     this.view.addChild(root, NODE_PRIMITIVE, TAG_PAGE_WASH, LAYER_BACKGROUND);
 
+    /* Allocated before the sector rows so a row's polar hit wins the deepest
+     * fallback over this full-panel painter node. */
+    this.indicatorId = this.view.addChild(root, NODE_PRIMITIVE, TAG_CUSTOM, LAYER_INDICATOR);
+    this.view.node(this.indicatorId).painter = this.view.addPainter(this);
 
-    const list = this.view.addChild(root, NODE_CONTAINER, TAG_LIST, LAYER_PAGE);
+    const list = this.view.addChild(root, NODE_CONTAINER, TAG_ARCLIST, LAYER_PAGE);
     const ln = this.view.node(list);
-    ln.layoutId = LAYOUT_LIST;
-    ln.p0 = LIST_MODE_SETTINGS;
-    ln.p1 = 24;  /* row x */
-    ln.p2 = 192; /* row width */
-    ln.p3 = 6;   /* row corner radius */
-    ln.p4 = 24;  /* row height */
-    ln.p5 = 12;  /* row gap */
-    ln.p6 = 48;  /* first row y */
+    ln.layoutId = LAYOUT_ARCLIST;
+    ln.p0 = TOGGLE_INNER_R;
+    ln.p1 = TOGGLE_OUTER_R;
+    ln.p2 = ARCLIST_MODE_TOGGLE;
     for (let i = 0; i < LAYER_ORDER.length; i++) {
       const rid = this.view.addChild(list, NODE_HIT, TAG_ROW, LAYER_PAGE);
       const rn = this.view.node(rid);
       rn.p0 = i; /* layer gate slot */
+      rn.p1 = 14; /* on-state pip diameter */
       rn.flags |= NF_NO_PAINT | NF_HIT_ONLY;
     }
 
@@ -121,17 +131,25 @@ export class SettingsPage implements SketchPage, Painter {
     lln.p3 = 2;
 
     /* One NUMERIC row bound to the get door; the set door is the ring pair
-     * above. It draws from the registry, never a page-local counter. */
-    const slider = this.view.addChild(root, NODE_PRIMITIVE, TAG_SLIDER, LAYER_TEXT);
+     * above. AlongArc places its text anchor on the same polar ray that
+     * SliderPainter reads from p1/p2, and checks the chord width at layout. */
+    const arc = this.view.addChild(root, NODE_CONTAINER, TAG_NONE, LAYER_TEXT);
+    const an = this.view.node(arc);
+    an.layoutId = LAYOUT_POLAR_ALONGARC;
+    an.p0 = READOUT_R;
+    an.p1 = READOUT_START;
+    an.p2 = READOUT_STEP;
+
+    const anchor = polarToXY(READOUT_R << 16, READOUT_START);
+    const slider = this.view.addChild(arc, NODE_PRIMITIVE, TAG_SLIDER, LAYER_TEXT);
     const sn = this.view.node(slider);
     sn.p0 = CROSSFADE_KEY;
-    sn.p1 = 204;
-    sn.p2 = 64;
+    sn.p1 = anchor.x >> 16;
+    sn.p2 = anchor.y >> 16;
     sn.p3 = 20;
+    sn.iw = 8 << 16;
+    sn.ih = 8 << 16;
     sn.painter = this.view.addPainter(new SliderPainter(SLIDER_MODE_VALUE));
-
-    this.indicatorId = this.view.addChild(root, NODE_PRIMITIVE, TAG_CUSTOM, LAYER_INDICATOR);
-    this.view.node(this.indicatorId).painter = this.view.addPainter(this);
   }
 
   /* The indicator reads the extended state_host model: transport status

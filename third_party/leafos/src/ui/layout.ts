@@ -1504,7 +1504,10 @@ export class ArcListLayout implements PolarLayout {
   sizeThatFits(proposal: PolarProposal, subviews: LayoutSubviews,
                cache: LayoutCache): PolarSize {
     const out = cache.acquirePolarSize();
-    out.radial = proposal.r_out - proposal.r_in;
+    const n = subviews.parent();
+    const rIn = n.p0 > 0 ? n.p0 << 16 : proposal.r_in;
+    const rOut = n.p1 > 0 ? n.p1 << 16 : proposal.r_out;
+    out.radial = rOut - rIn;
     out.span = proposal.a1 - proposal.a0;
     if (out.span <= 0) out.span = BAM_TURN;
     cache.releasePolarSize();
@@ -1518,11 +1521,15 @@ export class ArcListLayout implements PolarLayout {
     const a0 = bounds.a0;
     const span: I32 = bounds.a1 - bounds.a0 > 0 ? bounds.a1 - bounds.a0 : BAM_TURN;
     const step: I32 = span / count;
+    /* An explicit band on the ArcList node (p0 inner, p1 outer in px) lets a
+     * Radial parent offer a box bounds without collapsing the annular rows. */
+    const rIn: I32 = node.p0 > 0 ? node.p0 << 16 : bounds.r_in;
+    const rOut: I32 = node.p1 > 0 ? node.p1 << 16 : bounds.r_out;
     for (let i = 0; i < count; i++) {
       const childId = subviews.childId(i);
       if (childId == NO_NODE) continue;
       const reg = cache.acquirePolarRegion();
-      reg.setSector(bounds.r_in, bounds.r_out, a0 + i * step, step);
+      reg.setSector(rIn, rOut, a0 + i * step, step);
       reg.sector = i;
       placePolarNode(subviews.pool, childId, reg, proposal, subviews.env, cache);
       cache.releasePolarRegion();

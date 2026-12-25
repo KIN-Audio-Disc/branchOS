@@ -33,6 +33,7 @@ getters (`src/world.ts`); the machines publish through `worldAuthored`
 | M12 | User library | core user image (`LU01`) + pages | liked bitset, playlists, history, record ordinal |
 | M13 | Settings | core registry + `src/pages/settings.ts` | typed rows, crossfade, ping-pong intent |
 | M14 | World store | `src/world_author.ts` | the one typed store, defaults, TLV+CRC encode |
+| M15 | StreetPass avatar & charts | `src/streetpass/store.ts`, `avatar.ts`, `charts.ts`, `src/pages/home.ts`, `src/pages/history.ts` | AS-only consent-gated avatar facts, bounded encounter summary, derived chart rows |
 
 ---
 
@@ -343,6 +344,37 @@ id passed to `authoredSet` is ignored.
 
 ---
 
+## M15. StreetPass avatar & charts — `src/streetpass/`
+
+**Owns.** One local owner's AS-only profile facts (`consent`, three top genres,
+region, birthday) and a bounded, deduplicated receiver-side encounter SUMMARY
+(8 peers keyed by `(pubkey_hash, avatar_digest, transport)`, six histogram
+buckets, last-seen ticks, partial flag). Derives the consent-gated HOME avatar
+readout from the zero-copy `state_host.label` bytes (`world.bytes` /
+`world.labelAt` / `world.labelLen`) and the confirmed state_host media
+model, and six HISTORY `ArcList` chart rows (now-playing authority, three
+consent-gated genre ranks, encounter histogram peak, last-seen) from confirmed
+host facts + that summary. `@gift` on HOME records the AS-only encounter INTENT
+and answers the named `PAWR_TRANSPORT_UNSUPPORTED` refusal.
+
+**Does not own.** Any wire opcode, `ops.json` field, generated `state_host` id,
+state lane TLV field, nav table, second listening history store, or PaWr RF
+claim. The installed Apollo510L BTDM controller has no PaWr: a real exchange
+needs a vendor-signed BLE 5.4 controller and owner flash/HIL/RF.
+
+**States.** Consent bits (birthday and region default OFF); encounter authority
+`NO_AUTHORITY` (1), `PARTIAL_PROFILE` (6) for legacy adv-lite chunk 0, or
+`NONE` (0). Dedupe keeps latest `seen_at_ticks` and highest-consent version;
+replay is `REPLAY_REJECTED` (7), a ninth peer `STORE_FULL` (5).
+
+**Legal transitions.** `setAvatar` refuses an out-of-range mask or clears
+region/birthday consent when their values are absent; `recordEncounter`
+refuses invalid transport/consent/genre, dedupes known tuples and updates the
+histogram only on acceptance; `encounterIntent` names the transport refusal
+without incrementing `encounterCount`. All named refusals are surfaced in the
+HOME/HISTORY text layer (`NO_AUTHORITY`, `PARTIAL_PROFILE`,
+`PAWR_TRANSPORT_UNSUPPORTED` via host observability probes).
+
 ## The edge table — how they meet
 
 `→` reads "is read by". Each row is one line: writer, reader, invariant across
@@ -375,6 +407,8 @@ the boundary.
 | E23 | nav hit → sector action | core nav record | page ring dispatch | one hit per `nav_seq`; hold/medallion/self-link navigates nowhere |
 | E24 | authored store → `worldAuthored` | `world_author.ts` encode | host shell | TLV+CRC matches the pinned ids/widths; host-fact ids absent; short buffer refuses |
 | E25 | authored encode → sound publish | `syncSoundFacts` then `encode` in `src/entry.ts` | shell mirror | published fields are the machines' current facts, not a stale lane copy |
+| E26 | `state_host.label` + confirmed media facts → Avatar readout | host lane | `src/streetpass/avatar.ts` → `src/pages/home.ts` | zero-copy label span, every poster field gated by its consent bit, birthday/region default OFF |
+| E27 | AS-only encounter summary → Charts | host AS-only guest exports | `src/streetpass/charts.ts` → `src/pages/history.ts` | six derived rows, never a second history store; `NO_AUTHORITY` / `PARTIAL_PROFILE` named when encounter authority is missing or partial |
 
 ## The defect register
 
@@ -433,6 +467,11 @@ Numbered, with the visible consequence and current status.
    build static view specs at init and keep `RING`/`ROWS` as their
    declarations. *Consequence:* new pages compose components/environment
    defaults instead of duplicating layout literals.
+11. **No PaWr transport in Phase 1.** The installed BTDM v1.4.0 has no PaWr
+    support. *Status:* **OPEN** — the AS-only codec/store/UI exist with the
+    named `PAWR_TRANSPORT_UNSUPPORTED` refusal; real on-device exchange needs
+    a vendor-signed BLE 5.4 controller plus owner flash/HIL/RF. *Consequence:*
+    a `@gift` tap emits an intent only and never claims a reception.
 10. **No host buffer-health/underrun state.** The transport six states
     describe what may be claimed, not the audio pipeline (loading, refill,
     DMA). *Status:* **OPEN** — audit §6.5 item 3; a future `buffering`/

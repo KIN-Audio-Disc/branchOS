@@ -19,9 +19,9 @@ now derived, never edited:
         copied verbatim, with this template's additions spliced in from the
         hand-written `platform/wasm/player_api.local.inc`.
   * src/generated/guest_wasm.inc
-        The pinned leafOS v0.41.0 creative guest as C bytes, derived from
+        The pinned leafOS v0.41.1 creative guest as C bytes, derived from
         third_party/leafos/dist/leafos-creative.wasm and its pin JSON. The
-        device flash and the host WAMR test instantiate the same 90,947 B.
+        device flash and the host WAMR test instantiate the same 104,960 B.
   * src/generated/leafos_core_wasm.inc
         The pinned leafOS v0.41.0 core wasm as C bytes, derived from
         third_party/leafos/dist/leafos-core.wasm and its pin JSON. It has zero

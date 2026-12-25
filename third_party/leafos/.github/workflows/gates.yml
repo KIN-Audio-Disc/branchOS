@@ -131,6 +131,22 @@ jobs:
             echo "::error::submodule is not at the recorded commit"
             exit 1
           fi
+      # scripts/gate.sh verifies the emitted AS contract view with the ONE
+      # emitter in KIN-AGENTS/tools/contract-emitter, resolved at ../../KIN-AGENTS.
+      # KIN-AGENTS is private, so the cross-repo token materialises that pinned
+      # sibling checkout; the emitter stays single-authority, never duplicated.
+      - name: Check out the pinned KIN-AGENTS contract emitter
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/two1zero3/KIN-AGENTS.git" ../../KIN-AGENTS
+          git -C ../../KIN-AGENTS checkout --detach 3d7cc1b
+          git -C ../../KIN-AGENTS rev-parse HEAD
+          # The emitter reads authorities through a workspace root; materialise
+          # only this consumer root beside the other workspace roots.
+          mkdir -p /tmp/kin-contract-ws/FIRMWARE
+          ln -s "$GITHUB_WORKSPACE" /tmp/kin-contract-ws/FIRMWARE/leafOS
+          echo "KIN_CONTRACT_WORKSPACE=/tmp/kin-contract-ws" >> "$GITHUB_ENV"
       - name: the one host gate (clean build, ctest, node suite)
         # Single authority: gate.sh runs the clean configure/build, full ctest,
         # the full node suite (every tests/*.test.mjs row) and the design-skip

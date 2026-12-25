@@ -17,10 +17,9 @@
  */
 
 import * as sk from "./generated/sketch.generated";
-import {
-  TRANSPORT, UNKNOWN_TIME_MS, REFUSAL_NO_AUTHORITY
-} from "./sound/transport";
+import { TRANSPORT, REFUSAL_NO_AUTHORITY } from "./sound/transport";
 import { QUEUE } from "./sound/queue";
+import { syncSoundFacts } from "./world_author";
 
 /** The authority's UNKNOWN sentinel, passed through unchanged. */
 export const UNKNOWN_MS: i32 = -1;
@@ -78,23 +77,17 @@ export class Albatross {
       TRANSPORT.adoptAuthorityLoad(<u32>releaseId, <u16>trackNo, durationMs);
     else
       TRANSPORT.recordRefusal(REFUSAL_NO_AUTHORITY);
+    syncSoundFacts();
     return answer;
   }
 
-  /* Whole seconds already projected into lk_media_set. An unmeasured duration
-   * reads -1 here, never 0: the conversion happens once, in the host. The
-   * answer is fed into the leafOS transport machine as a host FACT. */
-  durationSeconds(): i32 {
-    const v: i32 = rawMediaDuration();
-    TRANSPORT.reportDuration(v < 0 ? UNKNOWN_TIME_MS : v * 1000);
-    return v;
-  }
-  positionSeconds(): i32 {
-    const v: i32 = rawMediaPosition();
-    if (v < 0) TRANSPORT.reportPosition(UNKNOWN_TIME_MS);
-    else TRANSPORT.reportPosition(v * 1000);
-    return v;
-  }
+  /* Legacy whole-second projections behind the host's one-shot doors. They
+   * are NOT the ring clock and NOT transport authorities: confirmed host
+   * facts arrive through state_host ids 73/74/80 and are adopted by
+   * TRANSPORT.adoptHostFacts once per present. Kept only as compatibility
+   * readbacks for a host that still binds these two doors. */
+  durationSeconds(): i32 { return rawMediaDuration(); }
+  positionSeconds(): i32 { return rawMediaPosition(); }
 
   /* Ask the host to flip play/pause through noctilio's one authority. The
    * answer is 1 (now playing), 0 (now paused) or NO_AUTHORITY; it is a host
@@ -102,18 +95,25 @@ export class Albatross {
   toggle(): i32 {
     const answer: i32 = rawToggle();
     TRANSPORT.reportHostPlaying(answer);
+    syncSoundFacts();
     return answer;
   }
 
-  /* NEXT / PREV: advance the leafOS queue when it holds entries, then emit
-   * the host intent through the authority's queue door. */
+  /* NEXT / PREV: advance the leafOS queue when it holds entries, clear any
+   * in-flight seek, then emit the host intent and publish the transport. */
   next(): i32 {
+    TRANSPORT.cancelPendingSeek();
     if (QUEUE.count > 0) QUEUE.next();
-    return sk.queueNext();
+    const answer: i32 = sk.queueNext();
+    syncSoundFacts();
+    return answer;
   }
   prev(): i32 {
+    TRANSPORT.cancelPendingSeek();
     if (QUEUE.count > 0) QUEUE.prev();
-    return sk.queuePrev();
+    const answer: i32 = sk.queuePrev();
+    syncSoundFacts();
+    return answer;
   }
 
   /* Pack-backed readbacks, deliberately unmounted here: 0 means no audio

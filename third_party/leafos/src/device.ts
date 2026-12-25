@@ -12,7 +12,7 @@
  */
 import * as sk from "./generated/sketch.generated";
 import {
-  TRANSPORT, SEEK_STEP, CROSSFADE_STEP, CROSSFADE_FADE_MS_PER_UNIT
+  TRANSPORT, REFUSAL_NONE, SEEK_STEP, CROSSFADE_STEP, CROSSFADE_FADE_MS_PER_UNIT
 } from "./sound/transport";
 import { QUEUE } from "./sound/queue";
 import { syncSoundFacts } from "./world_author";
@@ -39,11 +39,13 @@ export class Device {
    * queue — and the page shows END OF QUEUE rather than pretending the track
    * changed. */
   nextTrack(): void {
+    TRANSPORT.cancelPendingSeek();
     if (QUEUE.count > 0) QUEUE.next();
     sk.queueNext();
     syncSoundFacts();
   }
   prevTrack(): void {
+    TRANSPORT.cancelPendingSeek();
     if (QUEUE.count > 0) QUEUE.prev();
     sk.queuePrev();
     syncSoundFacts();
@@ -59,9 +61,17 @@ export class Device {
     if (rec >= 0) sk.likedToggle(rec);
   }
 
-  /* The seek AXIS is position only, and the relative form reads the live value
-   * inside one verb (the core's own readback), so no caller mirrors it. */
-  seek(steps: i32): void { sk.seekSet(sk.seekValue() + steps); }
+  /* SEEK is one command through the ONE transport machine. It validates the
+   * loaded track and known duration, arms a bounded pendingSeek and emits
+   * sk.seekSet(axis) ONCE; a refusal or a coalesced tap emits nothing. */
+  seek(steps: i32): void {
+    const refusal: i32 = TRANSPORT.commandSeek(steps);
+    if (refusal == <i32>REFUSAL_NONE) {
+      const axis: i32 = TRANSPORT.takeSeekCommand();
+      if (axis >= 0) sk.seekSet(axis);
+    }
+    syncSoundFacts();
+  }
 
   /* The remainder of the transport surface: the repeat mode (an out-of-range
    * mode is IGNORED by the core, so a page reads queueRepeat() back rather

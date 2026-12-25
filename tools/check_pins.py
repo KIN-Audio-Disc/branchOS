@@ -190,16 +190,16 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafOS.git",
-        commit="9d08d1a97e9ee6f429cbbb18687f99b632d114a8",
-        tag="v0.41.0",
+        commit="50a84f907dd975b8ad9afbf459985ab4dfb7e718",
+        tag="v0.41.1",
         vendored="third_party/leafos",
         tag_note=(
-            "C-free leafOS v0.41.0 release commit (UI-framework tree): the "
+            "C-free leafOS v0.41.1 release tag commit (UI-framework tree): the "
             "TypeScript guest and its dist/*.wasm pins only (no C core TU), "
             "handshake 524374 (86 doors: 79 core imports + 7 host helpers), "
-            "40-import 90,947 B guest with the 21-field state_host model. "
-            "Pinned by commit from the release-v0.41.0 lane; the owner tags "
-            "v0.41.0 and the cascade re-pins to the tag."
+            "40-import 104,960 B creative guest (INPUT_CAP 4096, 2/2 FIXED pages) "
+            "carrying Option A transport and StreetPass AS views; fixes the "
+            "v0.41.0 2-page instantiation trap without moving the v0.41.0 tag."
         ),
     ),
     Pin(
