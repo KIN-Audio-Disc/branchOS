@@ -234,50 +234,59 @@ int hci_le_remove_iso_data_path(uint16_t conn_handle, uint8_t path_dir);
 
 /* =====================================================================
  * BLE 5.0+ features — Extended Advertising, Periodic Advertising,
- * Extended Scanning, PA List, CTE (AoA/AoD)
+ * Extended Scanning, PA List, PAwR (BT Core Spec wire formats)
  *
- * Opcodes verified against the BTDM v1.4.0 controller's LE host HCI
- * table at 0x5bca8. These are CEVA/RW opcodes (may differ from Core
- * Spec standard numbering).
+ * Opcodes are the standard LE OCF values verified against BTDM v1.4.0's
+ * host-facing LE HCI table at 0x5bca8. Earlier comments in this header
+ * were off by four for the 0x203A-0x204A block and mislabeled 0x2082-
+ * 0x2084 as CTE commands; the controller's handlers at 0x22b60/0x2474c/
+ * 0x247c8/0x25f8c/0x22800 are the BLE 5.4 PAwR commands below.
  * ===================================================================== */
 
-/* -- Extended advertising (BT Core Spec wire formats, CEVA opcodes) -- */
+/* -- Extended advertising -- */
 #define HCI_LE_SET_EXT_ADV_PARAMS 0x2036
 #define HCI_LE_SET_EXT_ADV_DATA 0x2037
 #define HCI_LE_SET_EXT_SCAN_RSP_DATA 0x2038
 #define HCI_LE_SET_EXT_ADV_ENABLE 0x2039
 
 /* -- Periodic advertising -- */
-#define HCI_LE_SET_PERIODIC_ADV_PARAMS 0x203A
-#define HCI_LE_SET_PERIODIC_ADV_DATA 0x203B
-#define HCI_LE_SET_PERIODIC_ADV_ENABLE 0x203C
+#define HCI_LE_SET_PERIODIC_ADV_PARAMS 0x203E
+#define HCI_LE_SET_PERIODIC_ADV_DATA 0x203F
+#define HCI_LE_SET_PERIODIC_ADV_ENABLE 0x2040
 
-/* -- Extended scanning -- */
-#define HCI_LE_SET_EXT_SCAN_PARAMS 0x203D
-#define HCI_LE_SET_EXT_SCAN_ENABLE 0x203E
-#define HCI_LE_EXT_CREATE_CONN 0x203F
+/* -- Extended scanning / connection -- */
+#define HCI_LE_SET_EXT_SCAN_PARAMS 0x2041
+#define HCI_LE_SET_EXT_SCAN_ENABLE 0x2042
+#define HCI_LE_EXT_CREATE_CONN 0x2043
+#define HCI_LE_EXT_CREATE_CONN_V2 0x2085
 
 /* -- Periodic advertising sync / PA list -- */
-#define HCI_LE_PERIODIC_ADV_CREATE_SYNC 0x2040
-#define HCI_LE_PERIODIC_ADV_CREATE_SYNC_CANCEL 0x2041
-#define HCI_LE_PERIODIC_ADV_TERMINATE_SYNC 0x2042
-#define HCI_LE_ADD_DEVICE_TO_PA_LIST 0x2043
-#define HCI_LE_REMOVE_DEVICE_FROM_PA_LIST 0x2044
-#define HCI_LE_CLEAR_PA_LIST 0x2045
-#define HCI_LE_READ_PA_LIST_SIZE 0x2046
-#define HCI_LE_READ_TX_POWER 0x2047
-#define HCI_LE_READ_RF_PATH_COMP 0x2048
-#define HCI_LE_WRITE_RF_PATH_COMP 0x2049
+#define HCI_LE_PERIODIC_ADV_CREATE_SYNC 0x2044
+#define HCI_LE_PERIODIC_ADV_CREATE_SYNC_CANCEL 0x2045
+#define HCI_LE_PERIODIC_ADV_TERMINATE_SYNC 0x2046
+#define HCI_LE_ADD_DEVICE_TO_PA_LIST 0x2047
+#define HCI_LE_REMOVE_DEVICE_FROM_PA_LIST 0x2048
+#define HCI_LE_CLEAR_PA_LIST 0x2049
+#define HCI_LE_READ_PA_LIST_SIZE 0x204A
+#define HCI_LE_READ_TX_POWER 0x204B
+#define HCI_LE_READ_RF_PATH_COMP 0x204C
+#define HCI_LE_WRITE_RF_PATH_COMP 0x204D
+#define HCI_LE_SET_PERIODIC_ADV_RX_ENABLE 0x2059
 
-/* -- CTE (AoA/AoD) -- */
-#define HCI_LE_SET_CONNLESS_CTE_TX_ENABLE 0x207B
-#define HCI_LE_SET_CONNLESS_CTE_RX_PARAMS 0x207C
-#define HCI_LE_SET_CONNLESS_CTE_TX_PARAMS 0x207D
-#define HCI_LE_SET_CONNLESS_IQ_SAMPLING_ENABLE 0x207E
-#define HCI_LE_SET_CONN_CTE_RX_PARAMS 0x207F
-#define HCI_LE_SET_CONN_CTE_TX_PARAMS 0x2082
-#define HCI_LE_SET_ANTENNA_CONFIGURATION 0x2083
-#define HCI_LE_SET_PERIODIC_ADV_RX_ENABLE 0x2084
+/* -- PAwR (BLE 5.4 Periodic Advertising with Responses) --
+ * BTDM v1.4.0 advertises feature bits 43 (advertiser) and 44 (scanner):
+ * the installed feature bitmap byte 5 is 0x19 (bits 40, 43, 44 set).
+ * Handlers verified in the controller raw image:
+ *   0x2082 -> 0x22b60  Set Periodic Advertising Subevent Data
+ *   0x2083 -> 0x2474c  Set Periodic Advertising Response Data
+ *   0x2084 -> 0x247c8  Set Periodic Sync Subevent
+ *   0x2085 -> 0x25f8c  Extended Create Connection v2
+ *   0x2086 -> 0x22800  Set Periodic Advertising Parameters v2
+ */
+#define HCI_LE_SET_PER_ADV_SUBEVENT_DATA 0x2082
+#define HCI_LE_SET_PER_ADV_RESPONSE_DATA 0x2083
+#define HCI_LE_SET_PER_SYNC_SUBEVENT 0x2084
+#define HCI_LE_SET_PER_ADV_PARAMS_V2 0x2086
 
 /* -- Misc -- */
 #define HCI_LE_READ_LOCAL_FEATURES 0x2003
@@ -336,14 +345,27 @@ typedef struct {
     uint8_t adv_sid;
 } hci_le_pa_list_entry_t;
 
-/* -- CTE params -- */
+/* -- PAwR Periodic Advertising Parameters v2 (12-byte payload) -- */
 typedef struct {
-    uint8_t cte_type;              /* 0=AoA, 1=AoD-1us, 2=AoD-2us */
-    uint8_t cte_min_len;           /* in 8 us units */
-    uint8_t cte_slot_config;       /* AoD: bitmask of antenna switching slots */
-    uint8_t switching_pattern_len; /* number of antenna IDs */
-    const uint8_t *antenna_ids;    /* array of antenna IDs, may be NULL if len=0 */
-} hci_le_cte_params_t;
+    uint8_t adv_handle;
+    uint16_t interval_min;         /* 1.25 ms units */
+    uint16_t interval_max;         /* 1.25 ms units */
+    uint16_t adv_properties;       /* bit6 = include TxPower; 0 for KIN */
+    uint8_t num_subevents;         /* 0 = periodic broadcaster without responses */
+    uint8_t subevent_interval;     /* 1.25 ms units, min 6 (7.5 ms) */
+    uint8_t response_slot_delay;   /* 1.25 ms units */
+    uint8_t response_slot_spacing; /* 0.125 ms units, min 2 (0.25 ms) */
+    uint8_t num_response_slots;
+} hci_le_pawr_params_t;
+
+/* One subevent block within Set Periodic Advertising Subevent Data. */
+typedef struct {
+    uint8_t subevent;
+    uint8_t response_slot_start;
+    uint8_t response_slot_count;
+    uint8_t data_len; /* <= 251 */
+    const uint8_t *data;
+} hci_le_pawr_subevent_data_t;
 
 /* One set within LE Set Extended Advertising Enable. */
 typedef struct {
@@ -376,6 +398,19 @@ int hci_le_set_periodic_adv_params(const hci_le_periodic_adv_params_t *p);
 int hci_le_set_periodic_adv_data(uint8_t adv_handle, uint8_t operation, const uint8_t *data,
                                  uint8_t len);
 int hci_le_set_periodic_adv_enable(uint8_t enable, uint8_t adv_handle);
+/* PAwR advertisers: params v2 + subevent data; scanners: sync subevent + response data. */
+int hci_le_set_per_adv_params_v2(const hci_le_pawr_params_t *p);
+int hci_le_set_per_adv_subevent_data(uint8_t adv_handle, uint8_t num_subevents,
+                                     const hci_le_pawr_subevent_data_t *entries);
+int hci_le_set_per_adv_response_data(uint16_t sync_handle, uint16_t request_event,
+                                     uint8_t request_subevent, uint8_t response_subevent,
+                                     uint8_t response_slot, const uint8_t *data, uint8_t data_len);
+int hci_le_set_per_sync_subevent(uint16_t sync_handle, uint16_t per_adv_properties,
+                                 uint8_t num_subevents, const uint8_t *subevents);
+int hci_le_ext_create_conn_v2(uint8_t adv_handle, uint8_t subevent, uint8_t init_filter,
+                              uint8_t own_addr_type, uint8_t peer_addr_type,
+                              const uint8_t *peer_addr, uint8_t init_phys,
+                              const hci_le_ext_conn_phy_t *phy_params);
 int hci_le_set_ext_scan_params(const hci_le_ext_scan_params_t *p);
 int hci_le_set_ext_scan_enable(const hci_le_ext_scan_enable_t *p);
 int hci_le_ext_create_conn(uint8_t init_filter, uint8_t own_addr_type, uint8_t peer_addr_type,
@@ -393,24 +428,6 @@ int hci_le_read_pa_list_size(uint8_t *total, uint8_t *used);
 int hci_le_read_tx_power(int8_t *min_tx_power, int8_t *max_tx_power);
 int hci_le_read_rf_path_compensation(int16_t *tx_path_comp, int16_t *rx_path_comp);
 int hci_le_write_rf_path_compensation(int16_t tx_path_comp, int16_t rx_path_comp);
-int hci_le_set_connless_cte_tx_enable(uint8_t adv_handle, uint8_t enable, uint8_t cte_count,
-                                      uint8_t cte_type, uint8_t cte_min_len);
-int hci_le_set_connless_cte_rx_params(uint8_t adv_handle, uint8_t enable, uint16_t max_skip,
-                                      uint8_t cte_type, uint8_t cte_min_len, uint8_t slot_config,
-                                      uint8_t switching_pattern_len, const uint8_t *antenna_ids);
-int hci_le_set_connless_cte_tx_params(uint8_t adv_handle, uint8_t cte_type, uint8_t cte_min_len,
-                                      uint8_t cte_min_count, uint8_t cte_slot_config,
-                                      uint8_t switching_pattern_len, const uint8_t *antenna_ids);
-int hci_le_set_connless_iq_sampling_enable(uint8_t adv_handle, uint8_t enable, uint8_t cte_type,
-                                           uint8_t slot_config, uint8_t switching_pattern_len,
-                                           const uint8_t *antenna_ids);
-int hci_le_set_conn_cte_rx_params(uint16_t conn_handle, uint8_t enable, uint8_t cte_type,
-                                  uint8_t slot_config, uint8_t switching_pattern_len,
-                                  const uint8_t *antenna_ids);
-int hci_le_set_conn_cte_tx_params(uint16_t conn_handle, uint8_t cte_type,
-                                  uint8_t switching_pattern_len, const uint8_t *antenna_ids);
-int hci_le_set_antenna_configuration(uint8_t default_antenna, uint8_t switching_pattern_len,
-                                     const uint8_t *antenna_ids);
 int hci_le_set_periodic_adv_rx_enable(uint16_t sync_handle, uint8_t enable);
 int hci_le_read_local_features(uint8_t *features);
 

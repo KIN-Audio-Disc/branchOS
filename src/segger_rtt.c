@@ -263,6 +263,14 @@ __attribute__((weak)) int arachnid_speak_console_line(const char *line) {
     return 0;
 }
 
+/* Weak hook for StreetPass PAwR control; src/streetpass_pawr_console.c
+ * provides the strong definition in the image. Host RTT tests keep the
+ * unknown-command fallback when it is not linked. */
+__attribute__((weak)) int rtt_console_cmd_pawr(const char *args) {
+    (void)args;
+    return 0;
+}
+
 static void rtt_console_dispatch(const char *line) {
     const char *cmd = line;
     while (*cmd == ' ' || *cmd == '\t') {
@@ -271,8 +279,13 @@ static void rtt_console_dispatch(const char *line) {
     if (cmd[0] == '?' && arachnid_speak_console_line(cmd) != 0) {
         return;
     }
+    if (strncmp(cmd, "pawr", 4) == 0 && (cmd[4] == ' ' || cmd[4] == '\t' || cmd[4] == '\0') &&
+        rtt_console_cmd_pawr(cmd + 4) != 0) {
+        return;
+    }
     if (strcmp(cmd, "help") == 0) {
-        rtt_console_print("commands: help, status, echo <text>, pk, crash, softcrash");
+        rtt_console_print("commands: help, status, echo <text>, pk, pawr <adv|scan|off|status>, "
+                          "crash, softcrash");
         return;
     }
     if (strcmp(cmd, "crash") == 0) {

@@ -438,6 +438,16 @@ add_executable(test_streetpass_offline_file
 )
 target_link_libraries(test_streetpass_offline_file PRIVATE streetpass_adapter)
 target_include_directories(test_streetpass_offline_file PRIVATE "${PROJECT_ROOT}/src")
+# StreetPass PAwR transport core (src/streetpass_pawr.c): fake miniBLE ops
+# assert the HCI-facing call sequence; full Avatar reassembly on transport=1.
+add_executable(test_streetpass_pawr
+    "${PROJECT_ROOT}/tests/host/test_streetpass_pawr.c"
+)
+target_link_libraries(test_streetpass_pawr PRIVATE streetpass_adapter)
+target_include_directories(test_streetpass_pawr PRIVATE
+    "${PROJECT_ROOT}/src"
+    "${PROJECT_ROOT}/ports/miniBLE"
+)
 # Consumer-owned arachnid RTT syntax: the same sink source the image uses,
 # driven by an injected write callback and the pinned library's ring.
 add_executable(test_arachnid_sink
@@ -1206,6 +1216,7 @@ kin_host_test(sr1120_fake_spi test_sr1120_fake_spi core)
 kin_host_test(miniuwb_adapter test_miniuwb_adapter core)
 kin_host_test(streetpass_adapter test_streetpass_adapter ble)
 kin_host_test(streetpass_offline_file test_streetpass_offline_file ble)
+kin_host_test(streetpass_pawr test_streetpass_pawr ble)
 kin_host_test(arachnid_sink test_arachnid_sink core)
 kin_host_test(arachnid_speak test_arachnid_speak core)
 kin_host_test(vendored_arachnid_log test_vendored_arachnid_log core)

@@ -97,7 +97,7 @@ accepted.
 | Vendor HCI | Yes — group 6, 29 commands; `radio_mini.c` sends `0xFC83` set-TX-power |
 | LE Audio ISO / CIS / BIG | Controller yes; host CIG/ISO/LC3 compiled but not wired to the audio runtime — the next roadmap stop (`docs/STATUS.md`) |
 | Classic BR/EDR | Controller yes; host-tested classic components, no BR/EDR host stack linked — unusable from the device today |
-| PAwR | No — no `0x2069..0x206C` handlers; bit 5.2 = 0 |
+| PAwR | Yes — feature bitmap byte 5 = `0x19` (bits 43/44), host LE handlers `0x2082..0x2086`; `0x2069..0x206C` are ISO/BIG, not PAwR |
 
 So "dual mode" is a controller property, not a host feature we can use
 end-to-end yet. The RTIC image ships LE only.

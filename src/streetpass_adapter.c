@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /* Transport-neutral adapter over the portable kin-streetpass/1 engine.
- * No radio, HCI, pin or wire access: PaWr transport is refused with 2 on the
- * installed BTDM v1.4.0, and the only live transport in Phase 1 is the
- * host-side offline file path (transport=3). */
+ * No radio, HCI, pin or wire access: PaWr is accepted only when a concrete
+ * binding (src/streetpass_pawr.c) marks it available; otherwise refusal 2.
+ * The offline file path (transport=3) needs no binding. */
 #include "streetpass_adapter.h"
 
 #include <string.h>
@@ -19,14 +19,22 @@ void streetpass_adapter_init(streetpass_adapter_t *adapter) {
     adapter->last_refusal = SP_REFUSAL_NONE;
 }
 
+void streetpass_adapter_set_pawr_available(streetpass_adapter_t *adapter, bool available) {
+    if (adapter != NULL) {
+        adapter->pawr_available = available;
+    }
+}
+
 sp_refusal_t streetpass_adapter_pawr_open(streetpass_adapter_t *adapter) {
     if (adapter == NULL) {
         return SP_REFUSAL_BAD_ARGUMENT;
     }
-    /* branchOS/docs/STATUS.md:179-187 — feature bit 5.2 = 0, no HCI
-     * 0x2069-0x206C handlers. No RF, no HCI call, no silent fallback. */
-    adapter->last_refusal = SP_REFUSAL_PAWR_TRANSPORT_UNSUPPORTED;
-    return SP_REFUSAL_PAWR_TRANSPORT_UNSUPPORTED;
+    if (!adapter->pawr_available) {
+        adapter->last_refusal = SP_REFUSAL_PAWR_TRANSPORT_UNSUPPORTED;
+        return SP_REFUSAL_PAWR_TRANSPORT_UNSUPPORTED;
+    }
+    adapter->last_refusal = SP_REFUSAL_NONE;
+    return SP_REFUSAL_NONE;
 }
 
 sp_refusal_t streetpass_adapter_encode_avatar(const sp_avatar_profile_t *profile, uint8_t *frame,
@@ -156,7 +164,7 @@ sp_refusal_t streetpass_adapter_submit(streetpass_adapter_t *adapter, const uint
     }
     sp_refusal_t primary = SP_REFUSAL_NONE;
     bool short_circuit = false;
-    if (transport == SP_TRANSPORT_PAW_R) {
+    if (transport == SP_TRANSPORT_PAW_R && !adapter->pawr_available) {
         primary = SP_REFUSAL_PAWR_TRANSPORT_UNSUPPORTED;
         short_circuit = true;
     } else if (transport == SP_TRANSPORT_NONE || transport > SP_TRANSPORT_OFFLINE_FILE ||

@@ -5,12 +5,15 @@
  * in FIRMWARE/kin-wireless/streetpass/. No radio, HCI, pin or wire access lives
  * in this file.
  *
- * Hardware reality (branchOS/docs/STATUS.md:179-187): installed Apollo510L
- * BTDM v1.4.0 has NO PAwR (feature bit 5.2 = 0, no HCI 0x2069-0x206C
- * handlers). Every PaWr transport entry returns refusal 2,
- * PAWR_TRANSPORT_UNSUPPORTED. No on-device RF, HIL, flash or power claim is
- * made. Real PaWr requires a vendor-signed BLE 5.4 controller plus owner-run
- * flash/HIL/RF.
+ * Controller reality (branchOS/docs/STATUS.md): installed BTDM v1.4.0 DOES
+ * implement BLE 5.4 PAwR (feature bits 43 advertiser / 44 scanner set in the
+ * installed bitmap byte 5 = 0x19; HCI 0x2082-0x2086 handlers at 0x22b60 /
+ * 0x2474c / 0x247c8 / 0x25f8c / 0x22800). The adapter itself remains
+ * radio-free: PaWr transport is available only after a concrete binding
+ * (src/streetpass_pawr.c + src/streetpass_pawr_minible.c) calls
+ * streetpass_adapter_set_pawr_available(adapter, true). An unbound adapter
+ * keeps returning refusal 2 PAWR_TRANSPORT_UNSUPPORTED. No on-device RF/HIL
+ * claim is made here; owner-run flash/HIL/RF proves the radio.
  *
  * Refusal vocabulary, consent bits and encounter dedupe rules come solely from
  * the portable engine's abi/abi.json; this adapter never invents a code or a
@@ -35,12 +38,18 @@ typedef struct {
     sp_peer_store_t store;
     uint32_t seen_generation; /* base generation for replay-guarded commits */
     sp_refusal_t last_refusal;
+    bool pawr_available; /* set only by a concrete PAwR binding */
 } streetpass_adapter_t;
 
 void streetpass_adapter_init(streetpass_adapter_t *adapter);
 
-/* Honest no-RF PaWr entry: always refuses with PAWR_TRANSPORT_UNSUPPORTED (2)
- * on BTDM v1.4.0. */
+/* Bind/unbind a concrete PAwR transport. Unbound: PaWr entries refuse with
+ * PAWR_TRANSPORT_UNSUPPORTED (2); bound: they flow through the portable
+ * encounter state machine on transport=1. */
+void streetpass_adapter_set_pawr_available(streetpass_adapter_t *adapter, bool available);
+
+/* Open the PAwR transport: NONE when a binding is present, otherwise refusal
+ * 2 PAWR_TRANSPORT_UNSUPPORTED. */
 sp_refusal_t streetpass_adapter_pawr_open(streetpass_adapter_t *adapter);
 
 /* Transport-neutral codec surface (delegates to the portable engine). */
@@ -52,8 +61,9 @@ sp_refusal_t streetpass_adapter_encode_chunks(const sp_avatar_profile_t *profile
                                               sp_chunk_t *chunks, uint16_t cap, uint16_t *count);
 
 /* Deliver transport bytes into the pure encounter state machine. transport=1
- * (paWr) is refused with 2 here while BTDM v1.4.0 lacks PAwR; transport=2
- * (periodic_adv_lite) and transport=3 (offline_file) are accepted. */
+ * (paWr) is accepted when a PAwR binding is present and refused with 2 when
+ * unbound; transport=2 (periodic_adv_lite) and transport=3 (offline_file) are
+ * always accepted. */
 sp_refusal_t streetpass_adapter_submit(streetpass_adapter_t *adapter, const uint8_t *bytes,
                                        uint16_t len, uint8_t transport, uint32_t seen_at_ticks,
                                        int8_t rssi_i8, sp_refusal_t *refusals, uint16_t cap,

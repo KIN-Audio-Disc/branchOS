@@ -256,7 +256,9 @@ static void test_console_commands(void) {
     console_send("help\n");
     n = drain_up(up, sizeof(up) - 1U);
     up[n] = '\0';
-    assert(memcmp(up, "[RTT-CONSOLE] commands: help, status, echo <text>, pk, crash, softcrash\n",
+    assert(memcmp(up,
+                  "[RTT-CONSOLE] commands: help, status, echo <text>, pk, pawr "
+                  "<adv|scan|off|status>, crash, softcrash\n",
                   n) == 0);
 
     /* status with no clock source prints RTT stats. */

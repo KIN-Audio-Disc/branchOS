@@ -602,6 +602,7 @@ add_executable(branchos
     # shim moves into debug.c when stdio_itm.c is retired.
     src/debug.c
     src/segger_rtt.c
+    src/streetpass_pawr_console.c
     src/stdio_itm.c
     src/storage_emmc.c
     # The one storage geometry the filesystem, the USB LUN and
@@ -928,7 +929,7 @@ target_compile_definitions(branchos PRIVATE AP510_STORAGE_EMMC_DEVICE=1)
 # Host suites compile the same TU without this define and inject fakes.
 target_compile_definitions(branchos PRIVATE AP510_AUDIO_BOARD_NATIVE=1)
 
-target_link_libraries(branchos PRIVATE miniBLE minible_engine ap510_ble_transport)
+target_link_libraries(branchos PRIVATE miniBLE minible_engine ap510_ble_transport streetpass_adapter)
 # Panic capture has no owner task to drain it in the one scheduled image, so
 # panic_dump.h's compile-out stubs are explicit.
 target_compile_definitions(branchos PRIVATE AP510_ENABLE_PANIC_DUMP=0)

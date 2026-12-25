@@ -36,6 +36,11 @@
 #include "radio_mini.h"
 #include "smp_mini.h"
 
+/* Weak StreetPass PAwR event sink; src/streetpass_pawr_console.c provides the
+ * strong definition in the image. Host builds that do not link it keep the
+ * callback inert. */
+void streetpass_pawr_console_event(const mini_ble_evt_t *evt) __attribute__((weak));
+
 /* Advertising identity + cadence live in ble_mini_host.h (name "KIN Media",
  * matching the Cordio image's s_service.name and tools/ble_gatt_test.py's
  * DEVICE_NAME). The RTT marker text is a hard contract of the RTT smoke test. */
@@ -243,6 +248,9 @@ static void ble_mini_host_apply_action(const mb_action_t *action, const mb_event
 static void ble_mini_host_evt_cb(const mini_ble_evt_t *evt) {
     if (evt == NULL)
         return;
+
+    if (streetpass_pawr_console_event != NULL)
+        streetpass_pawr_console_event(evt);
 
     const uint32_t now = ap510_baremetal_tick_ms();
     mb_action_t actions[BLE_MINI_HOST_ACTION_CAP];

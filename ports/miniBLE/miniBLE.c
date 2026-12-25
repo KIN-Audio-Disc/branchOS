@@ -26,6 +26,12 @@
 #define HCI_LE_SUBEVT_CONN_COMPLETE 0x01
 #define HCI_LE_SUBEVT_ENHANCED_CONN 0x0A
 #define HCI_LE_SUBEVT_LTK_REQUEST 0x09
+/* PAwR / periodic advertising LE Meta subevents (BTDM v1.4.0 / Core 5.4) */
+#define HCI_LE_SUBEVT_PER_ADV_SYNC_LOST 0x10
+#define HCI_LE_SUBEVT_PER_ADV_SYNC_EST_V2 0x24
+#define HCI_LE_SUBEVT_PER_ADV_REPORT_V2 0x25
+#define HCI_LE_SUBEVT_PER_ADV_SUBEVT_DATA_REQ 0x27
+#define HCI_LE_SUBEVT_PER_ADV_RSP_REPORT 0x28
 
 /* Flow-control drain between HCI commands (BLE_MIGRATION.md §3, root cause
  * #2): the BTDM v1.4.0 controller holds only 1-3 HCI commands in its buffer,
@@ -78,6 +84,15 @@ static struct {
 } s_conns[MAX_CONN];
 
 static uint16_t s_mtu = 23;
+
+/* Pending PAwR scanner subevent selection, applied when the controller reports
+ * the periodic train sync established (subevent 0x24, status=0). */
+static struct {
+    bool pending;
+    uint16_t per_adv_properties;
+    uint8_t num_subevents;
+    uint8_t subevents[128];
+} s_pawr_sync_cfg;
 
 /* All-zero 16-byte LTK sentinel (no bond key). */
 static const uint8_t s_zero_ltk[16] = {0};
@@ -486,6 +501,126 @@ static void hci_evt_handler(const uint8_t *evt, uint16_t len) {
             if (s_app_cb)
                 s_app_cb(&app_evt);
             conn_mini_on_connected(ch);
+            break;
+        }
+        /* ---- PAwR / periodic advertising (Core 5.4 + BTDM v1.4.0) ---- */
+        case HCI_LE_SUBEVT_PER_ADV_SUBEVT_DATA_REQ: {
+            if (plen < 4)
+                break;
+            app_evt.type = MINI_BLE_EVT_PAWR_DATA_REQUEST;
+            app_evt.pawr_adv_handle = payload[1];
+            app_evt.pawr_subevent_start = payload[2];
+            app_evt.pawr_subevent_count = payload[3];
+            if (s_app_cb)
+                s_app_cb(&app_evt);
+            break;
+        }
+        case HCI_LE_SUBEVT_PER_ADV_RSP_REPORT: {
+            if (plen < 5)
+                break;
+            uint8_t adv_handle = payload[1];
+            uint8_t subevent = payload[2];
+            uint8_t tx_status = payload[3];
+            uint8_t num_responses = payload[4];
+            uint16_t pos = 5;
+            for (uint8_t i = 0; i < num_responses; i++) {
+                if ((uint16_t)pos + 6U > plen)
+                    break;
+                int8_t tx_power = (int8_t)payload[pos];
+                int8_t rssi = (int8_t)payload[pos + 1];
+                uint8_t cte_type = payload[pos + 2];
+                uint8_t response_slot = payload[pos + 3];
+                uint8_t data_status = payload[pos + 4];
+                uint8_t data_len = payload[pos + 5];
+                pos = (uint16_t)(pos + 6U);
+                if ((uint16_t)pos + data_len > plen)
+                    break;
+                memset(&app_evt, 0, sizeof(app_evt));
+                app_evt.type = MINI_BLE_EVT_PAWR_RESPONSE;
+                app_evt.pawr_adv_handle = adv_handle;
+                app_evt.pawr_subevent = subevent;
+                app_evt.pawr_tx_status = tx_status;
+                app_evt.pawr_subevent_count = num_responses;
+                app_evt.pawr_tx_power = tx_power;
+                app_evt.pawr_rssi = rssi;
+                app_evt.pawr_cte_type = cte_type;
+                app_evt.pawr_response_slot = response_slot;
+                app_evt.pawr_data_status = data_status;
+                app_evt.value_len = data_len;
+                if (data_len > 0U)
+                    memcpy(app_evt.value, payload + pos, data_len);
+                if (s_app_cb)
+                    s_app_cb(&app_evt);
+                pos = (uint16_t)(pos + data_len);
+            }
+            break;
+        }
+        case HCI_LE_SUBEVT_PER_ADV_SYNC_EST_V2: {
+            /* Cordio BLE 5.4 v2 layout:
+             * [sub][status][sync_handle u16][adv_sid][adv_addr_type][addr6]
+             * [phy][interval u16][clock_acc][num_subevents][subevent_interval]
+             * [response_slot_delay][response_slot_spacing] */
+            if (plen < 20)
+                break;
+            uint8_t status = payload[1];
+            uint16_t sync_handle = payload[2] | (payload[3] << 8);
+            memset(&app_evt, 0, sizeof(app_evt));
+            app_evt.type = MINI_BLE_EVT_PAWR_SYNC_ESTABLISHED;
+            app_evt.status = status;
+            app_evt.pawr_sync_handle = sync_handle;
+            app_evt.peer_addr_type = payload[5];
+            memcpy(app_evt.peer_addr, payload + 6, sizeof(app_evt.peer_addr));
+            app_evt.pawr_num_subevents = payload[16];
+            app_evt.pawr_subevent_interval = payload[17];
+            app_evt.pawr_response_slot_delay = payload[18];
+            app_evt.pawr_response_slot_spacing = payload[19];
+            if (status == 0 && s_pawr_sync_cfg.pending && s_pawr_sync_cfg.num_subevents > 0) {
+                hci_le_set_per_sync_subevent(sync_handle, s_pawr_sync_cfg.per_adv_properties,
+                                             s_pawr_sync_cfg.num_subevents,
+                                             s_pawr_sync_cfg.subevents);
+                hci_drain_events(HCI_CMD_DRAIN_MS);
+            }
+            if (s_app_cb)
+                s_app_cb(&app_evt);
+            break;
+        }
+        case HCI_LE_SUBEVT_PER_ADV_REPORT_V2: {
+            if (plen < 11)
+                break;
+            uint16_t sync_handle = payload[1] | (payload[2] << 8);
+            int8_t tx_power = (int8_t)payload[3];
+            int8_t rssi = (int8_t)payload[4];
+            uint8_t cte_type = payload[5];
+            uint16_t event_counter = payload[6] | (payload[7] << 8);
+            uint8_t subevent = payload[8];
+            uint8_t data_status = payload[9];
+            uint8_t data_len = payload[10];
+            if (plen < 11U + data_len)
+                break;
+            memset(&app_evt, 0, sizeof(app_evt));
+            app_evt.type = MINI_BLE_EVT_PAWR_REPORT;
+            app_evt.pawr_sync_handle = sync_handle;
+            app_evt.pawr_tx_power = tx_power;
+            app_evt.pawr_rssi = rssi;
+            app_evt.pawr_cte_type = cte_type;
+            app_evt.pawr_event_counter = event_counter;
+            app_evt.pawr_subevent = subevent;
+            app_evt.pawr_data_status = data_status;
+            app_evt.value_len = data_len;
+            if (data_len > 0U)
+                memcpy(app_evt.value, payload + 11, data_len);
+            if (s_app_cb)
+                s_app_cb(&app_evt);
+            break;
+        }
+        case HCI_LE_SUBEVT_PER_ADV_SYNC_LOST: {
+            if (plen < 3)
+                break;
+            app_evt.type = MINI_BLE_EVT_PAWR_SYNC_LOST;
+            app_evt.pawr_sync_handle = payload[1] | (payload[2] << 8);
+            s_pawr_sync_cfg.pending = false;
+            if (s_app_cb)
+                s_app_cb(&app_evt);
             break;
         }
         case 0x06: /* LE PHY Update — the link switched to a negotiated PHY;
@@ -1023,6 +1158,151 @@ uint16_t mini_ble_kdp_chunk_handle(void) {
 
 bool mini_ble_notify_enabled(uint16_t attr_handle) {
     return gatt_mini_cccd_enabled(attr_handle, GATT_CCCD_NOTIFY);
+}
+
+/* =====================================================================
+ * PAwR host helpers
+ * ===================================================================== */
+
+mini_ble_err_t mini_ble_pawr_advertise_start(const mini_ble_pawr_config_t *cfg,
+                                             const uint8_t *adv_data, uint8_t adv_len) {
+    if (cfg == NULL || cfg->adv_handle > 0xEFU || cfg->adv_sid > 15U || cfg->num_subevents == 0U ||
+        cfg->num_subevents > 128U || (adv_len > 0U && adv_data == NULL)) {
+        return MINI_BLE_ERR_PARAM;
+    }
+    if (adv_len > 251U)
+        adv_len = 251U;
+
+    hci_le_ext_adv_params_t ext;
+    memset(&ext, 0, sizeof(ext));
+    ext.adv_handle = cfg->adv_handle;
+    ext.adv_event_properties = 0; /* non-connectable, non-scannable, undirected */
+    ext.primary_adv_interval_min = cfg->ext_interval_min;
+    ext.primary_adv_interval_max = cfg->ext_interval_max;
+    ext.primary_adv_channel_map = 0x07;
+    ext.own_address_type = cfg->own_address_type;
+    ext.adv_tx_power = 127;  /* no preference */
+    ext.primary_adv_phy = 1; /* LE 1M */
+    ext.secondary_adv_phy = (cfg->secondary_phy == 2U) ? 2U : 1U;
+    ext.adv_sid = cfg->adv_sid;
+    if (hci_le_set_ext_adv_params(&ext) != 0)
+        return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+
+    if (adv_len > 0U) {
+        if (hci_le_set_ext_adv_data(cfg->adv_handle, 0x03 /* complete */, 0x00, adv_data,
+                                    adv_len) != 0)
+            return MINI_BLE_ERR_HCI;
+        hci_drain_events(HCI_CMD_DRAIN_MS);
+    }
+
+    hci_le_pawr_params_t p;
+    memset(&p, 0, sizeof(p));
+    p.adv_handle = cfg->adv_handle;
+    p.interval_min = cfg->periodic_interval_min;
+    p.interval_max = cfg->periodic_interval_max;
+    p.adv_properties = cfg->periodic_properties;
+    p.num_subevents = cfg->num_subevents;
+    p.subevent_interval = cfg->subevent_interval;
+    p.response_slot_delay = cfg->response_slot_delay;
+    p.response_slot_spacing = cfg->response_slot_spacing;
+    p.num_response_slots = cfg->num_response_slots;
+    if (hci_le_set_per_adv_params_v2(&p) != 0)
+        return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+
+    if (adv_len > 0U) {
+        if (hci_le_set_periodic_adv_data(cfg->adv_handle, 0x03, adv_data, adv_len) != 0)
+            return MINI_BLE_ERR_HCI;
+        hci_drain_events(HCI_CMD_DRAIN_MS);
+    }
+
+    hci_le_ext_adv_set_t set;
+    memset(&set, 0, sizeof(set));
+    set.adv_handle = cfg->adv_handle;
+    if (hci_le_set_ext_adv_enable(1, 1, &set) != 0)
+        return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+
+    if (hci_le_set_periodic_adv_enable(1, cfg->adv_handle) != 0)
+        return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+    g_mini_ble_health.adv_belief = 1;
+    return MINI_BLE_OK;
+}
+
+mini_ble_err_t mini_ble_pawr_advertise_stop(uint8_t adv_handle) {
+    if (adv_handle > 0xEFU)
+        return MINI_BLE_ERR_PARAM;
+    if (hci_le_set_periodic_adv_enable(0, adv_handle) != 0)
+        return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+    hci_le_ext_adv_set_t set;
+    memset(&set, 0, sizeof(set));
+    set.adv_handle = adv_handle;
+    if (hci_le_set_ext_adv_enable(0, 1, &set) != 0)
+        return MINI_BLE_ERR_HCI;
+    hci_drain_events(HCI_CMD_DRAIN_MS);
+    g_mini_ble_health.adv_belief = 0;
+    return MINI_BLE_OK;
+}
+
+mini_ble_err_t mini_ble_pawr_set_subevent_data(uint8_t adv_handle, uint8_t num_subevents,
+                                               const mini_ble_pawr_subevent_t *entries) {
+    if (num_subevents == 0U || num_subevents > 15U || entries == NULL)
+        return MINI_BLE_ERR_PARAM;
+    hci_le_pawr_subevent_data_t hci[15];
+    memset(hci, 0, sizeof(hci));
+    for (uint8_t i = 0; i < num_subevents; i++) {
+        hci[i].subevent = entries[i].subevent;
+        hci[i].response_slot_start = entries[i].response_slot_start;
+        hci[i].response_slot_count = entries[i].response_slot_count;
+        hci[i].data_len = entries[i].data_len;
+        hci[i].data = entries[i].data;
+    }
+    if (hci_le_set_per_adv_subevent_data(adv_handle, num_subevents, hci) != 0)
+        return MINI_BLE_ERR_HCI;
+    return MINI_BLE_OK;
+}
+
+mini_ble_err_t mini_ble_pawr_sync_start(uint8_t options, uint8_t adv_sid, uint8_t adv_addr_type,
+                                        const uint8_t *adv_addr, uint16_t skip,
+                                        uint16_t sync_timeout, uint16_t per_adv_properties,
+                                        const uint8_t *subevents, uint8_t num_subevents) {
+    if (adv_addr == NULL || adv_sid > 15U || adv_addr_type > 1U || num_subevents > 127U ||
+        (num_subevents > 0U && subevents == NULL)) {
+        return MINI_BLE_ERR_PARAM;
+    }
+    memset(&s_pawr_sync_cfg, 0, sizeof(s_pawr_sync_cfg));
+    s_pawr_sync_cfg.per_adv_properties = per_adv_properties;
+    s_pawr_sync_cfg.num_subevents = num_subevents;
+    if (num_subevents > 0U)
+        memcpy(s_pawr_sync_cfg.subevents, subevents, num_subevents);
+    s_pawr_sync_cfg.pending = true;
+    if (hci_le_periodic_adv_create_sync(options, adv_sid, adv_addr_type, adv_addr, skip,
+                                        sync_timeout, 0) != 0) {
+        s_pawr_sync_cfg.pending = false;
+        return MINI_BLE_ERR_HCI;
+    }
+    return MINI_BLE_OK;
+}
+
+mini_ble_err_t mini_ble_pawr_sync_stop(uint16_t sync_handle) {
+    if (sync_handle > 0x0EFFU)
+        return MINI_BLE_ERR_PARAM;
+    if (hci_le_periodic_adv_terminate_sync(sync_handle) != 0)
+        return MINI_BLE_ERR_HCI;
+    s_pawr_sync_cfg.pending = false;
+    return MINI_BLE_OK;
+}
+
+mini_ble_err_t mini_ble_pawr_respond(uint16_t sync_handle, uint16_t request_event,
+                                     uint8_t request_subevent, uint8_t response_subevent,
+                                     uint8_t response_slot, const uint8_t *data, uint8_t data_len) {
+    if (hci_le_set_per_adv_response_data(sync_handle, request_event, request_subevent,
+                                         response_subevent, response_slot, data, data_len) != 0)
+        return MINI_BLE_ERR_HCI;
+    return MINI_BLE_OK;
 }
 
 int mini_ble_ltk_reply(uint16_t conn_handle, const uint8_t *ltk_or_null) {

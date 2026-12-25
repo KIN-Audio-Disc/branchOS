@@ -617,19 +617,14 @@ int hci_le_remove_iso_data_path(uint16_t conn_handle, uint8_t path_dir) {
 
 /* =====================================================================
  * BLE 5.0+ HCI command encoders — Extended Advertising, Periodic
- * Advertising, Extended Scanning, PA list, and CTE (AoA/AoD).
+ * Advertising, PAwR, Extended Scanning and PA list.
  *
- * Wire formats follow the BT Core Spec v5.x command parameter layouts
- * for extended advertising/scanning/connection, periodic advertising
- * sync, RF path compensation, and antenna configuration, using the
- * BTDM v1.4.0 controller's CEVA/RW host HCI opcodes from its LE host
- * table (hci_cmd_handler_table @ 0x5bca8). The CTE group (0x207B-
- * 0x2084) is CEVA-specific in both opcode and layout: its fields are
- * packed in the caller-signature order documented in hci_mini.h.
+ * Wire formats follow the BT Core Spec v5.4 command parameter layouts
+ * and the standard LE OCF opcodes verified against BTDM v1.4.0's host
+ * command table (hci_cmd_handler_table @ 0x5bca8).
  * ===================================================================== */
 
 #define HCI_EXT_ADV_DATA_MAX_LEN 251
-#define HCI_CTE_PATTERN_MAX_LEN 63
 
 int hci_le_set_ext_adv_params(const hci_le_ext_adv_params_t *p) {
     if (p == NULL)
@@ -745,6 +740,106 @@ int hci_le_set_periodic_adv_enable(uint8_t enable, uint8_t adv_handle) {
     return hci_send_cmd(HCI_LE_SET_PERIODIC_ADV_ENABLE, p, 2);
 }
 
+int hci_le_set_per_adv_params_v2(const hci_le_pawr_params_t *p) {
+    if (p == NULL || p->adv_handle > 0xEFU || p->num_subevents > 0x80U ||
+        p->num_response_slots > 0xFFU) {
+        return -1;
+    }
+    if (p->num_subevents != 0U) {
+        if (p->subevent_interval < 6U || p->response_slot_delay < 1U ||
+            p->response_slot_spacing < 2U) {
+            return -1;
+        }
+    }
+    uint8_t buf[12];
+    uint16_t n = 0;
+    buf[n++] = p->adv_handle;
+    buf[n++] = p->interval_min & 0xFF;
+    buf[n++] = (p->interval_min >> 8) & 0xFF;
+    buf[n++] = p->interval_max & 0xFF;
+    buf[n++] = (p->interval_max >> 8) & 0xFF;
+    buf[n++] = p->adv_properties & 0xFF;
+    buf[n++] = (p->adv_properties >> 8) & 0xFF;
+    buf[n++] = p->num_subevents;
+    buf[n++] = p->subevent_interval;
+    buf[n++] = p->response_slot_delay;
+    buf[n++] = p->response_slot_spacing;
+    buf[n++] = p->num_response_slots;
+    return hci_send_cmd(HCI_LE_SET_PER_ADV_PARAMS_V2, buf, n);
+}
+
+int hci_le_set_per_adv_subevent_data(uint8_t adv_handle, uint8_t num_subevents,
+                                     const hci_le_pawr_subevent_data_t *entries) {
+    if (num_subevents == 0U || num_subevents > 15U || entries == NULL) {
+        return -1;
+    }
+    uint8_t buf[255];
+    uint16_t n = 0;
+    buf[n++] = adv_handle;
+    buf[n++] = num_subevents;
+    for (uint8_t i = 0; i < num_subevents; i++) {
+        const hci_le_pawr_subevent_data_t *e = &entries[i];
+        if (e->data_len > 251U || (e->data_len > 0U && e->data == NULL)) {
+            return -1;
+        }
+        if ((uint16_t)n + 4U + e->data_len > sizeof(buf)) {
+            return -1;
+        }
+        buf[n++] = e->subevent;
+        buf[n++] = e->response_slot_start;
+        buf[n++] = e->response_slot_count;
+        buf[n++] = e->data_len;
+        if (e->data_len > 0U) {
+            memcpy(&buf[n], e->data, e->data_len);
+            n = (uint16_t)(n + e->data_len);
+        }
+    }
+    return hci_send_cmd(HCI_LE_SET_PER_ADV_SUBEVENT_DATA, buf, n);
+}
+
+int hci_le_set_per_adv_response_data(uint16_t sync_handle, uint16_t request_event,
+                                     uint8_t request_subevent, uint8_t response_subevent,
+                                     uint8_t response_slot, const uint8_t *data, uint8_t data_len) {
+    if (sync_handle > 0x0EFFU || data_len > 251U || (data_len > 0U && data == NULL)) {
+        return -1;
+    }
+    if ((uint16_t)8U + data_len > 255U) {
+        return -1;
+    }
+    uint8_t buf[255];
+    uint16_t n = 0;
+    buf[n++] = sync_handle & 0xFF;
+    buf[n++] = (sync_handle >> 8) & 0xFF;
+    buf[n++] = request_event & 0xFF;
+    buf[n++] = (request_event >> 8) & 0xFF;
+    buf[n++] = request_subevent;
+    buf[n++] = response_subevent;
+    buf[n++] = response_slot;
+    buf[n++] = data_len;
+    if (data_len > 0U) {
+        memcpy(&buf[n], data, data_len);
+        n = (uint16_t)(n + data_len);
+    }
+    return hci_send_cmd(HCI_LE_SET_PER_ADV_RESPONSE_DATA, buf, n);
+}
+
+int hci_le_set_per_sync_subevent(uint16_t sync_handle, uint16_t per_adv_properties,
+                                 uint8_t num_subevents, const uint8_t *subevents) {
+    if (sync_handle > 0x0EFFU || num_subevents == 0U || num_subevents > 127U || subevents == NULL) {
+        return -1;
+    }
+    uint8_t buf[132];
+    uint16_t n = 0;
+    buf[n++] = sync_handle & 0xFF;
+    buf[n++] = (sync_handle >> 8) & 0xFF;
+    buf[n++] = per_adv_properties & 0xFF;
+    buf[n++] = (per_adv_properties >> 8) & 0xFF;
+    buf[n++] = num_subevents;
+    memcpy(&buf[n], subevents, num_subevents);
+    n = (uint16_t)(n + num_subevents);
+    return hci_send_cmd(HCI_LE_SET_PER_SYNC_SUBEVENT, buf, n);
+}
+
 int hci_le_set_ext_scan_params(const hci_le_ext_scan_params_t *p) {
     if (p == NULL)
         return -1;
@@ -816,6 +911,49 @@ int hci_le_ext_create_conn(uint8_t init_filter, uint8_t own_addr_type, uint8_t p
         buf[n++] = (phy_params->max_ce_length >> 8) & 0xFF;
     }
     return hci_send_cmd(HCI_LE_EXT_CREATE_CONN, buf, n);
+}
+
+int hci_le_ext_create_conn_v2(uint8_t adv_handle, uint8_t subevent, uint8_t init_filter,
+                              uint8_t own_addr_type, uint8_t peer_addr_type,
+                              const uint8_t *peer_addr, uint8_t init_phys,
+                              const hci_le_ext_conn_phy_t *phy_params) {
+    if (phy_params == NULL || adv_handle > 0xEFU || subevent > 0x7FU) {
+        return -1;
+    }
+    uint8_t buf[12 + 3 * 16];
+    uint16_t n = 0;
+    buf[n++] = adv_handle;
+    buf[n++] = subevent;
+    buf[n++] = init_filter;
+    buf[n++] = own_addr_type;
+    buf[n++] = peer_addr_type;
+    if (peer_addr)
+        memcpy(&buf[n], peer_addr, 6);
+    else
+        memset(&buf[n], 0, 6);
+    n = (uint16_t)(n + 6U);
+    buf[n++] = init_phys;
+    for (uint8_t i = 0; i < 3; i++) {
+        if (!(init_phys & (1u << i)))
+            continue;
+        buf[n++] = phy_params->scan_interval & 0xFF;
+        buf[n++] = (phy_params->scan_interval >> 8) & 0xFF;
+        buf[n++] = phy_params->scan_window & 0xFF;
+        buf[n++] = (phy_params->scan_window >> 8) & 0xFF;
+        buf[n++] = phy_params->conn_interval_min & 0xFF;
+        buf[n++] = (phy_params->conn_interval_min >> 8) & 0xFF;
+        buf[n++] = phy_params->conn_interval_max & 0xFF;
+        buf[n++] = (phy_params->conn_interval_max >> 8) & 0xFF;
+        buf[n++] = phy_params->conn_latency & 0xFF;
+        buf[n++] = (phy_params->conn_latency >> 8) & 0xFF;
+        buf[n++] = phy_params->supervision_timeout & 0xFF;
+        buf[n++] = (phy_params->supervision_timeout >> 8) & 0xFF;
+        buf[n++] = phy_params->min_ce_length & 0xFF;
+        buf[n++] = (phy_params->min_ce_length >> 8) & 0xFF;
+        buf[n++] = phy_params->max_ce_length & 0xFF;
+        buf[n++] = (phy_params->max_ce_length >> 8) & 0xFF;
+    }
+    return hci_send_cmd(HCI_LE_EXT_CREATE_CONN_V2, buf, n);
 }
 
 int hci_le_periodic_adv_create_sync(uint8_t options, uint8_t adv_sid, uint8_t adv_addr_type,
@@ -915,131 +1053,6 @@ int hci_le_write_rf_path_compensation(int16_t tx_path_comp, int16_t rx_path_comp
     p[2] = rx_path_comp & 0xFF;
     p[3] = (rx_path_comp >> 8) & 0xFF;
     return hci_send_cmd(HCI_LE_WRITE_RF_PATH_COMP, p, 4);
-}
-
-int hci_le_set_connless_cte_tx_enable(uint8_t adv_handle, uint8_t enable, uint8_t cte_count,
-                                      uint8_t cte_type, uint8_t cte_min_len) {
-    uint8_t p[5] = {adv_handle, enable, cte_count, cte_type, cte_min_len};
-    return hci_send_cmd(HCI_LE_SET_CONNLESS_CTE_TX_ENABLE, p, 5);
-}
-
-int hci_le_set_connless_cte_rx_params(uint8_t adv_handle, uint8_t enable, uint16_t max_skip,
-                                      uint8_t cte_type, uint8_t cte_min_len, uint8_t slot_config,
-                                      uint8_t switching_pattern_len, const uint8_t *antenna_ids) {
-    if (switching_pattern_len > HCI_CTE_PATTERN_MAX_LEN)
-        switching_pattern_len = HCI_CTE_PATTERN_MAX_LEN;
-    if (switching_pattern_len > 0 && antenna_ids == NULL)
-        return -1;
-    uint8_t buf[8 + HCI_CTE_PATTERN_MAX_LEN];
-    uint16_t n = 0;
-    buf[n++] = adv_handle;
-    buf[n++] = enable;
-    buf[n++] = max_skip & 0xFF;
-    buf[n++] = (max_skip >> 8) & 0xFF;
-    buf[n++] = cte_type;
-    buf[n++] = cte_min_len;
-    buf[n++] = slot_config;
-    buf[n++] = switching_pattern_len;
-    if (switching_pattern_len > 0)
-        memcpy(&buf[n], antenna_ids, switching_pattern_len);
-    n += switching_pattern_len;
-    return hci_send_cmd(HCI_LE_SET_CONNLESS_CTE_RX_PARAMS, buf, n);
-}
-
-int hci_le_set_connless_cte_tx_params(uint8_t adv_handle, uint8_t cte_type, uint8_t cte_min_len,
-                                      uint8_t cte_min_count, uint8_t cte_slot_config,
-                                      uint8_t switching_pattern_len, const uint8_t *antenna_ids) {
-    if (switching_pattern_len > HCI_CTE_PATTERN_MAX_LEN)
-        switching_pattern_len = HCI_CTE_PATTERN_MAX_LEN;
-    if (switching_pattern_len > 0 && antenna_ids == NULL)
-        return -1;
-    uint8_t buf[6 + HCI_CTE_PATTERN_MAX_LEN];
-    uint16_t n = 0;
-    buf[n++] = adv_handle;
-    buf[n++] = cte_type;
-    buf[n++] = cte_min_len;
-    buf[n++] = cte_min_count;
-    buf[n++] = cte_slot_config;
-    buf[n++] = switching_pattern_len;
-    if (switching_pattern_len > 0)
-        memcpy(&buf[n], antenna_ids, switching_pattern_len);
-    n += switching_pattern_len;
-    return hci_send_cmd(HCI_LE_SET_CONNLESS_CTE_TX_PARAMS, buf, n);
-}
-
-int hci_le_set_connless_iq_sampling_enable(uint8_t adv_handle, uint8_t enable, uint8_t cte_type,
-                                           uint8_t slot_config, uint8_t switching_pattern_len,
-                                           const uint8_t *antenna_ids) {
-    if (switching_pattern_len > HCI_CTE_PATTERN_MAX_LEN)
-        switching_pattern_len = HCI_CTE_PATTERN_MAX_LEN;
-    if (switching_pattern_len > 0 && antenna_ids == NULL)
-        return -1;
-    uint8_t buf[5 + HCI_CTE_PATTERN_MAX_LEN];
-    uint16_t n = 0;
-    buf[n++] = adv_handle;
-    buf[n++] = enable;
-    buf[n++] = cte_type;
-    buf[n++] = slot_config;
-    buf[n++] = switching_pattern_len;
-    if (switching_pattern_len > 0)
-        memcpy(&buf[n], antenna_ids, switching_pattern_len);
-    n += switching_pattern_len;
-    return hci_send_cmd(HCI_LE_SET_CONNLESS_IQ_SAMPLING_ENABLE, buf, n);
-}
-
-int hci_le_set_conn_cte_rx_params(uint16_t conn_handle, uint8_t enable, uint8_t cte_type,
-                                  uint8_t slot_config, uint8_t switching_pattern_len,
-                                  const uint8_t *antenna_ids) {
-    if (switching_pattern_len > HCI_CTE_PATTERN_MAX_LEN)
-        switching_pattern_len = HCI_CTE_PATTERN_MAX_LEN;
-    if (switching_pattern_len > 0 && antenna_ids == NULL)
-        return -1;
-    uint8_t buf[6 + HCI_CTE_PATTERN_MAX_LEN];
-    uint16_t n = 0;
-    buf[n++] = conn_handle & 0xFF;
-    buf[n++] = (conn_handle >> 8) & 0xFF;
-    buf[n++] = enable;
-    buf[n++] = cte_type;
-    buf[n++] = slot_config;
-    buf[n++] = switching_pattern_len;
-    if (switching_pattern_len > 0)
-        memcpy(&buf[n], antenna_ids, switching_pattern_len);
-    n += switching_pattern_len;
-    return hci_send_cmd(HCI_LE_SET_CONN_CTE_RX_PARAMS, buf, n);
-}
-
-int hci_le_set_conn_cte_tx_params(uint16_t conn_handle, uint8_t cte_type,
-                                  uint8_t switching_pattern_len, const uint8_t *antenna_ids) {
-    if (switching_pattern_len > HCI_CTE_PATTERN_MAX_LEN)
-        switching_pattern_len = HCI_CTE_PATTERN_MAX_LEN;
-    if (switching_pattern_len > 0 && antenna_ids == NULL)
-        return -1;
-    uint8_t buf[4 + HCI_CTE_PATTERN_MAX_LEN];
-    uint16_t n = 0;
-    buf[n++] = conn_handle & 0xFF;
-    buf[n++] = (conn_handle >> 8) & 0xFF;
-    buf[n++] = cte_type;
-    buf[n++] = switching_pattern_len;
-    if (switching_pattern_len > 0)
-        memcpy(&buf[n], antenna_ids, switching_pattern_len);
-    n += switching_pattern_len;
-    return hci_send_cmd(HCI_LE_SET_CONN_CTE_TX_PARAMS, buf, n);
-}
-
-int hci_le_set_antenna_configuration(uint8_t default_antenna, uint8_t switching_pattern_len,
-                                     const uint8_t *antenna_ids) {
-    if (switching_pattern_len > HCI_CTE_PATTERN_MAX_LEN)
-        switching_pattern_len = HCI_CTE_PATTERN_MAX_LEN;
-    if (switching_pattern_len > 0 && antenna_ids == NULL)
-        return -1;
-    uint8_t buf[2 + HCI_CTE_PATTERN_MAX_LEN];
-    uint16_t n = 0;
-    buf[n++] = switching_pattern_len;
-    if (switching_pattern_len > 0)
-        memcpy(&buf[n], antenna_ids, switching_pattern_len);
-    n += switching_pattern_len;
-    buf[n++] = default_antenna;
-    return hci_send_cmd(HCI_LE_SET_ANTENNA_CONFIGURATION, buf, n);
 }
 
 int hci_le_set_periodic_adv_rx_enable(uint16_t sync_handle, uint8_t enable) {

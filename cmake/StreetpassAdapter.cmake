@@ -2,9 +2,11 @@
 # One authority for the branchOS streetpass adapter target, shared by the host
 # test build (tests/host is its own CMake root) and the firmware build. The
 # portable kin-streetpass/1 engine lives in ../kin-wireless/streetpass (single C
-# implementation, golden-vector tested there); this adapter adds no RF, HCI, pin
-# or wire access. On the installed BTDM v1.4.0 (docs/STATUS.md:179-187: NO PAwR)
-# PaWr entry points return PAWR_TRANSPORT_UNSUPPORTED (2).
+# implementation, golden-vector tested there); the adapter adds no RF, HCI, pin
+# or wire access. streetpass_pawr.c is the injectable PAwR transport core and
+# streetpass_pawr_minible.c binds it to the installed BTDM v1.4.0 PAwR HCI
+# commands (feature bits 43/44; HCI 0x2082-0x2086). An unbound adapter returns
+# PAWR_TRANSPORT_UNSUPPORTED (2); a bound one accepts transport=1.
 #
 # Callers set _STREETPASS_ADAPTER_ROOT to the branchOS repository root before
 # including this file.
@@ -26,12 +28,15 @@ if(NOT EXISTS "${_STREETPASS_ENGINE_ROOT}/include/streetpass/streetpass_abi.h")
 endif()
 add_library(streetpass_adapter STATIC
     "${_STREETPASS_ADAPTER_ROOT}/src/streetpass_adapter.c"
+    "${_STREETPASS_ADAPTER_ROOT}/src/streetpass_pawr.c"
+    "${_STREETPASS_ADAPTER_ROOT}/src/streetpass_pawr_minible.c"
     "${_STREETPASS_ENGINE_ROOT}/src/streetpass_codec.c"
     "${_STREETPASS_ENGINE_ROOT}/src/streetpass_encounter.c"
     "${_STREETPASS_ENGINE_ROOT}/src/streetpass_store.c"
 )
 target_include_directories(streetpass_adapter PUBLIC
     "${_STREETPASS_ADAPTER_ROOT}/src"
+    "${_STREETPASS_ADAPTER_ROOT}/ports/miniBLE"
     "${_STREETPASS_ENGINE_ROOT}/include"
     "${_STREETPASS_ENGINE_ROOT}"
 )

@@ -181,10 +181,10 @@ named-function addresses are tracked in `docs/CM4_NAMED_FUNCTIONS.md`. The
 | Feature | Controller | Notes |
 |---|---|---|
 | LE 1M / 2M / Coded PHY | YES | `0xFF 79 FF FF BE 19 00 00` features bitmap |
-| Extended advertising / periodic adv / CSA#2 | YES | 0x2036–0x2046 handlers |
+| Extended advertising / periodic adv / CSA#2 | YES | 0x2036–0x204D handlers (standard LE OCFs) |
 | **ISO (CIS + BIG / broadcast)** | **YES** | `le_create_cis` 0x204D, `le_set_cig_params` 0x204B, `le_create_big` 0x2068 — **LE Audio is reachable** |
-| PAST / CTE (AoA/AoD) | YES | 0x207B–0x207F |
-| **PAwR (BLE 5.4 periodic responses)** | **NO** | feature bit 5.2 = 0; no PAwR opcodes (`0x2082`–`0x2086` in the BLE 5.4 SDK, conflicting with miniBLE's CTE/periodic-RX numbering); `0x2069`–`0x206C` are ISO/BIG system-table commands, not PAwR |
+| CTE (AoA/AoD) | controller table | 0x207B–0x2081 handlers present in the LE table; miniBLE exposes no CTE API |
+| **PAwR (BLE 5.4 periodic responses)** | **YES** | Feature bitmap `FF 79 FF FF BE 19 00 00`: byte 5 = `0x19` sets bits 40, **43 (advertiser)** and **44 (scanner)**. Host LE table at `0x5bca8` dispatches `0x2082 -> 0x22b60` (Set Periodic Advertising Subevent Data), `0x2083 -> 0x2474c` (Set Periodic Advertising Response Data), `0x2084 -> 0x247c8` (Set Periodic Sync Subevent), `0x2085 -> 0x25f8c` (Extended Create Connection v2), `0x2086 -> 0x22800` (Set Periodic Advertising Parameters v2). `0x2069`–`0x206C` are ISO/BIG system-table commands, not PAwR. |
 
 ### BR/EDR + LE combined
 

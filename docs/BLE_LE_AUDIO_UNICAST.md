@@ -536,7 +536,7 @@ cover 0x204B/0x204D/0x204E/0x204F/0x2050/0x2051/0x2052/0x2053. Add:
 - **LE Secure Connections for miniBLE.** `SMP_AUTH_SC` is a define plus a
   DHKey Complete hook in `smp_mini_handle_le_meta()`, but there is no
   P-256/DHKey exchange. Pairing stays legacy Just Works.
-- **PAwR.** Not supported by the installed controller (feature bit 5.2 = 0).
+- **PAwR.** Supported by the installed controller (feature bits 43/44; host LE handlers `0x2082..0x2086`). See `docs/STATUS.md` and `docs/STREETPASS_ADAPTER.md`.
 
 ---
 

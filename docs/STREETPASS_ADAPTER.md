@@ -1,35 +1,60 @@
-# StreetPass adapter (Phase 1, offline-first)
+# StreetPass adapter and PAwR transport
 
 `src/streetpass_adapter.h` / `src/streetpass_adapter.c` expose the portable
 `kin-streetpass/1` codec, encounter state machine and A/B generation peer store
 from `FIRMWARE/kin-wireless/streetpass/` behind a transport-neutral interface.
-There is no radio, HCI, pin or wire access in the adapter.
+There is no radio, HCI, pin or wire access in the adapter itself.
 
-## Hardware boundary — PAwR absence
+## Controller boundary — PAwR is present
 
-`docs/STATUS.md:179-187` records that the installed Apollo510L BTDM v1.4.0 has
-**NO PAwR**: LE feature bit 5.2 = 0 and no PAwR HCI handlers
-(extended/periodic adv and BIG/ISO are present; `0x2069`–`0x206C` are ISO/BIG
-system-table commands, not PAwR). Therefore:
+`docs/STATUS.md` records the corrected controller evidence: the installed
+Apollo510L BTDM v1.4.0 implements BLE 5.4 PAwR in both roles. The LE feature
+bitmap `FF 79 FF FF BE 19 00 00` has byte 5 = `0x19`, setting bits 43
+(advertiser) and 44 (scanner); the host LE command table at `0x5bca8` maps
+`0x2082`–`0x2086` to the PAwR handlers (`0x22b60`, `0x2474c`, `0x247c8`,
+`0x25f8c`, `0x22800`). The earlier "bit 5.2 = 0 / no handlers" reading checked
+bit 42 and the ISO/BIG table (`0x2069`–`0x206C`), not PAwR.
 
-- `streetpass_adapter_pawr_open()` and `streetpass_adapter_submit()` with
-  `transport = SP_TRANSPORT_PAW_R` (1) always return refusal 2
-  `PAWR_TRANSPORT_UNSUPPORTED` without touching the controller.
-- Phase 1 claims **no on-device RF, HIL, flash, battery or power result**.
-- Real PaWr needs a vendor-signed BLE 5.4 controller plus owner-run
-  flash/HIL/RF work (`KIN-AGENTS/docs/ADR/0010-streetpass-pawr.md` §10).
+The adapter remains radio-free and has an explicit binding switch:
 
-## Transports in Phase 1
+- unbound (`streetpass_adapter_init` default): `streetpass_adapter_pawr_open()`
+  and `streetpass_adapter_submit(transport=1)` return refusal 2
+  `PAWR_TRANSPORT_UNSUPPORTED`, no controller call;
+- bound (`streetpass_pawr_init`): PaWr opens and transport=1 flows through the
+  portable encounter state machine;
+- `src/streetpass_pawr_minible.c` binds the ops table to the miniBLE PAwR
+  commands (`mini_ble_pawr_*`), whose host encoders/parsers are covered by
+  `tests/test_miniBLE.c`.
 
-| `transport` | Name | Adapter behaviour |
+Phase 1 host tests and the software build still make **no on-device RF, HIL,
+flash, battery or power claim**; owner-run flash/RTT is what proves the radio.
+
+## Transports
+
+| `transport` | Name | Behaviour |
 |---|---|---|
-| 1 | `SP_TRANSPORT_PAW_R` | Refusal 2 `PAWR_TRANSPORT_UNSUPPORTED`, no RF |
+| 1 | `SP_TRANSPORT_PAW_R` | Refusal 2 when unbound; when bound, PAwR subevent broadcast / sync + response-slot reassembly of full `kin-streetpass/1` chunks |
 | 2 | `SP_TRANSPORT_PERIODIC_ADV_LITE` | Portable chunk/frame path; chunk-0-only legacy fallback names refusal 6 `PARTIAL_PROFILE` |
 | 3 | `SP_TRANSPORT_OFFLINE_FILE` | Host-side offline file path for `.kin` / `SHARE-BUNDLE` `user.delta.json` bytes (`"streetpass_avatar_hex"`), or raw COBS Avatar bytes |
 
 The offline extractor is **not** a `.kin` container parser: the share bundle
 and `manifest.json` stay the authority, `noNewGlobalId` holds, no second
 profile/history DB is created, and birthday/region PII is never logged.
+
+## PAwR firmware surface
+
+`src/streetpass_pawr.c` is the injectable broadcaster/scanner core (profile →
+chunks → PAwR subevents; incoming report/response bytes → delivery on
+transport=1). `src/streetpass_pawr_console.c` is the RTT console surface wired
+to the miniBLE event callback and weak console hook:
+
+- `pawr adv` — broadcast the local Avatar chunks on a PAwR periodic train;
+- `pawr scan <aa:bb:cc:dd:ee:ff> [sid]` — sync to a peer train, receive
+  subevents and answer one response slot with local chunks;
+- `pawr off`, `pawr status` — stop or print mode, sync handle, counters.
+
+The console prints HCI/event outcomes to RTT channel 0; it does not claim a
+radio result until the owner flashes the image and runs it on the board.
 
 ## Consent and refusals
 
@@ -40,5 +65,6 @@ ADR 0010 §7 are surfaced through `streetpass_adapter_refusal_name()` and the
 
 ## Gate
 
-`make ci` registers two host CTest rows (`streetpass_adapter`,
-`streetpass_offline_file`) alongside the 71 baseline rows (73 total).
+`make ci` registers three host CTest rows (`streetpass_adapter`,
+`streetpass_offline_file`, `streetpass_pawr`), and `tests/test_miniBLE.c`
+covers PAwR HCI encoders and LE Meta event decoding.

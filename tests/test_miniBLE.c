@@ -1610,6 +1610,112 @@ static void test_smp_lesc_hook(void) {
     smp_mini_handle_le_meta(0x0E, dhkey_params, 33);
 }
 
+/* ========== PAwR (BLE 5.4) TESTS ========== */
+
+static const mock_pkt_t *pawr_find_cmd(uint16_t opcode) {
+    for (int i = 0; i < mock_radio_hci_send_count(); i++) {
+        const mock_pkt_t *p = mock_radio_hci_at(i);
+        if (p != NULL && p->len >= 2 && (p->data[0] | (p->data[1] << 8)) == opcode)
+            return p;
+    }
+    return NULL;
+}
+
+/* Inject the five PAwR LE Meta subevents and verify miniBLE decodes them
+ * into the app event fields. Requires the first mini_ble_init() callback
+ * (installed by test_encryption_state_events) to still be wired. */
+static void test_pawr_events(void) {
+    mock_radio_reset();
+    s_app_evt_count = 0;
+    memset(&s_app_evt, 0, sizeof(s_app_evt));
+
+    /* Subevent Data Request: sub=0x27, adv_handle=1, start=2, count=3. */
+    uint8_t req[] = {0x3E, 0x04, 0x27, 0x01, 0x02, 0x03};
+    mock_radio_inject_evt(req, sizeof(req));
+    mock_radio_poll();
+    ASSERT_EQ(s_app_evt_count, 1);
+    ASSERT_EQ(s_app_evt.type, MINI_BLE_EVT_PAWR_DATA_REQUEST);
+    ASSERT_EQ(s_app_evt.pawr_adv_handle, 1);
+    ASSERT_EQ(s_app_evt.pawr_subevent_start, 2);
+    ASSERT_EQ(s_app_evt.pawr_subevent_count, 3);
+
+    /* Subevent Response Report: one response with 3-byte payload "ABC". */
+    uint8_t rsp[] = {0x3E, 0x0E, 0x28, 0x01, 0x02, 0x00, 0x01, 0xFC,
+                     0xCE, 0x00, 0x05, 0x00, 0x03, 'A',  'B',  'C'};
+    mock_radio_inject_evt(rsp, sizeof(rsp));
+    mock_radio_poll();
+    ASSERT_EQ(s_app_evt_count, 2);
+    ASSERT_EQ(s_app_evt.type, MINI_BLE_EVT_PAWR_RESPONSE);
+    ASSERT_EQ(s_app_evt.pawr_adv_handle, 1);
+    ASSERT_EQ(s_app_evt.pawr_subevent, 2);
+    ASSERT_EQ(s_app_evt.pawr_response_slot, 5);
+    ASSERT_EQ(s_app_evt.pawr_tx_power, -4);
+    ASSERT_EQ(s_app_evt.pawr_rssi, -50);
+    ASSERT_EQ(s_app_evt.value_len, 3);
+    ASSERT_MEM(s_app_evt.value, "ABC", 3);
+
+    /* Periodic Sync Established v2, status=0, sync_handle=0x0234. */
+    uint8_t sync[] = {0x3E, 0x14, 0x24, 0x00, 0x34, 0x02, 0x01, 0x00, 1,    2,    3,
+                      4,    5,    6,    0x01, 0x50, 0x00, 0x00, 0x04, 0x0C, 0x01, 0x02};
+    mock_radio_inject_evt(sync, sizeof(sync));
+    mock_radio_poll();
+    ASSERT_EQ(s_app_evt_count, 3);
+    ASSERT_EQ(s_app_evt.type, MINI_BLE_EVT_PAWR_SYNC_ESTABLISHED);
+    ASSERT_EQ(s_app_evt.status, 0);
+    ASSERT_EQ(s_app_evt.pawr_sync_handle, 0x0234);
+    ASSERT_EQ(s_app_evt.pawr_num_subevents, 4);
+    ASSERT_EQ(s_app_evt.pawr_subevent_interval, 12);
+    ASSERT_EQ(s_app_evt.pawr_response_slot_delay, 1);
+    ASSERT_EQ(s_app_evt.pawr_response_slot_spacing, 2);
+
+    /* Subevent Report v2: sync=0x0234, event_counter=7, subevent=3,
+     * data_status=0, payload "DE". */
+    uint8_t report[] = {0x3E, 0x0D, 0x25, 0x34, 0x02, 0x00, 0xD0, 0x00,
+                        0x07, 0x00, 0x03, 0x00, 0x02, 'D',  'E'};
+    mock_radio_inject_evt(report, sizeof(report));
+    mock_radio_poll();
+    ASSERT_EQ(s_app_evt_count, 4);
+    ASSERT_EQ(s_app_evt.type, MINI_BLE_EVT_PAWR_REPORT);
+    ASSERT_EQ(s_app_evt.pawr_sync_handle, 0x0234);
+    ASSERT_EQ(s_app_evt.pawr_event_counter, 7);
+    ASSERT_EQ(s_app_evt.pawr_subevent, 3);
+    ASSERT_EQ(s_app_evt.value_len, 2);
+    ASSERT_MEM(s_app_evt.value, "DE", 2);
+
+    /* Periodic Sync Lost: sub=0x10, sync_handle=0x0234. */
+    uint8_t lost[] = {0x3E, 0x03, 0x10, 0x34, 0x02};
+    mock_radio_inject_evt(lost, sizeof(lost));
+    mock_radio_poll();
+    ASSERT_EQ(s_app_evt_count, 5);
+    ASSERT_EQ(s_app_evt.type, MINI_BLE_EVT_PAWR_SYNC_LOST);
+    ASSERT_EQ(s_app_evt.pawr_sync_handle, 0x0234);
+}
+
+/* Scanner sync_start remembers the subevent selection and sends HCI LE Set
+ * Periodic Sync Subevent (0x2084) when the train sync completes. */
+static void test_pawr_sync_subevents_auto(void) {
+    mock_radio_reset();
+    s_app_evt_count = 0;
+    uint8_t addr[6] = {1, 2, 3, 4, 5, 6};
+    uint8_t subs[2] = {1, 3};
+    ASSERT_EQ(mini_ble_pawr_sync_start(0, 1, 0, addr, 0, 1000, 0, subs, 2), MINI_BLE_OK);
+    ASSERT(pawr_find_cmd(0x2044) != NULL);
+    ASSERT(pawr_find_cmd(0x2084) == NULL);
+
+    uint8_t sync[] = {0x3E, 0x14, 0x24, 0x00, 0x34, 0x02, 0x01, 0x00, 1,    2,    3,
+                      4,    5,    6,    0x01, 0x50, 0x00, 0x00, 0x04, 0x0C, 0x01, 0x02};
+    mock_radio_inject_evt(sync, sizeof(sync));
+    mock_radio_poll();
+    const mock_pkt_t *cmd = pawr_find_cmd(0x2084);
+    ASSERT(cmd != NULL);
+    ASSERT(cmd->len >= 2 + 7);
+    ASSERT_EQ(cmd->data[2] | (cmd->data[3] << 8), 0x0234);
+    ASSERT_EQ(cmd->data[4] | (cmd->data[5] << 8), 0x0000);
+    ASSERT_EQ(cmd->data[6], 2);
+    ASSERT_EQ(cmd->data[7], 1);
+    ASSERT_EQ(cmd->data[8], 3);
+}
+
 /* ========== P0 ADVERTISING + TRANSPORT GATE TESTS ========== */
 
 /* Scan the mock-captured HCI TX for a command with the given opcode whose
@@ -1674,6 +1780,151 @@ static void test_init_stores_adv_name(void) {
 
     const uint8_t name[] = "KIN Media";
     ASSERT_EQ(hci_tx_payload_contains(0x2009, name, sizeof(name) - 1), 1);
+}
+
+/* PAwR HCI command wire formats: standard Core 5.4 opcodes 0x2082-0x2086. */
+static void test_hci_pawr_encoders(void) {
+    test_hci_setup();
+
+    hci_le_pawr_params_t p = {.adv_handle = 2,
+                              .interval_min = 0x0050,
+                              .interval_max = 0x0050,
+                              .adv_properties = 0,
+                              .num_subevents = 4,
+                              .subevent_interval = 12,
+                              .response_slot_delay = 1,
+                              .response_slot_spacing = 2,
+                              .num_response_slots = 4};
+    ASSERT_EQ(hci_le_set_per_adv_params_v2(&p), 0);
+    const mock_pkt_t *pkt = mock_radio_last_hci();
+    ASSERT(pkt != NULL && pkt->len == 2 + 12);
+    ASSERT_EQ(pkt->data[0] | (pkt->data[1] << 8), 0x2086);
+    ASSERT_EQ(pkt->data[2], 2);
+    ASSERT_EQ(pkt->data[3], 0x50);
+    ASSERT_EQ(pkt->data[4], 0x00);
+    ASSERT_EQ(pkt->data[5], 0x50);
+    ASSERT_EQ(pkt->data[6], 0x00);
+    ASSERT_EQ(pkt->data[7] | (pkt->data[8] << 8), 0);
+    ASSERT_EQ(pkt->data[9], 4);
+    ASSERT_EQ(pkt->data[10], 12);
+    ASSERT_EQ(pkt->data[11], 1);
+    ASSERT_EQ(pkt->data[12], 2);
+    ASSERT_EQ(pkt->data[13], 4);
+
+    const uint8_t payload[3] = {'X', 'Y', 'Z'};
+    hci_le_pawr_subevent_data_t se = {.subevent = 1,
+                                      .response_slot_start = 2,
+                                      .response_slot_count = 3,
+                                      .data_len = 3,
+                                      .data = payload};
+    ASSERT_EQ(hci_le_set_per_adv_subevent_data(2, 1, &se), 0);
+    pkt = mock_radio_last_hci();
+    ASSERT(pkt != NULL && pkt->len == 2 + 1 + 1 + 4 + 3);
+    ASSERT_EQ(pkt->data[0] | (pkt->data[1] << 8), 0x2082);
+    ASSERT_EQ(pkt->data[2], 2);
+    ASSERT_EQ(pkt->data[3], 1);
+    ASSERT_EQ(pkt->data[4], 1);
+    ASSERT_EQ(pkt->data[5], 2);
+    ASSERT_EQ(pkt->data[6], 3);
+    ASSERT_EQ(pkt->data[7], 3);
+    ASSERT_MEM(pkt->data + 8, "XYZ", 3);
+
+    ASSERT_EQ(hci_le_set_per_adv_response_data(0x0234, 0x0102, 1, 2, 3, payload, 2), 0);
+    pkt = mock_radio_last_hci();
+    ASSERT(pkt != NULL && pkt->len == 2 + 8 + 2);
+    ASSERT_EQ(pkt->data[0] | (pkt->data[1] << 8), 0x2083);
+    ASSERT_EQ(pkt->data[2] | (pkt->data[3] << 8), 0x0234);
+    ASSERT_EQ(pkt->data[4] | (pkt->data[5] << 8), 0x0102);
+    ASSERT_EQ(pkt->data[6], 1);
+    ASSERT_EQ(pkt->data[7], 2);
+    ASSERT_EQ(pkt->data[8], 3);
+    ASSERT_EQ(pkt->data[9], 2);
+    ASSERT_MEM(pkt->data + 10, "XY", 2);
+
+    const uint8_t subs[2] = {1, 3};
+    ASSERT_EQ(hci_le_set_per_sync_subevent(0x0234, 0, 2, subs), 0);
+    pkt = mock_radio_last_hci();
+    ASSERT(pkt != NULL && pkt->len == 2 + 5 + 2);
+    ASSERT_EQ(pkt->data[0] | (pkt->data[1] << 8), 0x2084);
+    ASSERT_EQ(pkt->data[2] | (pkt->data[3] << 8), 0x0234);
+    ASSERT_EQ(pkt->data[4] | (pkt->data[5] << 8), 0);
+    ASSERT_EQ(pkt->data[6], 2);
+    ASSERT_EQ(pkt->data[7], 1);
+    ASSERT_EQ(pkt->data[8], 3);
+
+    const hci_le_ext_conn_phy_t phy = {.scan_interval = 0x0010,
+                                       .scan_window = 0x0010,
+                                       .conn_interval_min = 0x0006,
+                                       .conn_interval_max = 0x000A,
+                                       .conn_latency = 0,
+                                       .supervision_timeout = 0x0020,
+                                       .min_ce_length = 0,
+                                       .max_ce_length = 0};
+    const uint8_t peer[6] = {9, 8, 7, 6, 5, 4};
+    ASSERT_EQ(hci_le_ext_create_conn_v2(1, 2, 0, 0, 0, peer, 0x01, &phy), 0);
+    pkt = mock_radio_last_hci();
+    ASSERT(pkt != NULL && pkt->len == 2 + 12 + 16);
+    ASSERT_EQ(pkt->data[0] | (pkt->data[1] << 8), 0x2085);
+    ASSERT_EQ(pkt->data[2], 1);
+    ASSERT_EQ(pkt->data[3], 2);
+    ASSERT_MEM(pkt->data + 7, peer, 6);
+    ASSERT_EQ(pkt->data[13], 0x01);
+    ASSERT_EQ(pkt->data[14], 0x10);
+}
+
+static int hci_cmd_index(uint16_t opcode, int from) {
+    for (int i = from; i < mock_radio_hci_send_count(); i++) {
+        const mock_pkt_t *pkt = mock_radio_hci_at(i);
+        if (pkt != NULL && pkt->len >= 2 && (pkt->data[0] | (pkt->data[1] << 8)) == opcode)
+            return i;
+    }
+    return -1;
+}
+
+/* Advertiser sequence: ext adv params/data -> PAwR params v2 -> periodic
+ * data -> ext adv enable -> periodic adv enable, then disable on stop. */
+static void test_pawr_advertise_sequence(void) {
+    mock_radio_reset();
+    hci_mini_init(test_evt_cb);
+    mini_ble_pawr_config_t cfg = {.adv_handle = 1,
+                                  .adv_sid = 3,
+                                  .ext_interval_min = 160,
+                                  .ext_interval_max = 160,
+                                  .periodic_interval_min = 80,
+                                  .periodic_interval_max = 80,
+                                  .periodic_properties = 0,
+                                  .num_subevents = 4,
+                                  .subevent_interval = 12,
+                                  .response_slot_delay = 1,
+                                  .response_slot_spacing = 2,
+                                  .num_response_slots = 4,
+                                  .own_address_type = 0,
+                                  .secondary_phy = 2};
+    const uint8_t adv[] = {0x02, 0x01, 0x04};
+    ASSERT_EQ(mini_ble_pawr_advertise_start(&cfg, adv, sizeof(adv)), MINI_BLE_OK);
+
+    int i_ext = hci_cmd_index(0x2036, 0);
+    int i_data = hci_cmd_index(0x2037, i_ext + 1);
+    int i_pawr = hci_cmd_index(0x2086, i_data + 1);
+    int i_pdata = hci_cmd_index(0x203F, i_pawr + 1);
+    int i_en = hci_cmd_index(0x2039, i_pdata + 1);
+    int i_pen = hci_cmd_index(0x2040, i_en + 1);
+    ASSERT(i_ext >= 0 && i_data > i_ext && i_pawr > i_data && i_pdata > i_pawr && i_en > i_pdata &&
+           i_pen > i_en);
+
+    const mock_pkt_t *pen = mock_radio_hci_at(i_pen);
+    ASSERT(pen != NULL && pen->len == 2 + 2);
+    ASSERT_EQ(pen->data[2], 1); /* enable */
+    ASSERT_EQ(pen->data[3], 1); /* handle */
+
+    ASSERT_EQ(mini_ble_pawr_advertise_stop(1), MINI_BLE_OK);
+    int i_stop_pen = hci_cmd_index(0x2040, i_pen + 1);
+    int i_stop_en = hci_cmd_index(0x2039, i_stop_pen + 1);
+    ASSERT(i_stop_pen > i_pen && i_stop_en > i_stop_pen);
+    const mock_pkt_t *stop_pen = mock_radio_hci_at(i_stop_pen);
+    ASSERT(stop_pen != NULL && stop_pen->len == 2 + 2);
+    ASSERT_EQ(stop_pen->data[2], 0);
+    ASSERT_EQ(stop_pen->data[3], 1);
 }
 
 /* ========== P2 SECURITY + CONNECTION-PARITY TESTS ========== */
@@ -2461,6 +2712,8 @@ int main(void) {
     TEST("hci_plen_payload_offsets", test_hci_plen_payload_offsets);
     TEST("conn_params_on_connect", test_conn_params_on_connect);
     TEST("command_status_parity", test_command_status_parity);
+    TEST("pawr_events", test_pawr_events);
+    TEST("pawr_sync_subevents_auto", test_pawr_sync_subevents_auto);
 
     printf("\n--- P1 KDP Service + Drain Gate ---\n");
     TEST("kdp_service_128_discovery", test_kdp_service_128_discovery);
@@ -2481,6 +2734,8 @@ int main(void) {
     TEST("adv_data_uuid_and_name", test_adv_data_uuid_and_name);
     TEST("radio_work_pending_gate", test_radio_work_pending_gate);
     TEST("init_stores_adv_name", test_init_stores_adv_name);
+    TEST("hci_pawr_encoders", test_hci_pawr_encoders);
+    TEST("pawr_advertise_sequence", test_pawr_advertise_sequence);
 
     printf("\n=== Results: %d passed, %d failed ===\n\n", s_passed, s_failed);
     return s_failed > 0 ? 1 : 0;
