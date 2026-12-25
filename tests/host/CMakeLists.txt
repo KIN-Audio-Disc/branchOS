@@ -1429,8 +1429,10 @@ message(STATUS
 # CI provisions the full tree, so the creative-guest row and the vendored
 # miniBLE/miniUWB rows are present. A missing gitignored module must fail the
 # configure above, not quietly drop a row from this count.
-if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 73)
+# 75 registered rows: the two new genuine rows are streetpass_pawr and
+# arachnid_speak; no existing row was dropped or skipped.
+if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 75)
     message(FATAL_ERROR
-        "CI host suite expected 73 ctest rows, found ${_kin_test_count}; "
+        "CI host suite expected 75 ctest rows, found ${_kin_test_count}; "
         "a conditional test was dropped")
 endif()
