@@ -8,6 +8,8 @@ cmake_minimum_required(VERSION 3.24)
 if(AP510_HOST_TESTS)
     project(branchos_host_tests LANGUAGES C)
     enable_testing()
+    set(_STREETPASS_ADAPTER_ROOT "${CMAKE_CURRENT_LIST_DIR}")
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/StreetpassAdapter.cmake)
     add_subdirectory(tests/host)
     return()
 endif()
@@ -499,6 +501,11 @@ target_include_directories(minible_engine PUBLIC
     third_party/kin-engines/minible
 )
 
+# Portable kin-streetpass/1 engine + transport-neutral adapter (single target
+# authority in cmake/StreetpassAdapter.cmake; Phase 1 links no image target).
+set(_STREETPASS_ADAPTER_ROOT "${CMAKE_CURRENT_LIST_DIR}")
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/StreetpassAdapter.cmake)
+
 # Thin radio adapter over the pinned miniUWB engine. No SR1120 board binding
 # exists yet, so this library is consumed by the host/HIL adapter tests rather
 # than pulled into an image by --gc-sections.
@@ -508,7 +515,7 @@ add_subdirectory(ports/miniuwb)
 # the same CPU/FPU flags explicitly: the linker refuses a ARMv4T/no-VFP mix.
 # The host test build defines the same target names without nsx::board_flags,
 # hence the TARGET guard here rather than in the port CMakeLists.
-foreach(_engine_target IN ITEMS minible_engine miniuwb_adapter miniuwb_engine)
+foreach(_engine_target IN ITEMS minible_engine miniuwb_adapter miniuwb_engine streetpass_adapter)
     if(TARGET ${_engine_target})
         target_link_libraries(${_engine_target} PUBLIC nsx::board_flags)
     endif()

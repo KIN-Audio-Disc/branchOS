@@ -422,6 +422,22 @@ target_include_directories(test_miniuwb_adapter PRIVATE
     "${PROJECT_ROOT}/src"
     "${PROJECT_ROOT}/ports/miniuwb"
 )
+# kin-streetpass/1 portable engine (../kin-wireless/streetpass) behind the
+# transport-neutral branchOS adapter. No RF/HIL: PaWr entry points return
+# PAWR_TRANSPORT_UNSUPPORTED (2); the live Phase 1 transport is transport=3
+# (offline_file). Two honest host rows: adapter boundary and offline file path.
+set(_STREETPASS_ADAPTER_ROOT "${PROJECT_ROOT}")
+include("${PROJECT_ROOT}/cmake/StreetpassAdapter.cmake")
+add_executable(test_streetpass_adapter
+    "${PROJECT_ROOT}/tests/host/test_streetpass_adapter.c"
+)
+target_link_libraries(test_streetpass_adapter PRIVATE streetpass_adapter)
+target_include_directories(test_streetpass_adapter PRIVATE "${PROJECT_ROOT}/src")
+add_executable(test_streetpass_offline_file
+    "${PROJECT_ROOT}/tests/host/test_streetpass_offline_file.c"
+)
+target_link_libraries(test_streetpass_offline_file PRIVATE streetpass_adapter)
+target_include_directories(test_streetpass_offline_file PRIVATE "${PROJECT_ROOT}/src")
 # Consumer-owned arachnid RTT syntax: the same sink source the image uses,
 # driven by an injected write callback and the pinned library's ring.
 add_executable(test_arachnid_sink
@@ -1181,6 +1197,8 @@ kin_host_test(bond_store_format test_bond_store_format core)
 kin_host_test(bond_store_host test_bond_store_host core)
 kin_host_test(sr1120_fake_spi test_sr1120_fake_spi core)
 kin_host_test(miniuwb_adapter test_miniuwb_adapter core)
+kin_host_test(streetpass_adapter test_streetpass_adapter ble)
+kin_host_test(streetpass_offline_file test_streetpass_offline_file ble)
 kin_host_test(arachnid_sink test_arachnid_sink core)
 kin_host_test(vendored_arachnid_log test_vendored_arachnid_log core)
 kin_host_test(native_mailbox test_native_mailbox core)
@@ -1392,8 +1410,8 @@ message(STATUS
 # CI provisions the full tree, so the creative-guest row and the vendored
 # miniBLE/miniUWB rows are present. A missing gitignored module must fail the
 # configure above, not quietly drop a row from this count.
-if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 71)
+if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL "" AND NOT _kin_test_count EQUAL 73)
     message(FATAL_ERROR
-        "CI host suite expected 71 ctest rows, found ${_kin_test_count}; "
+        "CI host suite expected 73 ctest rows, found ${_kin_test_count}; "
         "a conditional test was dropped")
 endif()
