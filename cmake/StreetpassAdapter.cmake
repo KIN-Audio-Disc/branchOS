@@ -11,11 +11,18 @@
 if(NOT DEFINED _STREETPASS_ADAPTER_ROOT OR NOT EXISTS "${_STREETPASS_ADAPTER_ROOT}/src/streetpass_adapter.c")
     message(FATAL_ERROR "StreetpassAdapter.cmake requires _STREETPASS_ADAPTER_ROOT (branchOS root)")
 endif()
-set(_STREETPASS_ENGINE_ROOT "${_STREETPASS_ADAPTER_ROOT}/../kin-wireless/streetpass")
+# The vendored kin-wireless pin is the self-contained source for pinned commit
+# views (CI/integration); the workspace sibling is the same commit on a desk.
+# tools/check_pins.py proves the vendored bytes equal the pinned kin-wireless
+# commit, so this never introduces a second hand-maintained implementation.
+set(_STREETPASS_ENGINE_ROOT "${_STREETPASS_ADAPTER_ROOT}/third_party/kin-wireless/streetpass")
+if(NOT EXISTS "${_STREETPASS_ENGINE_ROOT}/include/streetpass/streetpass_abi.h")
+    set(_STREETPASS_ENGINE_ROOT "${_STREETPASS_ADAPTER_ROOT}/../kin-wireless/streetpass")
+endif()
 if(NOT EXISTS "${_STREETPASS_ENGINE_ROOT}/include/streetpass/streetpass_abi.h")
     message(FATAL_ERROR
-        "portable streetpass engine not found at ${_STREETPASS_ENGINE_ROOT}; "
-        "this target consumes the single C implementation in ../kin-wireless/streetpass")
+        "portable streetpass engine not found at the vendored pin or sibling; "
+        "this target consumes the single C implementation from kin-wireless")
 endif()
 add_library(streetpass_adapter STATIC
     "${_STREETPASS_ADAPTER_ROOT}/src/streetpass_adapter.c"
