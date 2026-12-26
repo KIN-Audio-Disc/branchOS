@@ -89,7 +89,7 @@ jobs:
           # third_party/kin-engines/* layout); GitHub's hashFiles refuses to walk
           # broken symlinks. Exclude only those compat paths — real build inputs
           # stay in the cache key.
-          key: firmware-v5-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', '!third_party/leafos/third_party/kin-engines/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', 'rust/**', '.cargo/config.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
+          key: firmware-v5-${{ runner.os }}-${{ hashFiles('src/**', 'tests/**', 'third_party/**', '!third_party/leafos/third_party/**', '!third_party/kin-engines/**', 'ports/**', 'cmake/**', 'config/**', 'tools/**', 'rust/**', '.cargo/config.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml', 'Makefile', 'CMakeLists.txt', 'nsx.lock', 'nsx.yml') }}
           restore-keys: |
             firmware-v5-${{ runner.os }}-
 
