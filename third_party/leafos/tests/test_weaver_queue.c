@@ -36,7 +36,7 @@
  *
  * Fixture: the PIN's fixtures/catalog.seed.pack (committed in the submodule,
  * so this gate needs no network). At the kin-engines 7d1a33b pin that image is
- * TEN releases of ONE song each (676,888 B — it was 20 releases over 213
+ * TEN releases of ONE song each (676,908 B — it was 20 releases over 213
  * records, 1,382,037 B, at 5f4993e), because the catalogue is now ten songs
  * with REAL audio rather than a record-count stress. So there is no
  * multi-track release left in the fixture to walk, and the three-track shape
@@ -68,10 +68,10 @@
   LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
 
 /* The shipped image at the kin-engines 7d1a33b pin: TEN releases of ONE song
- * each (676,888 B; it was 213 records over 20 releases, 1,382,037 B, at
+ * each (676,908 B; it was 213 records over 20 releases, 1,382,037 B, at
  * 5f4993e). Release 0 carries exactly one track, so the multi-track walk below
  * is built rather than loaded — see the file comment. */
-#define PACK_BYTES_EXPECTED 676888u
+#define PACK_BYTES_EXPECTED 676908u
 #define RELEASE0_TRACKS 1
 #define THREE_TRACK_SHAPE 3
 

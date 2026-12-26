@@ -381,7 +381,7 @@ static int gate_back(void) {
 /* ── gate: browse-pack ───────────────────────────────────────────────────
  * The carousel's ITEM SOURCE follows the mounted catalog, and BROWSE
  * enumerates RELEASES, not records (leafos_pack.h): the shipped pack holds
- * TEN records over TEN releases at the kin-engines 7d1a33b pin (676,888 B;
+ * TEN records over TEN releases at the kin-engines 7d1a33b pin (676,908 B;
  * it was 213 records over 20 releases, 1,382,037 B, at 5f4993e), so the
  * catalogue must grow past the crate's 8 demo rows: release 8 and 9
  * become side covers and centres, and the wrap past the last release
@@ -405,7 +405,7 @@ static int gate_back(void) {
 #define BROWSE_PACK_PATH \
   LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
 
-/* The pinned image, which is now 676,888 B for TEN releases (it was 1,382,037 B
+/* The pinned image, which is now 676,908 B for TEN releases (it was 1,382,037 B
  * for 20 at 5f4993e). Sized with slack so a REPACKED fixture fails the mount's
  * own bounds check loudly instead of being read short here. */
 static uint8_t g_pack[1600u * 1024u];

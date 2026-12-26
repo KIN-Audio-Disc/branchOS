@@ -13,7 +13,7 @@ import { buildDir, PACK_FIXTURE, PACK_RELEASES, rasterBin, runnerBin, wasmArtifa
 // `dist/leafos-core.wasm` — the bytes a consumer pins — and proves:
 //
 //  * the mount is a BOUNDED WINDOW, not a load: the reported reads are a small
-//    fraction of the 676,888 B image (a gate, not a report);
+//    fraction of the 676,908 B image (a gate, not a report);
 //  * BROWSE enumerates RELEASES (ten at the 7d1a33b pin), not records (ten);
 //  * the mount and clear are observable through release count/status, not a
 //    frame hash — the old pixel oracle belonged to the retired C BROWSE page;
@@ -30,7 +30,7 @@ import { buildDir, PACK_FIXTURE, PACK_RELEASES, rasterBin, runnerBin, wasmArtifa
 const PACK_MOUNT_READ_CEILING = 49152;
 // The shipped image at the kin-engines 7d1a33b pin: ten releases of one real
 // song each. It was 1,382,037 B for 20 releases over 213 records at 5f4993e.
-const PACK_BYTES = 676888;
+const PACK_BYTES = 676908;
 
 test('wasm pack: a pica pack mounts through the reader, named, and unmounts clean', () => {
 	const mod = new WebAssembly.Module(readFileSync(wasmArtifact));

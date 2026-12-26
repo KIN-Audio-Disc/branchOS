@@ -12,7 +12,7 @@
  *                    the gate needs no network) mounts through pica's reader:
  *                    releases, ascending ids, a folded title each, both
  *                    artefacts each — and the mount's WINDOW is a small
- *                    fraction of the 676,888 B image.
+ *                    fraction of the 676,908 B image.
  *   refusals         a bad magic, a truncated window and a pack with no art
  *                    section each refuse with a NAMED code; a refusal mounts
  *                    NOTHING and the previous mount's state survives.
@@ -111,12 +111,12 @@
  * they depicted. Mount, state and refusal assertions below are unchanged and
  * enforced; nothing was re-baselined to the blank host frame. */
 
-/* The shipped image, from the pin (676,888 B for TEN releases at the
+/* The shipped image, from the pin (676,908 B for TEN releases at the
  * kin-engines 7d1a33b pin — the catalogue was reduced to ten songs with real
  * audio; it was 1,382,037 B for 20 releases at 5f4993e, and 1,103,671 B for 16
  * at 619ce71). The mount must never read anything like this much: that is what
  * "bounded window" means, and the ceiling below is a real gate, not a report. */
-#define PACK_BYTES_EXPECTED 676888u
+#define PACK_BYTES_EXPECTED 676908u
 #define PACK_RELEASES_EXPECTED 10
 /* The mount's window is linear in RECORDS (the release enumeration walks the
  * record section once, plus the folded-name tables). At the 7d1a33b pin the

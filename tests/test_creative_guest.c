@@ -390,7 +390,7 @@ int main(void) {
 
     /* ---- the pinned bytes, by the numbers the derivation emits ---------- */
     assert(strcmp(LEAFOS_ADOPT_WASM_SHA256,
-                  "c8d4f11d3fc50361810758d3b6c2e578da71041e9b8fe7c0b1de1b62aaf7634e") == 0);
+                  "8be4234bd340f8100cbc561702fa2a0b51a0da43f3a61152561d2b782035b235") == 0);
     assert(LEAFOS_ADOPT_WASM_BYTES == 104960U);
     assert(LEAFOS_ADOPT_ABI == 524374U);
     assert(LEAFOS_ADOPT_ABI == (unsigned)LK_WASM_ABI);
@@ -398,8 +398,8 @@ int main(void) {
     assert(LEAFOS_ADOPT_IMPORT_COUNT == 40U);
     assert(g_leafos_adopt_wasm[0] == 0x00U && g_leafos_adopt_wasm[1] == 0x61U);
     assert(strcmp(LEAFOS_CORE_WASM_SHA256,
-                  "117abed7b66ebde71b995352a39cba88b124f0ffc2ad20feb0eb74326a874be6") == 0);
-    assert(LEAFOS_CORE_WASM_BYTES == 175937U);
+                  "19cd5dbfe16b698dc4230cb55ee11c6fec43324bba3db045ecc06306c55e4846") == 0);
+    assert(LEAFOS_CORE_WASM_BYTES == 176108U);
     assert(LEAFOS_CORE_ABI == 524374U);
     assert(LEAFOS_CORE_WASM_IMPORT_COUNT == 0U);
     assert(LEAFOS_CORE_WASM_EXPORT_COUNT == 221U);

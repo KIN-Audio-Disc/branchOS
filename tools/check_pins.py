@@ -190,16 +190,17 @@ PINS = [
     Pin(
         name="leafos",
         repo="https://github.com/two1zero3/leafOS.git",
-        commit="50a84f907dd975b8ad9afbf459985ab4dfb7e718",
-        tag="v0.41.1",
+        commit="3f7b4c7952b7fc08835df11f96c46053ff0db1dc",
+        tag="v0.42.0",
         vendored="third_party/leafos",
         tag_note=(
-            "C-free leafOS v0.41.1 release tag commit (UI-framework tree): the "
-            "TypeScript guest and its dist/*.wasm pins only (no C core TU), "
-            "handshake 524374 (86 doors: 79 core imports + 7 host helpers), "
-            "40-import 104,960 B creative guest (INPUT_CAP 4096, 2/2 FIXED pages) "
-            "carrying Option A transport and StreetPass AS views; fixes the "
-            "v0.41.0 2-page instantiation trap without moving the v0.41.0 tag."
+            "leafOS v0.42.0 release tag commit: pica v3 core "
+            "19cd5dbfe16b698dc4230cb55ee11c6fec43324bba3db045ecc06306c55e4846 "
+            "(176,108 B, exact CI toolchain emsdk 6.0.13 clang 24.0.0git, "
+            "e5ed717 control reproduced 117abed/175,937 B), consuming the "
+            "kin-audio bd41637 pica v3 pack a3b960ea (676,908 B); paired with "
+            "the unchanged 40-import 104,960 B creative guest "
+            "(abi 524374, 2/2 FIXED pages, handshake 524374)."
         ),
     ),
     Pin(
@@ -213,7 +214,7 @@ PINS = [
     Pin(
         name="kin-audio",
         repo="https://github.com/KIN-Audio-Disc/kin-audio.git",
-        commit="9c2b5663892bf67b1cac1d093fc8ec2c63ac1435",
+        commit="bd41637526d270db1cb63619b22b776cb52669e1",
         tag=None,
         vendored="third_party/kin-audio",
         from_tarball=True,

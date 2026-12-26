@@ -252,7 +252,8 @@ their source spelling); `SEEK_STEP` and `CROSSFADE_STEP` remain owned by
 - determinism, layout cache reuse, no allocation after init, and shipped
   guest determinism / op-count sanity.
 
-The existing gates stay green: `./scripts/gate.sh --clean-first` (ctest 41 +
-node 214/214 after the Phase 1 StreetPass rows) and `npm test`; the
+The existing gates stay green: `./scripts/gate.sh --clean-first` (ctest 40 +
+node 214/214 after the Phase 1 StreetPass rows and the kin-audio bd41637 Rust
+packer cutover) and `npm test`; the
 design-goldens switch (`docs/SCREEN.md`) is unchanged and no frame golden was
 re-baselined by this framework.

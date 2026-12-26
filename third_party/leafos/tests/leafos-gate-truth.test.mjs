@@ -20,13 +20,15 @@ assert.ok(Number.isInteger(expectedRows) && expectedRows > 0,
   'the gate no longer declares a positive exact ctest row count');
 // INDEPENDENT of the gate script: deriving the expected count from gate.sh alone
 // would let a coordinated drop (gate and constant moved together) pass the
-// negative controls. 41 is the registered row count of this tree — the 40 rows
+// negative controls. 40 is the registered row count of this tree — the 39 rows
 // the pinned family repos register for themselves (including kin-graphics
 // f81c278's honest `backend-seam` row) plus the node-driven history-fixture row.
+// kin-audio bd41637 replaced four Python packer/authoring rows with three Rust
+// rows, so the exact registered count moved 41 -> 40 in the same pin change.
 // A rise needs this number AND gate.sh updated in the same change that registers
 // the row; a drop with this number unchanged fails here.
-assert.equal(expectedRows, 41,
-  `ctest_expected_rows is ${expectedRows}, not the independently asserted 41 — a row was dropped or added without this test`);
+assert.equal(expectedRows, 40,
+  `ctest_expected_rows is ${expectedRows}, not the independently asserted 40 — a row was dropped or added without this test`);
 
 test('the gate forces host tests and refuses an inherited golden override', () => {
   assert.match(gate, /-DLEAFOS_BUILD_TESTS=ON/);

@@ -15,9 +15,9 @@ file. The prose around them is hand-written and stays.
 <!-- BEGIN GENERATED PIN TABLE -->
 | Vendored tree | Source | Pin | Files | Manifest sha256 |
 | --- | --- | --- | --- | --- |
-| `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.41.1`, commit `50a84f907dd975b8ad9afbf459985ab4dfb7e718` | 290 | `60a33fa45d0e6c18cd7bba3bc4fb638dd5ea31188509c79829f0356fc5cab375` |
+| `third_party/leafos/` | `https://github.com/two1zero3/leafOS.git` | tag `v0.42.0`, commit `3f7b4c7952b7fc08835df11f96c46053ff0db1dc` | 291 | `42b5106233423273843f7c1454e6ea70dfc783dc4e540e7862f593a371b22b33` |
 | `third_party/kin-graphics/` | `https://github.com/KIN-Audio-Disc/kin-graphics.git` | untagged commit `f81c2783cb62bfd5aab083fe9131992cd472a3e4` | 175 | `0fc7758711308b7111660d8136ec0aecc4cc860625c6d8b10dab2d98f91a842d` |
-| `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `9c2b5663892bf67b1cac1d093fc8ec2c63ac1435` | 390 | `d18658c94c72c6b928a2dc531c05da3f299cc26ae624db79ac52ddc95c26c8de` |
+| `third_party/kin-audio/` | `https://github.com/KIN-Audio-Disc/kin-audio.git` | untagged commit `bd41637526d270db1cb63619b22b776cb52669e1` | 399 | `c0309afa422e854d77e0a62ad38c0eedc621fc068df9a5030021d3ff5fce01be` |
 | `third_party/kin-motion/` | `https://github.com/KIN-Audio-Disc/kin-motion.git` | untagged commit `e40812db6f265e3796aec06b6061c92cd14fb0c8` | 52 | `a4d54dfde7391179e74ddde0eae8a207cb7f515beb28adea53d34d0cb663daa4` |
 | `third_party/kin-wireless/` | `https://github.com/KIN-Audio-Disc/kin-wireless.git` | untagged commit `41e4eb36b70677c6267d1d2f992e254021e0a608` | 96 | `476b4bdc77fa85edd0c27a116278fc93d357743ca1df0df13fb050ffe026b2a4` |
 | `third_party/kin-system/` | `https://github.com/KIN-Audio-Disc/kin-system.git` | untagged commit `64f39f5c1d794c04772029e3ab39258a1e3fcb12` | 14 | `91a67b94de2925f5d1ce95bcc70dd8631269fd7379cb327f25ecfe0154591805` |
@@ -25,7 +25,7 @@ file. The prose around them is hand-written and stays.
 <!-- END GENERATED PIN TABLE -->
 
 <!-- BEGIN GENERATED VENDORED SIZE -->
-Tracked size: 38,136,668 bytes (36.37 MiB) — leafos 4,263,515, kin-graphics 2,512,225, kin-audio 9,962,277, kin-motion 394,735, kin-wireless 425,955, kin-system 84,958, wamr 20,493,003.
+Tracked size: 38,148,228 bytes (36.38 MiB) — leafos 4,264,087, kin-graphics 2,512,225, kin-audio 9,973,265, kin-motion 394,735, kin-wireless 425,955, kin-system 84,958, wamr 20,493,003.
 RTIC foundation: `rust/rtic/Cargo.lock` sha256 `d53697a0ace039be66b7c695d864dcc5891b3388fc131b666994e97c6928fadd` (rtic `2.4.0`).
 <!-- END GENERATED VENDORED SIZE -->
 
@@ -48,7 +48,7 @@ is a byte-identical compatibility mirror, which `tools/check_generated.py`
 reads from `kdp/ops/`.
 
 The leafOS pin is the C-free v0.41.1 release tag commit
-<!-- PIN:leafos.commit.short -->`50a84f9`<!-- /PIN --> (the UI-framework tree).
+<!-- PIN:leafos.commit.short -->`3f7b4c7`<!-- /PIN --> (the UI-framework tree).
 The tree carries the TypeScript guest and the two published wasm artefacts
 under `dist/` (`leafos-core.wasm` 175,937 B, sha256 `117abed7…`, zero imports;
 `leafos-creative.wasm` 104,960 B, sha256 `c8d4f11d…`, ABI 524374, 34 leafos +

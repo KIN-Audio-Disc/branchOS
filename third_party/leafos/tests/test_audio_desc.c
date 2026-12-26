@@ -75,8 +75,8 @@
 
 /* The shipped image at the kin-engines 7d1a33b pin: TEN releases of one song
  * each, every one carrying a real MP3. The old image (20 releases, 213 records)
- * was 1,382,037 B; this one is 676,888 B. */
-#define PACK_BYTES_EXPECTED 676888u
+ * was 1,382,037 B; this one is 676,908 B. */
+#define PACK_BYTES_EXPECTED 676908u
 /* A release id no record in the fixture carries. The fixture's album_ids are
  * 1, 3, 6, 9, 11, 13, 15, 16, 18, 19; 4096 is not one of them and is not a
  * plausible truncation of one. */

@@ -56,10 +56,10 @@
 #define PACK_PATH \
   LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
 /* The shipped image at the kin-engines 7d1a33b pin: TEN releases of ONE song
- * each (676,888 B; it was 1,382,037 B for 20 releases over 213 records at
+ * each (676,908 B; it was 1,382,037 B for 20 releases over 213 records at
  * 5f4993e). Sized with slack so a REPACKED fixture fails the size check below
  * loudly rather than being read short. */
-#define PACK_BYTES_EXPECTED 676888u
+#define PACK_BYTES_EXPECTED 676908u
 
 static uint8_t g_pack[PACK_BYTES_EXPECTED + 4096];
 static uint32_t g_pack_len;

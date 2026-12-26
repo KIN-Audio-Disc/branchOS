@@ -58,7 +58,7 @@
 #define REACH_PACK_PATH \
   LEAFOS_KIN_ENGINES_DIR_BUILD "/pica/fixtures/catalog.seed.pack"
 
-/* The pinned image at the kin-engines 7d1a33b pin: 676,888 B. Sized with slack
+/* The pinned image at the kin-engines 7d1a33b pin: 676,908 B. Sized with slack
  * so a REPACKED fixture fails the mount's own bounds check loudly rather than
  * being read short here. */
 static uint8_t g_pack[1600u * 1024u];
