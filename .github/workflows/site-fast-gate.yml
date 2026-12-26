@@ -57,7 +57,7 @@ jobs:
           clone KIN-Audio-Disc/kin-system FIRMWARE/kin-system
           clone KIN-Audio-Disc/kin-sdk KIN-SDK
           clone two1zero3/KIN-CONNECT KIN-CONNECT
-          clone two1zero3/WEBSITE WEBSITE
+          clone two1zero3/plentynights-store WEBSITE
           clone two1zero3/firmware-0 FIRMWARE/_archive/FIRMWARE_0
           echo "KIN_WORKSPACE_ROOT=$WS" >> "$GITHUB_ENV"
           echo "KIN_SITE=$WS/KIN-AGENTS" >> "$GITHUB_ENV"
