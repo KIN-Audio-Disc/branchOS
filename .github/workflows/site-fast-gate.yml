@@ -1,0 +1,19 @@
+name: site fast gate (reusable)
+
+# branchOS already holds CROSS_REPO_TOKEN with read access to the private
+# WEBSITE and firmware-0 roots. Calling KIN-AGENTS' reusable workflow passes
+# that existing secret via workflow_call — no secret is duplicated, and the
+# scheduled site fast gate runs where the token actually lives.
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site-fast-gate:
+    uses: two1zero3/KIN-AGENTS/.github/workflows/verify-identity.yml@master
+    secrets:
+      CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
