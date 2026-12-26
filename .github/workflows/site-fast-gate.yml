@@ -39,12 +39,16 @@ jobs:
       - name: Materialise the workspace roots declared in knowledge.json
         env:
           CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+          KIN_CONNECT_TOKEN: ${{ secrets.KIN_CONNECT_TOKEN }}
         run: |
           set -euo pipefail
           WS="$RUNNER_TEMP/kin-ws"
           mkdir -p "$WS/FIRMWARE/_archive" "$WS/WEBSITE" "$WS/KIN-CONNECT" "$WS/KIN-SDK"
           clone() {
             git clone --quiet --depth 1 "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/${1}.git" "$WS/$2"
+          }
+          clone_token() {
+            git clone --quiet --depth 1 "https://x-access-token:${2}@github.com/${1}.git" "$WS/$3"
           }
           clone two1zero3/KIN-AGENTS KIN-AGENTS
           clone KIN-Audio-Disc/leafOS FIRMWARE/leafOS
@@ -56,7 +60,9 @@ jobs:
           clone KIN-Audio-Disc/kin-wireless FIRMWARE/kin-wireless
           clone KIN-Audio-Disc/kin-system FIRMWARE/kin-system
           clone KIN-Audio-Disc/kin-sdk KIN-SDK
-          clone two1zero3/KIN-CONNECT KIN-CONNECT
+          # KIN-CONNECT is private; a dedicated token may be supplied if
+          # CROSS_REPO_TOKEN has not been granted that repo yet.
+          clone_token two1zero3/KIN-CONNECT "${KIN_CONNECT_TOKEN:-$CROSS_REPO_TOKEN}" KIN-CONNECT
           clone two1zero3/plentynights-store WEBSITE
           clone two1zero3/firmware-0 FIRMWARE/_archive/FIRMWARE_0
           echo "KIN_WORKSPACE_ROOT=$WS" >> "$GITHUB_ENV"
