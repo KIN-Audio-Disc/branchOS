@@ -1,9 +1,13 @@
-name: site fast gate (reusable)
+name: site fast gate
 
+# Scheduled / manual run of KIN-AGENTS' site fast gate (`node tools/gate.mjs`).
 # branchOS already holds CROSS_REPO_TOKEN with read access to the private
-# WEBSITE and firmware-0 roots. Calling KIN-AGENTS' reusable workflow passes
-# that existing secret via workflow_call — no secret is duplicated, and the
-# scheduled site fast gate runs where the token actually lives.
+# WEBSITE and firmware-0 roots, so the token stays where it lives — no copy
+# into KIN-AGENTS and no cross-repo reusable-workflow permission boundary.
+# The gate reads pinned views from sibling roots and LIVE bytes from
+# KIN-AGENTS/docs/prototype (the two moved prototype docs); it materialises
+# every workspace root declared in knowledge.json before running.
+# See KIN-AGENTS/docs/CI_ENVIRONMENT.md.
 on:
   schedule:
     - cron: '0 */6 * * *'
@@ -13,7 +17,60 @@ permissions:
   contents: read
 
 jobs:
-  site-fast-gate:
-    uses: two1zero3/KIN-AGENTS/.github/workflows/verify-identity.yml@master
-    secrets:
-      CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+  fast-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Refuse missing CROSS_REPO_TOKEN before partial checkout
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          if [ -z "$CROSS_REPO_TOKEN" ]; then
+            echo "::error::SITE_CI_MISSING_CROSS_REPO_TOKEN: private roots WEBSITE and firmware-0 (prior-art-v1) cannot be checked out."
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Materialise the workspace roots declared in knowledge.json
+        env:
+          CROSS_REPO_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          WS="$RUNNER_TEMP/kin-ws"
+          mkdir -p "$WS/FIRMWARE/_archive" "$WS/WEBSITE" "$WS/KIN-CONNECT" "$WS/KIN-SDK"
+          clone() {
+            git clone --quiet --depth 1 "https://x-access-token:${CROSS_REPO_TOKEN}@github.com/${1}.git" "$WS/$2"
+          }
+          clone two1zero3/KIN-AGENTS KIN-AGENTS
+          clone KIN-Audio-Disc/leafOS FIRMWARE/leafOS
+          clone KIN-Audio-Disc/branchOS FIRMWARE/branchOS
+          clone KIN-Audio-Disc/kin-lib FIRMWARE/kin-lib
+          clone KIN-Audio-Disc/kin-graphics FIRMWARE/kin-graphics
+          clone KIN-Audio-Disc/kin-audio FIRMWARE/kin-audio
+          clone KIN-Audio-Disc/kin-motion FIRMWARE/kin-motion
+          clone KIN-Audio-Disc/kin-wireless FIRMWARE/kin-wireless
+          clone KIN-Audio-Disc/kin-system FIRMWARE/kin-system
+          clone KIN-Audio-Disc/kin-sdk KIN-SDK
+          clone two1zero3/KIN-CONNECT KIN-CONNECT
+          clone two1zero3/WEBSITE WEBSITE
+          clone two1zero3/firmware-0 FIRMWARE/_archive/FIRMWARE_0
+          echo "KIN_WORKSPACE_ROOT=$WS" >> "$GITHUB_ENV"
+          echo "KIN_SITE=$WS/KIN-AGENTS" >> "$GITHUB_ENV"
+
+      # The `queue` gate row resolves @earendil-works/pi-tui from the installed
+      # Pi runtime and REFUSES TO SKIP when absent. Use the version pinned in
+      # the dev container and point the resolver at npm's global root.
+      - name: Install the pinned Pi runtime for the queue smoke check
+        run: |
+          pi_version=$(grep -oE '@earendil-works/pi-coding-agent@[0-9.]+' "$KIN_SITE/dev-env/Containerfile.c" | head -1 | cut -d@ -f3)
+          test -n "$pi_version"
+          npm install -g "@earendil-works/pi-coding-agent@$pi_version" "@earendil-works/pi-tui@$pi_version"
+          echo "KIN_PI_MODULES=$(npm root -g)" >> "$GITHUB_ENV"
+
+      - name: Run the site fast gate
+        run: cd "$KIN_SITE" && node tools/gate.mjs
